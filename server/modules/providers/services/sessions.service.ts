@@ -769,6 +769,7 @@ export const sessionsService = {
       // differently from the conversation it was branched from.
       model: source.model,
       effort: source.effort,
+      permissionMode: source.permission_mode,
     });
 
     // A fork copies a transcript onto a new id; nothing new was said, so the

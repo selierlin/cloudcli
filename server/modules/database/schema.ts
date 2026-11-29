@@ -214,6 +214,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- User-controlled priority for returning to an important conversation.
     -- Pinned sessions stay visible in the active recent-conversation feed.
     isPinned BOOLEAN DEFAULT 0,
+    -- Permission mode this session runs with, recorded the same way so it
+    -- follows the session to every browser instead of living in one.
+    permission_mode TEXT,
     -- The app session this one was branched from, NULL for sessions created
     -- normally. Informational only: a fork is a fully independent provider
     -- session, and deleting the source does not affect it.

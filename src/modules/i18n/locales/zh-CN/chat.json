@@ -12,7 +12,9 @@
     "copied": "消息已复制",
     "selectFormat": "选择复制格式",
     "copyAsMarkdown": "复制为 Markdown",
-    "copyAsText": "复制为纯文本"
+    "copyAsText": "复制为纯文本",
+    "markdownShort": "MD",
+    "textShort": "文本"
   },
   "message": {
     "editAndResend": "编辑并重新发送",
@@ -87,7 +89,13 @@
     "diffUnavailable": "（无法获取此命令的文件差异）",
     "partUnavailable": "（部分差异无法获取）",
     "skipped": "（已跳过此 git 命令的文件差异）",
-    "shared": "（同一时间有另一个命令在此仓库中运行；任一命令所做的更改都可能显示在任一结果下）"
+    "shared": "（同一时间有另一个命令在此仓库中运行；任一命令所做的更改都可能显示在任一结果下）",
+    "moreLines_one": "… 还有 {{count}} 行",
+    "moreFiles_one": "… 另有 {{count}} 个文件已更改",
+    "filesNotShown_one": "{{count}} 个文件已更改（二进制、仅模式变更或过大无法显示）",
+    "filesUnavailable_one": "{{count}} 个文件已更改（无法获取差异）",
+    "filesChanged_one": "{{count}} 个文件已更改",
+    "morePaths_one": "另有 {{count}} 个"
   },
   "thinking": {
     "title": "思考中...",
@@ -191,7 +199,8 @@
       "title_other": "有 {{count}} 个文件未能添加",
       "tooLarge": "超过 {{maxSize}} MB",
       "tooMany": "超过 {{maxCount}} 个文件的上限",
-      "dismiss": "关闭"
+      "dismiss": "关闭",
+      "title_one": "{{count}} 个文件无法添加为附件"
     },
     "send": "发送",
     "stop": "停止",
@@ -200,7 +209,8 @@
       "ctrlEnter": "Ctrl+Enter 发送 • Shift+Enter 换行 • Tab 切换模式 • / 斜杠命令",
       "enter": "Enter 发送 • Shift+Enter 换行 • Tab 切换模式 • / 斜杠命令",
       "queue": "Enter 排队发送下一条消息",
-      "updateQueued": "Enter 更新排队消息"
+      "updateQueued": "Enter 更新排队消息",
+      "appendQueued": "Enter 添加到排队消息"
     },
     "clickToChangeMode": "点击更改权限模式（或在输入框中按 Tab）",
     "showAllCommands": "显示所有命令",
@@ -211,7 +221,9 @@
       "label": "已排队",
       "willSend": "将在当前完成后发送",
       "edit": "编辑排队消息",
-      "delete": "删除排队消息"
+      "delete": "删除排队消息",
+      "append": "添加到排队消息",
+      "notCombinable": "无法排队发送消息：斜杠命令会单独运行，因此不能与排队消息合并。请在排队消息发送后再发送。"
     },
     "attachments": {
       "uploading": "正在上传附件…",
@@ -224,8 +236,10 @@
       "label": "插话",
       "sending": "发送中…",
       "willRead": "{{provider}} 会在下一次工具调用时读取",
-      "attachments_other": "{{count}} 个附件"
-    }
+      "attachments_other": "{{count}} 个附件",
+      "attachments_one": "已附加 {{count}} 个文件"
+    },
+    "clearInput": "清空输入"
   },
   "composer": {
     "reasoning": "思考",
@@ -244,6 +258,15 @@
       "title": "正在替换先前的消息",
       "filesNotReverted": "已修改的文件不会被还原",
       "cancel": "取消"
+    },
+    "commands": {
+      "help": "显示 Claude Code 的帮助文档",
+      "models": "查看当前服务商可用的模型",
+      "clear": "清空本次会话的上下文，保留历史记录",
+      "cost": "显示 token 使用情况",
+      "memory": "打开 CLAUDE.md 记忆文件进行编辑",
+      "config": "打开设置与配置",
+      "status": "显示系统状态与版本信息"
     }
   },
   "commandMenu": {
@@ -276,7 +299,7 @@
     "chooseModelStep": "2 · 选择模型",
     "clickToChooseModel": "点击选择模型",
     "chooseModelForTool": "{{tool}} 的模型",
-    "chooseModelDescription": "此工具的配置中可用的模型",
+    "chooseModelDescription": "在同一列表中查看内置模型和自定义模型",
     "addModel": "添加模型",
     "manageModels": "管理模型",
     "searchModels": "搜索模型...",
@@ -306,7 +329,9 @@
       "openclaw": "准备好使用带有 {{model}} 的 OpenClaw。请在下方开始输入您的消息。"
     },
     "pressToSearch": "按 <kbd>{{shortcut}}</kbd> 搜索会话、文件和提交",
-    "chooseModelDescriptionCustomOnly": "{{providers, list}} 仅列出您的模型"
+    "chooseModelDescriptionCustomOnly": "{{providers, list}} 仅列出您的模型",
+    "chooseModel": "选择模型",
+    "clickToChange": "点击切换模型"
   },
   "commandResult": {
     "title": "命令结果",
@@ -457,6 +482,24 @@
     "steer": {
       "label": "插话",
       "description": "直接送入当前回合，AI 会在下一次工具调用时读取"
+    },
+    "trigger": "发送选项",
+    "queue": {
+      "label": "排队发送",
+      "descriptionResponding": "本轮回复结束后发送",
+      "descriptionBackground": "后台任务结束后发送"
+    },
+    "sideQuestion": {
+      "label": "临时提问",
+      "description": "立即单独提问，内容不会传入会话"
+    },
+    "stop": {
+      "label": "停止",
+      "description": "停止生成当前回复"
+    },
+    "sendAnyway": {
+      "label": "仍然发送",
+      "description": "立即发送，并停止后台任务"
     }
   },
   "shell": {
@@ -562,7 +605,8 @@
     "partialMessages": "会话节选 · {{count}} / 共 {{total}} 条消息",
     "projectName": "项目 {{name}}",
     "exportedAt": "导出于 {{time}}",
-    "toggleTheme": "切换主题"
+    "toggleTheme": "切换主题",
+    "includeSideQuestions": "包含临时提问"
   },
   "schedule": {
     "trigger": "定时发送这条消息",
@@ -590,16 +634,60 @@
     "clearContextUnsupported": "当前提供方不支持清除上下文。",
     "showTokenUsage": "查看 Token 用量",
     "fallbackCommands": {
-      "cost": "查看当前会话的 Token 用量。"
+      "cost": "查看当前会话的 Token 用量。",
+      "models": "浏览当前供应商的可用模型。",
+      "status": "查看运行时、版本、供应商和环境状态。",
+      "memory": "打开项目的 CLAUDE.md 记忆文件。",
+      "config": "打开设置和配置。",
+      "help": "显示命令文档和语法。"
     },
     "modalMeta": {
       "costEyebrow": "会话遥测",
       "costTitle": "Token 用量",
-      "costSubtitle": "本次会话的输入、输出和总 Token 数量。"
+      "costSubtitle": "本次会话的输入、输出和总 Token 数量。",
+      "helpEyebrow": "命令中心",
+      "helpTitle": "帮助与快捷键",
+      "helpSubtitle": "无需离开对话，即可搜索内置命令、语法和用法。",
+      "modelsEyebrow": "模型选择",
+      "modelsTitle": "选择模型",
+      "modelsSubtitle": "选择此供应商要使用的模型。",
+      "statusEyebrow": "运行状态",
+      "statusTitle": "系统状态",
+      "statusSubtitle": "集中查看版本、供应商、运行时和环境信息。",
+      "commandResult": "命令结果"
     },
     "tokensUsed_other": "已使用 {{count}} 个 Token",
     "cacheHitRate": "缓存 {{percent}}%",
-    "tokensLabel_other": "Token"
+    "tokensLabel_other": "Token",
+    "copyToClipboard": "复制到剪贴板",
+    "copyCommand": "复制命令",
+    "runningTask": "正在运行任务",
+    "userAskedRevise": "用户要求修改计划",
+    "typeAnswer": "请输入您的回答...",
+    "skipOne": "跳过",
+    "skipAll": "全部跳过",
+    "exportChat": "导出对话",
+    "closeImagePreview": "关闭图片预览",
+    "availableCommands": "可用命令",
+    "filterCommands": "筛选命令...",
+    "closeModal": "关闭命令结果窗口",
+    "noDescription": "暂无说明。",
+    "modelChangeFailed": "暂时无法切换模型。",
+    "choiceSavedHint": "您的选择已在当前会话中保存，并将作为新对话的默认设置。",
+    "docsSearchSubtitle": "无需离开对话，即可搜索内置命令、语法和用法。",
+    "enterModelInfo": "请输入模型名称和模型 ID。",
+    "modelSaveFailed": "无法保存此模型。",
+    "modelDeleteFailed": "无法删除此模型。",
+    "cancelEditing": "取消编辑",
+    "userDeniedTool": "用户拒绝了工具调用",
+    "choiceSavedSession": "您的选择已在当前会话中保存，并将作为新对话的默认设置。",
+    "choiceSavedDefault": "您的选择将作为新对话的默认模型。",
+    "tokensUsed_one": "已使用 {{count}} 个 Token",
+    "contextCleared": "上下文已清空",
+    "expandImage": "展开 {{name}}",
+    "tokensLabel_one": "个 Token",
+    "escClosesModal": "按 Esc 关闭窗口。",
+    "close": "关闭"
   },
   "quickReplies": {
     "button": "快捷回复",
@@ -735,5 +823,38 @@
     "allowTool": "允许 {{server}} 运行工具“{{tool}}”？",
     "allowToolUnnamed": "允许 {{server}} 运行此工具？",
     "allow": "允许"
+  },
+  "codex": {
+    "permissionMode": "权限模式",
+    "modes": {
+      "default": "默认模式",
+      "auto": "自动模式",
+      "acceptEdits": "编辑模式",
+      "bypassPermissions": "无限制模式",
+      "plan": "计划模式"
+    },
+    "descriptions": {
+      "default": "只有受信任的命令（ls、cat、grep、git status 等）自动运行。其他命令将被跳过。可以写入工作区。",
+      "auto": "由模型分类器针对每次工具调用决定批准或拒绝。无需手动操作，但比无限制模式更安全——仍可能被拒绝。",
+      "acceptEdits": "工作区内的所有命令自动运行。完全自动模式，具有沙盒执行功能。",
+      "bypassPermissions": "完全的系统访问，无限制。所有命令自动运行，具有完整的磁盘和网络访问权限。请谨慎使用。",
+      "plan": "计划模式 - 不执行任何命令"
+    },
+    "technicalDetails": "技术细节"
+  },
+  "interactive": {
+    "title": "交互提示",
+    "waiting": "等待您在 CLI 中回复",
+    "instruction": "请在运行 Claude 的终端中选择一个选项。",
+    "selectedOption": "✓ Claude 已选择选项 {{number}}",
+    "instructionDetail": "在 CLI 中，可以使用方向键或输入编号来选择选项。"
+  },
+  "sideQuestion": {
+    "label": "临时提问 · 不计入会话",
+    "pending": "正在回答临时提问",
+    "failed": "临时提问失败。",
+    "dismiss": "关闭",
+    "unsupported": "此供应商不支持临时提问。",
+    "noSession": "需要先开始对话才能临时提问，当前对话尚未开始。"
   }
 }

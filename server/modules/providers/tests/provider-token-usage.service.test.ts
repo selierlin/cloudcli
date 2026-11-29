@@ -34,6 +34,7 @@ function createSessionRow(overrides: Record<string, unknown> = {}) {
     model: null,
     effort: null,
     isPinned: 0,
+    permission_mode: null,
     forked_from_session_id: null,
     parent_session_id: null,
     isArchived: 0,

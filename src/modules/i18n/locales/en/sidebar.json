@@ -107,7 +107,9 @@
     "collapseAllProjects": "Collapse all projects",
     "expandAllProjects": "Expand all projects",
     "locateSelectedProject": "Reveal the current session's project",
-    "scheduledTasks": "Scheduled tasks"
+    "scheduledTasks": "Scheduled tasks",
+    "activeSessionIndicator": "Recently active session (last 10 minutes)",
+    "attentionRequiredIndicator": "Session needs attention"
   },
   "actions": {
     "refresh": "Refresh",
@@ -278,5 +280,18 @@
     "tryDifferentSearch": "Try a different search term.",
     "restoreProject": "Restore workspace",
     "restoreAction": "Restore"
+  },
+  "pinned": {
+    "title": "Pinned sessions",
+    "pin": "Pin session",
+    "unpin": "Unpin session",
+    "error": "Could not load or save session pins. Please try again."
+  },
+  "navigation": {
+    "chat": "Chat",
+    "files": "Files",
+    "git": "Git",
+    "terminal": "Terminal",
+    "tasks": "Tasks"
   }
 }

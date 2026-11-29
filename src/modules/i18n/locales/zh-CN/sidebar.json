@@ -1,4 +1,10 @@
 {
+  "pinned": {
+    "title": "置顶会话",
+    "pin": "置顶会话",
+    "unpin": "取消置顶",
+    "error": "无法加载或保存会话置顶状态，请重试。"
+  },
   "projects": {
     "title": "项目",
     "newProject": "新建项目",
@@ -107,7 +113,9 @@
     "collapseAllProjects": "收起全部项目",
     "expandAllProjects": "展开全部项目",
     "locateSelectedProject": "定位到当前会话所在项目",
-    "scheduledTasks": "定时任务"
+    "scheduledTasks": "定时任务",
+    "activeSessionIndicator": "最近活跃的会话（最近 10 分钟）",
+    "attentionRequiredIndicator": "会话需要处理"
   },
   "actions": {
     "refresh": "刷新",
@@ -156,6 +164,8 @@
     "enterProjectPath": "请输入项目路径",
     "deleteSessionFailed": "删除会话失败，请重试。",
     "deleteSessionError": "删除会话时出错，请重试。",
+    "archiveSessionFailed": "归档会话失败，请重试。",
+    "archiveSessionError": "归档会话时出错，请重试。",
     "renameSessionFailed": "重命名会话失败，请重试。",
     "renameSessionError": "重命名会话时出错，请重试。",
     "updateSessionPinFailed": "更新会话置顶状态失败，请重试。",
@@ -237,6 +247,8 @@
     "archiveSessionNotice": "归档会让会话从活动列表中移除，同时保留其历史记录。",
     "archivedSessionNotice": "此会话已归档。您可以保持其隐藏，或永久删除。",
     "deleteSessionPermanently": "永久删除",
+    "confirmDeleteSession": "永久删除",
+    "deleteSessionNotice": "会话及其历史记录将被删除，此操作无法撤销。",
     "deleteAllData": "永久删除所有数据",
     "allConversationsDeleted": "项目将从侧边栏中移除。您的文件、记忆和会话数据将会保留。",
     "cannotUndo": "您可以稍后重新添加此项目。",
@@ -277,5 +289,12 @@
     "tryDifferentSearch": "尝试不同的搜索词。",
     "restoreProject": "恢复工作区",
     "restoreAction": "恢复"
+  },
+  "navigation": {
+    "chat": "聊天",
+    "files": "文件",
+    "git": "Git",
+    "terminal": "终端",
+    "tasks": "任务"
   }
 }

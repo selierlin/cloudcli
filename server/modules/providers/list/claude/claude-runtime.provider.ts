@@ -302,7 +302,7 @@ export function buildClaudeSdkEnv(hostEnv: NodeJS.ProcessEnv = process.env): Nod
   };
 }
 
-function mapCliOptionsToSDK(options: AnyRecord = {}) {
+export function mapCliOptionsToSDK(options: AnyRecord = {}) {
   const {
     providerSessionId,
     cwd,
@@ -311,6 +311,7 @@ function mapCliOptionsToSDK(options: AnyRecord = {}) {
     effort,
     resumeAnchorId,
     resumeFromScratch,
+    enforcePermissionMode,
     settingsFile,
     unattended,
   } = options;
@@ -337,7 +338,10 @@ function mapCliOptionsToSDK(options: AnyRecord = {}) {
   // the default mode instead of hanging the task forever.
   const requestedPermissionMode = unattended && permissionMode === 'plan' ? 'default' : permissionMode;
 
-  if (requestedPermissionMode && requestedPermissionMode !== 'default') {
+  // A chat turn's 'default' means "whatever the user's settings say", so it is left unset and the SDK applies
+  // permissions.defaultMode. A caller that explicitly asked for a mode (the Agent API) gets exactly that mode,
+  // including 'default', so a user-level bypass setting cannot silently skip the approvals it asked for.
+  if (requestedPermissionMode && (requestedPermissionMode !== 'default' || enforcePermissionMode === true)) {
     sdkOptions.permissionMode = requestedPermissionMode;
   }
 
@@ -2436,9 +2440,6 @@ export {
   extractTokenBudget,
   extractCumulativeTokenBudget
 };
-
-// mapCliOptionsToSDK: exported for unit tests that verify SDK option mapping.
-export { mapCliOptionsToSDK };
 
 // Stream helpers: exported for focused tests of the realtime event pipeline.
 export { createClaudeAssistantStreamFilter, transformMessage };

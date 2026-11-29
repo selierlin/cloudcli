@@ -151,6 +151,7 @@ export default function CommandMenu({
   };
 
   const menuRef = useRef<HTMLDivElement | null>(null);
+
   const selectedItemRef = useRef<HTMLDivElement | null>(null);
   const menuPosition = getMenuPosition(position);
 
@@ -306,7 +307,7 @@ export default function CommandMenu({
                   <NamespaceIcon aria-hidden="true" size={14} strokeWidth={2.2} />
                 </span>
                 <div className="min-w-0 flex-1 pr-1">
-                  <div className={`flex min-w-0 items-center gap-2 ${command.description ? 'mb-1' : 'mb-0'}`}>
+                  <div className={`flex min-w-0 items-center gap-2 ${description ? 'mb-1' : 'mb-0'}`}>
                     <span
                       className="min-w-0 truncate font-mono text-[13px] font-semibold text-foreground"
                       title={command.name}
