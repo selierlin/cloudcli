@@ -354,21 +354,27 @@ export function notifyUserIfEnabled({
     return;
   }
 
-  const normalizedEvent = normalizeNotificationSession(createNotificationEvent(event));
-  const preferences = notificationPreferencesDb.getPreferences(normalizedUserId);
-  if (!isNotificationEventEnabled(preferences, normalizedEvent)) {
-    return;
-  }
-  const duplicate = isDuplicate(normalizedEvent);
-
-  const payload = buildNotificationPayload(normalizedEvent);
-  for (const channel of notificationChannels) {
-    if ((duplicate && !channel.bypassesDedupe) || !channel.isEnabled(preferences)) {
-      continue;
+  try {
+    const normalizedEvent = normalizeNotificationSession(createNotificationEvent(event));
+    const preferences = notificationPreferencesDb.getPreferences(normalizedUserId);
+    if (!isNotificationEventEnabled(preferences, normalizedEvent)) {
+      return;
     }
-    Promise.resolve(channel.send({ userId: normalizedUserId, event: normalizedEvent, payload })).catch((error: unknown) => {
-      console.error(`Notification channel "${channel.id}" send error:`, error);
-    });
+    const duplicate = isDuplicate(normalizedEvent);
+
+    const payload = buildNotificationPayload(normalizedEvent);
+    for (const channel of notificationChannels) {
+      if ((duplicate && !channel.bypassesDedupe) || !channel.isEnabled(preferences)) {
+        continue;
+      }
+      Promise.resolve(channel.send({ userId: normalizedUserId, event: normalizedEvent, payload })).catch((error: unknown) => {
+        console.error(`Notification channel "${channel.id}" send error:`, error);
+      });
+    }
+  } catch (error) {
+    // Notifications are best-effort: a missing or locked database must not take
+    // down the provider run whose completion triggered them.
+    console.error('Notification delivery skipped:', error);
   }
 }
 

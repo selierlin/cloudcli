@@ -2,14 +2,40 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 
 import TOML from '@iarna/toml';
 
-import { projectsDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, projectsDb } from '@/modules/database/index.js';
 import { ClaudeMcpProvider } from '@/modules/providers/list/claude/claude-mcp.provider.js';
 import { providerMcpService } from '@/modules/providers/services/mcp.service.js';
 import { AppError } from '@/shared/utils.js';
+
+// Project-scope cases register a workspace via `projectsDb`, so this file needs
+// a real schema. Use its own database instead of whatever the developer's
+// `DATABASE_PATH` points at.
+let databaseDirectory: string | null = null;
+let previousDatabasePath: string | undefined;
+
+before(async () => {
+  databaseDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-mcp-db-'));
+  previousDatabasePath = process.env.DATABASE_PATH;
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(databaseDirectory, 'auth.db');
+  await initializeDatabase();
+});
+
+after(async () => {
+  closeConnection();
+  if (previousDatabasePath === undefined) {
+    delete process.env.DATABASE_PATH;
+  } else {
+    process.env.DATABASE_PATH = previousDatabasePath;
+  }
+  if (databaseDirectory) {
+    await fs.rm(databaseDirectory, { recursive: true, force: true });
+  }
+});
 
 const patchHomeDir = (nextHomeDir: string) => {
   const original = os.homedir;

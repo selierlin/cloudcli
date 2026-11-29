@@ -519,6 +519,33 @@ test('getLatestProjectSelection reads the newest session of that provider in the
   });
 });
 
+test('getLatestProjectSelection ignores hidden aside sessions', async () => {
+  await withIsolatedDatabase(() => {
+    const project = '/workspace/demo-project';
+    sessionsDb.createSession('visible-session', 'claude', project, 'Visible', '2026-07-18T09:00:00.000Z', '2026-07-18T09:00:00.000Z');
+    sessionsDb.setSessionPermissionMode('visible-session', 'acceptEdits');
+    sessionsDb.createPendingEphemeralSession({
+      sessionId: 'aside-session',
+      provider: 'claude',
+      projectPath: project,
+      customName: 'Aside',
+      nameSource: 'fork',
+      forkedFromSessionId: 'visible-session',
+      model: 'opus',
+      effort: 'high',
+    });
+    sessionsDb.setSessionPermissionMode('aside-session', 'plan');
+
+    // The aside is newer and carries a mode, but it is a throwaway branch the
+    // user cannot start a chat from, so the visible session wins.
+    assert.deepEqual({ ...sessionsDb.getLatestProjectSelection(project, 'claude') }, {
+      model: null,
+      effort: null,
+      permission_mode: 'acceptEdits',
+    });
+  });
+});
+
 test('a fork keeps the permission mode of the session it was branched from', async () => {
   await withIsolatedDatabase(() => {
     sessionsDb.createForkedSession({
