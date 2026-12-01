@@ -656,7 +656,7 @@ test('mcpCatalogService serializes concurrent projections into the same harness'
   ]);
 });
 
-test('mcpCatalogService resync re-applies enabled entries and clears the rest of a managed harness', async () => {
+test('mcpCatalogService resync writes only the entries that differ from the catalog', async () => {
   const { providers, service } = createService();
   const enabled = (await service.upsertCatalogEntry({ name: 'enabled', transport: 'stdio', config: {} })).entry;
   await service.upsertCatalogEntry({ name: 'disabled', transport: 'stdio', config: {} });
@@ -664,20 +664,63 @@ test('mcpCatalogService resync re-applies enabled entries and clears the rest of
   providers.upserts.length = 0;
   providers.removes.length = 0;
 
-  const outcomes = await service.resyncCatalogToProviders();
+  const result = await service.resyncCatalogToProviders();
 
-  // Claude is the only harness the catalog manages, so every catalog entry is
-  // re-applied there: the enabled one written, the other cleared.
+  // The disabled entry is absent from the harness, so there is no stale copy to
+  // clear: only the missing enabled one is written.
   assert.deepEqual(
-    outcomes.map((outcome) => `${outcome.provider}:${outcome.action}:${outcome.ok}`),
-    ['claude:upsert:true', 'claude:remove:true'],
+    result.outcomes.map((outcome) => `${outcome.provider}:${outcome.action}:${outcome.ok}`),
+    ['claude:upsert:true'],
   );
+  assert.deepEqual(result.providers, [
+    { provider: 'claude', added: 1, updated: 0, removed: 0, unchanged: 1 },
+  ]);
   assert.deepEqual(writersFor(providers.upserts), ['claude:enabled']);
-  assert.deepEqual(writersFor(providers.removes), ['claude:disabled']);
+  assert.deepEqual(writersFor(providers.removes), []);
   // Harnesses with no enabled entry are never visited, so a harness that cannot
   // accept app-managed writes never produces a failure no retry could clear.
   assert.deepEqual(writersFor(providers.upserts, 'dsh'), []);
   assert.deepEqual(writersFor(providers.removes, 'pi'), []);
+});
+
+test('mcpCatalogService resync repairs stale, mismatched and missing harness entries', async () => {
+  const { providers, service } = createService();
+  const matching = (await service.upsertCatalogEntry({
+    name: 'matching',
+    transport: 'stdio',
+    config: { command: 'npx' },
+  })).entry;
+  const changed = (await service.upsertCatalogEntry({
+    name: 'changed',
+    transport: 'stdio',
+    config: { command: 'npx', args: ['-y'] },
+  })).entry;
+  await service.upsertCatalogEntry({ name: 'stale', transport: 'stdio', config: { command: 'npx' } });
+
+  await service.toggleCatalogApp(matching.id, 'claude', true);
+  await service.toggleCatalogApp(changed.id, 'claude', true);
+  providers.rawUserServers.set('claude', [
+    // Already matches the catalog: must not be rewritten.
+    { provider: 'claude', name: 'matching', scope: 'user', transport: 'stdio', command: 'npx' },
+    // Present with the old definition: must be overwritten.
+    { provider: 'claude', name: 'changed', scope: 'user', transport: 'stdio', command: 'npx', args: ['--old'] },
+    // Disabled but still in the harness: must be cleared.
+    { provider: 'claude', name: 'stale', scope: 'user', transport: 'stdio', command: 'npx' },
+  ]);
+  providers.upserts.length = 0;
+  providers.removes.length = 0;
+
+  const result = await service.resyncCatalogToProviders();
+
+  assert.deepEqual(
+    result.outcomes.map((outcome) => `${outcome.provider}:${outcome.action}:${outcome.ok}`),
+    ['claude:upsert:true', 'claude:remove:true'],
+  );
+  assert.deepEqual(result.providers, [
+    { provider: 'claude', added: 0, updated: 1, removed: 1, unchanged: 1 },
+  ]);
+  assert.deepEqual(writersFor(providers.upserts), ['claude:changed']);
+  assert.deepEqual(writersFor(providers.removes), ['claude:stale']);
 });
 
 test('mcpCatalogService keeps concurrent projections into one real harness file intact', async () => {

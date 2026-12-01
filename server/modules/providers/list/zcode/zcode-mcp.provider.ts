@@ -428,7 +428,7 @@ export class ZcodeMcpProvider extends McpProvider {
         transport: 'stdio',
         command,
         args: readStringArray(config.args),
-        env: redactStringRecord(readStringRecord(config.env)),
+        env: readStringRecord(config.env),
         cwd: readOptionalString(config.cwd),
       };
     }
@@ -444,7 +444,7 @@ export class ZcodeMcpProvider extends McpProvider {
       scope: _scope,
       transport: configuredType === 'sse' ? 'sse' : 'http',
       url,
-      headers: redactStringRecord(readStringRecord(config.headers)),
+      headers: readStringRecord(config.headers),
     };
   }
 

@@ -4,6 +4,7 @@ import { api, readApiJson } from '@/shared/api';
 import type {
   McpCatalogEntry,
   McpCatalogProjectionOutcome,
+  McpCatalogResyncResult,
   McpFormState,
   McpProvider,
 } from '@/shared/types';
@@ -28,7 +29,7 @@ type McpCatalogDeleteResponse = {
 };
 
 type McpCatalogResyncResponse = {
-  data: { outcomes: McpCatalogProjectionOutcome[] };
+  data: McpCatalogResyncResult;
 };
 
 /**
@@ -88,11 +89,12 @@ type McpCatalogState = {
   /** Deletes one entry from the catalog and from every harness it was projected into. */
   remove: (entry: McpCatalogEntry) => Promise<McpCatalogProjectionOutcome[]>;
   /**
-   * Escape hatch: re-applies the whole catalog from its switches and reports the
-   * per-harness results, so a projection that failed somewhere without a
-   * cell-level retry left to press can be repaired in one go.
+   * Escape hatch: re-applies the whole catalog from its switches and reports
+   * both the writes it ran and the differences it found, so a projection that
+   * failed somewhere without a cell-level retry left to press can be repaired in
+   * one go — and the user can see what it actually changed.
    */
-  resync: () => Promise<McpCatalogProjectionOutcome[]>;
+  resync: () => Promise<McpCatalogResyncResult>;
   /** The undo affordance for the last batch, or null when there is nothing to take back. */
   undo: McpCatalogUndo | null;
   undoBatch: () => Promise<void>;
@@ -352,22 +354,25 @@ export function useMcpCatalog(): McpCatalogState {
    *
    * A resync does not change a single switch, so the loaded entries stay valid.
    * What it can change is which cells are still `fail`: a harness the resync
-   * wrote successfully is back in sync with its switch, and one that failed
-   * again keeps its failure.
+   * verified against its switches is back in sync — whether it rewrote the file
+   * or found it already matching — and one that failed again keeps its failure.
    */
-  const resync = useCallback(async (): Promise<McpCatalogProjectionOutcome[]> => {
+  const resync = useCallback(async (): Promise<McpCatalogResyncResult> => {
     const payload = await readApiJson<McpCatalogResyncResponse>(
       await api.providers.mcpCatalogResync(),
     );
-    const outcomes = payload.data.outcomes;
-    const attempted = new Set(outcomes.map((outcome) => outcome.provider));
+    const { outcomes, providers } = payload.data;
+    // A harness that had nothing to write is still back in sync if the resync
+    // read its config and found it matching, so "checked" (not "written") is
+    // what clears a failed cell.
+    const checked = new Set(providers.map((summary) => summary.provider));
     const failed = new Set(
       outcomes.filter((outcome) => !outcome.ok).map((outcome) => outcome.provider),
     );
     // A harness is back in sync only when every write attempted for it
     // succeeded: one failure leaves an entry unwritten, and that cell cannot
     // tell which of the harness's writes it is showing.
-    const repaired = [...attempted].filter((provider) => !failed.has(provider));
+    const repaired = [...checked].filter((provider) => !failed.has(provider));
 
     setCellWrites((previous) => {
       const next = { ...previous };
@@ -385,7 +390,7 @@ export function useMcpCatalog(): McpCatalogState {
       invalidateMcpServersCache(provider);
     }
 
-    return outcomes;
+    return payload.data;
   }, [entries]);
 
   useEffect(() => {

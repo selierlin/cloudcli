@@ -11,6 +11,7 @@ import {
 import type {
   McpCatalogEntry,
   McpCatalogProjectionOutcome,
+  McpCatalogResyncProviderSummary,
   McpFormState,
   McpProvider,
   McpScope,
@@ -212,6 +213,44 @@ export default function McpMatrix() {
     .map((outcome) => `${MCP_PROVIDER_NAMES[outcome.provider]}: ${outcome.error ?? t('mcpMatrix.errors.unknown')}`)
     .join('; ');
 
+  /**
+   * Turns the per-harness tallies into the sentence the notice shows.
+   *
+   * Only harnesses that had a difference produce a fragment; the returned total
+   * lets the caller distinguish "nothing to do" from "3 fixed".
+   */
+  const describeResyncChanges = (
+    summaries: McpCatalogResyncProviderSummary[],
+  ): { total: number; providers: string } => {
+    const fragments: string[] = [];
+    let total = 0;
+
+    for (const summary of summaries) {
+      const changes = summary.added + summary.updated + summary.removed;
+      if (changes === 0) {
+        continue;
+      }
+
+      total += changes;
+      const parts: string[] = [];
+      if (summary.added > 0) {
+        parts.push(t('mcpMatrix.resyncChangeAdded', { n: summary.added }));
+      }
+      if (summary.updated > 0) {
+        parts.push(t('mcpMatrix.resyncChangeUpdated', { n: summary.updated }));
+      }
+      if (summary.removed > 0) {
+        parts.push(t('mcpMatrix.resyncChangeRemoved', { n: summary.removed }));
+      }
+      fragments.push(t('mcpMatrix.resyncProviderLine', {
+        provider: MCP_PROVIDER_NAMES[summary.provider],
+        changes: parts.join(t('mcpMatrix.resyncSeparator')),
+      }));
+    }
+
+    return { total, providers: fragments.join(t('mcpMatrix.resyncBetween')) };
+  };
+
   const handleDelete = (entry: McpCatalogEntry) => {
     if (!window.confirm(t('mcpMatrix.row.deleteConfirm', { name: entry.name }))) {
       return;
@@ -227,21 +266,29 @@ export default function McpMatrix() {
   };
 
   /**
-   * Re-applies the whole catalog, then reports whatever could not be written.
+   * Re-applies the whole catalog, then reports what it found and fixed.
    *
    * The cells themselves show the outcome — a repaired one drops its `fail`
-   * state — so only the remaining failures need saying out loud.
+   * state — so only the remaining failures need saying out loud. A clean run
+   * still says how many differences it repaired (or that there were none),
+   * because a silent success reads as "nothing happened".
    */
   const handleResync = () => {
     setActionError(null);
     setNotice(null);
     setIsResyncing(true);
     void resync()
-      .then((outcomes) => {
-        const details = describeOutcomeFailures(outcomes);
+      .then((result) => {
+        const details = describeOutcomeFailures(result.outcomes);
         if (details) {
           setActionError(t('mcpMatrix.resyncFailed', { details }));
+          return;
         }
+
+        const changes = describeResyncChanges(result.providers);
+        setNotice(changes.total === 0
+          ? t('mcpMatrix.resyncNoChanges')
+          : t('mcpMatrix.resyncDone', { total: changes.total, providers: changes.providers }));
       })
       .finally(() => setIsResyncing(false));
   };
@@ -288,7 +335,7 @@ export default function McpMatrix() {
             disabled={isResyncing || entries.length === 0}
             aria-busy={isResyncing}
           >
-            <RefreshCw />
+            <RefreshCw className={isResyncing ? 'animate-spin' : undefined} />
             {t('mcpMatrix.resync')}
           </Button>
           <Button size="sm" onClick={() => setFormTarget({ entry: null })}>

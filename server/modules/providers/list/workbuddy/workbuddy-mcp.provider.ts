@@ -466,7 +466,7 @@ export class WorkbuddyMcpProvider extends McpProvider {
         transport: 'stdio',
         command: config.command,
         args: readStringArray(config.args),
-        env: redactStringRecord(readStringRecord(config.env)),
+        env: readStringRecord(config.env),
       };
     }
 
@@ -481,7 +481,7 @@ export class WorkbuddyMcpProvider extends McpProvider {
       scope,
       transport: configuredType === 'sse' ? 'sse' : 'http',
       url,
-      headers: redactStringRecord(readStringRecord(config.headers)),
+      headers: readStringRecord(config.headers),
     };
   }
 

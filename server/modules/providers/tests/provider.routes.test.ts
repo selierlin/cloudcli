@@ -1638,9 +1638,10 @@ test('MCP catalog routes are not shadowed by the per-provider MCP routes', async
     const resyncResponse = await fetch(`${baseUrl}/api/providers/mcp/catalog/resync`, {
       method: 'POST',
     });
-    const resynced = await resyncResponse.json() as { data: { outcomes: unknown[] } };
+    const resynced = await resyncResponse.json() as { data: { outcomes: unknown[]; providers: unknown[] } };
     assert.equal(resyncResponse.status, 200);
     assert.deepEqual(resynced.data.outcomes, []);
+    assert.deepEqual(resynced.data.providers, []);
   });
 });
 

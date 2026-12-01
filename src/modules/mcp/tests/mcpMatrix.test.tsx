@@ -6,6 +6,7 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 import type {
   McpCatalogEntry,
   McpCatalogProjectionOutcome,
+  McpCatalogResyncProviderSummary,
   McpProvider,
   UpsertMcpCatalogEntryPayload,
 } from '@/shared/types';
@@ -850,11 +851,14 @@ test('keeps the form open and the table unchanged when the save is refused', asy
 
 // ─── the resync escape hatch ────────────────────────────────────────────────
 
-/** Answers a resync with the per-harness results of re-applying the whole catalog. */
-function respondResync(outcomes: McpCatalogProjectionOutcome[]): void {
+/** Answers a resync with the writes it ran and the pre-write differences it found per harness. */
+function respondResync(
+  outcomes: McpCatalogProjectionOutcome[],
+  providers: McpCatalogResyncProviderSummary[],
+): void {
   mocks.mcpCatalogResync.mockResolvedValue({
     ok: true,
-    json: async () => ({ success: true, data: { outcomes } }),
+    json: async () => ({ success: true, data: { outcomes, providers } }),
   });
 }
 
@@ -884,7 +888,10 @@ test('repairs a failed cell when the resync manages to write that harness', asyn
   const container = await renderMatrix();
   await failCell(container, 'notion', 'Codex');
 
-  respondResync([{ provider: 'codex', action: 'upsert', ok: true }]);
+  respondResync(
+    [{ provider: 'codex', action: 'upsert', ok: true }],
+    [{ provider: 'codex', added: 1, updated: 0, removed: 0, unchanged: 0 }],
+  );
   fireEvent.click(buttonByText(container, 'mcpMatrix.resync') as HTMLButtonElement);
 
   await waitFor(() => assert.equal(mocks.mcpCatalogResync.mock.calls.length, 1));
@@ -902,10 +909,13 @@ test('keeps a still-failing cell and names the harness the resync could not writ
 
   // A partial success for the same harness must not clear the cell: one of its
   // entries is still unwritten, and the cell cannot tell which write it shows.
-  respondResync([
-    { provider: 'codex', action: 'upsert', ok: true },
-    { provider: 'codex', action: 'upsert', ok: false, error: 'permission denied' },
-  ]);
+  respondResync(
+    [
+      { provider: 'codex', action: 'upsert', ok: true },
+      { provider: 'codex', action: 'upsert', ok: false, error: 'permission denied' },
+    ],
+    [{ provider: 'codex', added: 2, updated: 0, removed: 0, unchanged: 0 }],
+  );
   fireEvent.click(buttonByText(container, 'mcpMatrix.resync') as HTMLButtonElement);
 
   await waitFor(() => assert.equal(mocks.mcpCatalogResync.mock.calls.length, 1));
@@ -917,6 +927,35 @@ test('keeps a still-failing cell and names the harness the resync could not writ
       ),
       'the harness that still refuses has to be reported',
     );
+  });
+});
+
+test('reports the differences a resync repaired', async () => {
+  const container = await renderMatrix();
+
+  respondResync(
+    [{ provider: 'codex', action: 'upsert', ok: true }],
+    [{ provider: 'codex', added: 1, updated: 0, removed: 0, unchanged: 2 }],
+  );
+  fireEvent.click(buttonByText(container, 'mcpMatrix.resync') as HTMLButtonElement);
+
+  // A clean run still has to say what it changed: a silent success reads as
+  // "nothing happened".
+  await waitFor(() => {
+    assert.ok(container.textContent?.includes('mcpMatrix.resyncDone'));
+  });
+  assert.ok(container.textContent?.includes('mcpMatrix.resyncChangeAdded'));
+  assert.ok(!container.textContent?.includes('mcpMatrix.resyncNoChanges'));
+});
+
+test('reports that every harness already matched when there was nothing to repair', async () => {
+  const container = await renderMatrix();
+
+  respondResync([], [{ provider: 'codex', added: 0, updated: 0, removed: 0, unchanged: 3 }]);
+  fireEvent.click(buttonByText(container, 'mcpMatrix.resync') as HTMLButtonElement);
+
+  await waitFor(() => {
+    assert.ok(container.textContent?.includes('mcpMatrix.resyncNoChanges'));
   });
 });
 

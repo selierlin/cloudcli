@@ -1277,8 +1277,8 @@ router.post(
 router.post(
   '/mcp/catalog/resync',
   asyncHandler(async (_req: Request, res: Response) => {
-    const outcomes = await mcpCatalogService.resyncCatalogToProviders();
-    res.json(createApiSuccessResponse({ outcomes }));
+    const result = await mcpCatalogService.resyncCatalogToProviders();
+    res.json(createApiSuccessResponse(result));
   }),
 );
 

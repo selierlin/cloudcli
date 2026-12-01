@@ -8,6 +8,7 @@ import TOML from '@iarna/toml';
 
 import { closeConnection, initializeDatabase, projectsDb } from '@/modules/database/index.js';
 import { ClaudeMcpProvider } from '@/modules/providers/list/claude/claude-mcp.provider.js';
+import { WorkbuddyMcpProvider } from '@/modules/providers/list/workbuddy/workbuddy-mcp.provider.js';
 import { providerMcpService } from '@/modules/providers/services/mcp.service.js';
 import { AppError } from '@/shared/utils.js';
 
@@ -867,6 +868,33 @@ test('ClaudeMcpProvider exposes raw values the redacted list hides', { concurren
     assert.deepEqual(raw.map((entry) => entry.name), ['filesystem']);
     assert.equal(raw[0].env?.API_KEY, 'super-secret');
   } finally {
+    restoreHomeDir();
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('WorkBuddyMcpProvider exposes raw values the redacted list hides', { concurrency: false }, async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-mcp-workbuddy-raw-'));
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  const restoreWorkbuddyEnv = patchWorkbuddyEnv();
+
+  try {
+    const workbuddy = new WorkbuddyMcpProvider();
+    await workbuddy.upsertServer({
+      name: 'filesystem', scope: 'user', transport: 'stdio', command: 'npx',
+      env: { API_KEY: 'super-secret' },
+    });
+
+    const redacted = await workbuddy.listServersForScope('user');
+    assert.deepEqual(redacted.map((entry) => entry.env), [{ API_KEY: '<redacted>' }]);
+
+    // The catalog resync compares a harness's copy against the stored
+    // definition, so the raw path must keep the real value — redacting it here
+    // makes every comparison report a difference.
+    const raw = await workbuddy.listRawServersForScope('user');
+    assert.equal(raw[0]?.env?.API_KEY, 'super-secret');
+  } finally {
+    restoreWorkbuddyEnv();
     restoreHomeDir();
     await fs.rm(tempRoot, { recursive: true, force: true });
   }

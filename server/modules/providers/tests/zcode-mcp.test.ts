@@ -64,6 +64,12 @@ test('ZCode MCP persists user-scope servers while preserving unknown top-level k
   assert.equal(listed.length, 1);
   assert.equal(listed[0]?.name, 'local-stdio');
 
+  // The catalog resync compares a harness's copy against the stored definition,
+  // so the raw path has to keep the real secret; a redacted value here would
+  // make every comparison look like a difference.
+  const raw = await provider.listRawServersForScope('user');
+  assert.deepEqual(raw[0]?.env, { API_KEY: 'super-secret' });
+
   const removed = await provider.removeServer({ name: 'local-stdio', scope: 'user' });
   assert.equal(removed.removed, true);
   assert.deepEqual((await readJson(configPath)).mcp.servers, {});

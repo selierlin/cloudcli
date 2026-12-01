@@ -1641,6 +1641,21 @@ export type McpCatalogProjectionOutcome = {
   error?: string;
 };
 
+/** Per-harness tally of a resync: entries it was missing (`added`), held with a different definition (`updated`), still held after being disabled (`removed`), or already matched (`unchanged`). */
+export type McpCatalogResyncProviderSummary = {
+  provider: McpProvider;
+  added: number;
+  updated: number;
+  removed: number;
+  unchanged: number;
+};
+
+/** What one resync did: the writes it attempted (`outcomes`) and the pre-write differences it found per harness (`providers`). */
+export type McpCatalogResyncResult = {
+  outcomes: McpCatalogProjectionOutcome[];
+  providers: McpCatalogResyncProviderSummary[];
+};
+
 /** Whether the MCP server form is being filled in field by field or pasted in as raw JSON, which selects the form's input mode. */
 type McpImportMode = 'form' | 'json';
 

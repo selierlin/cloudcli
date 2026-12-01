@@ -8,6 +8,8 @@ import type {
   McpCatalogConfig,
   McpCatalogEntry,
   McpCatalogProjectionOutcome,
+  McpCatalogResyncProviderSummary,
+  McpCatalogResyncResult,
   McpScope,
   McpTransport,
   ProviderMcpServer,
@@ -169,6 +171,48 @@ const toCatalogConfig = (server: ProviderMcpServer): McpCatalogConfig => {
   }
 
   return config;
+};
+
+/**
+ * Whether a harness already holds exactly the catalog's definition.
+ *
+ * Both sides pass through `toCatalogConfig`, whose normalization drops absent
+ * and empty fields, so a harness that round-trips `{}` back as `{ args: [] }`
+ * still counts as matching instead of being rewritten for nothing on every
+ * resync.
+ */
+const isEntryProjectedAs = (
+  existing: ProviderMcpServer,
+  entry: McpCatalogEntry,
+  provider: LLMProvider,
+): boolean => existing.transport === entry.transport
+  && isDeepStrictEqual(
+    toCatalogConfig(existing),
+    toCatalogConfig({
+      provider,
+      name: entry.name,
+      scope: CATALOG_SCOPE,
+      transport: entry.transport,
+      ...entry.config,
+    }),
+  );
+
+/**
+ * Reads one harness's user-scope servers as persisted, or null when its config
+ * cannot be read.
+ *
+ * A null result makes the resync fall back to the blind replay for that
+ * harness: an unreadable file must not turn a repair into a no-op.
+ */
+const readCurrentServers = async (
+  adapter: McpCatalogProjectionAdapter,
+): Promise<Map<string, ProviderMcpServer> | null> => {
+  try {
+    const servers = await adapter.listRawServersForScope(CATALOG_SCOPE);
+    return new Map(servers.map((server) => [server.name, server]));
+  } catch {
+    return null;
+  }
 };
 
 /**
@@ -536,7 +580,13 @@ export const createMcpCatalogService = (
     },
 
     /**
-     * Escape hatch: re-applies the whole catalog from its switches.
+     * Escape hatch: re-applies the catalog from its switches, writing only the
+     * entries whose harness copy differs from the catalog.
+     *
+     * Reading first is what makes the action observable: a blind replay cannot
+     * tell a repaired file from one that already matched, so it could only
+     * report "N writes ran". Comparing yields the differences found and fixed,
+     * and skips every no-op write along the way.
      *
      * Only harnesses that are enabled for at least one entry are visited. A
      * harness with no enabled entry was never written by the catalog, and the
@@ -544,9 +594,10 @@ export const createMcpCatalogService = (
      * never hold one — visiting them would only produce failures that no retry
      * could clear.
      */
-    async resyncCatalogToProviders(): Promise<McpCatalogProjectionOutcome[]> {
+    async resyncCatalogToProviders(): Promise<McpCatalogResyncResult> {
       const entries = catalog.listCatalogEntries();
       const outcomes: McpCatalogProjectionOutcome[] = [];
+      const summaries: McpCatalogResyncProviderSummary[] = [];
 
       for (const provider of providers.listProviders()) {
         if (!entries.some((entry) => entry.enabled[provider.id])) {
@@ -554,6 +605,15 @@ export const createMcpCatalogService = (
         }
 
         const external = new Set(provider.mcp.listExternallyManagedNames?.() ?? []);
+        const current = await readCurrentServers(provider.mcp);
+        const summary: McpCatalogResyncProviderSummary = {
+          provider: provider.id,
+          added: 0,
+          updated: 0,
+          removed: 0,
+          unchanged: 0,
+        };
+
         for (const entry of entries) {
           // The harness supplies this name itself, so there is neither a
           // CloudCLI row to rewrite nor one to clear.
@@ -561,15 +621,37 @@ export const createMcpCatalogService = (
             continue;
           }
 
-          outcomes.push(
-            entry.enabled[provider.id]
-              ? await projectUpsert(entry, provider.id)
-              : await projectRemove(entry, provider.id),
-          );
+          const existing = current?.get(entry.name);
+
+          if (entry.enabled[provider.id]) {
+            // An unreadable config (`current === null`) falls back to the blind
+            // replay: writing is the only way left to reach that harness.
+            if (current === null || !existing) {
+              outcomes.push(await projectUpsert(entry, provider.id));
+              summary.added += 1;
+            } else if (!isEntryProjectedAs(existing, entry, provider.id)) {
+              outcomes.push(await projectUpsert(entry, provider.id));
+              summary.updated += 1;
+            } else {
+              summary.unchanged += 1;
+            }
+            continue;
+          }
+
+          // A disabled entry is only touched when the harness still holds it: a
+          // missing one has nothing to clear.
+          if (current === null || existing) {
+            outcomes.push(await projectRemove(entry, provider.id));
+            summary.removed += 1;
+          } else {
+            summary.unchanged += 1;
+          }
         }
+
+        summaries.push(summary);
       }
 
-      return outcomes;
+      return { outcomes, providers: summaries };
     },
 
     /**

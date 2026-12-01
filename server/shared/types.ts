@@ -1321,6 +1321,36 @@ export type McpCatalogProjectionOutcome = {
   error?: string;
 };
 
+/**
+ * Per-harness tally of what one catalog resync found before writing.
+ *
+ * `added` counts enabled entries the harness did not hold, `updated` counts
+ * entries it held with a different definition, `removed` counts disabled entries
+ * still lingering in the harness, and `unchanged` counts entries that already
+ * matched. Only the first three produce a write, which is what lets the UI say
+ * "3 differences repaired" instead of "N writes attempted".
+ */
+export type McpCatalogResyncProviderSummary = {
+  provider: LLMProvider;
+  added: number;
+  updated: number;
+  removed: number;
+  unchanged: number;
+};
+
+/**
+ * Result of re-applying the catalog from its switches.
+ *
+ * `outcomes` holds only the writes the resync actually performed (one per
+ * difference), and `providers` holds the pre-write tally per visited harness.
+ * A harness absent from `providers` was never visited because no entry is
+ * enabled for it.
+ */
+export type McpCatalogResyncResult = {
+  outcomes: McpCatalogProjectionOutcome[];
+  providers: McpCatalogResyncProviderSummary[];
+};
+
 // ---------------------------
 //----------------- PROVIDER AUTH TYPES ------------
 /**
