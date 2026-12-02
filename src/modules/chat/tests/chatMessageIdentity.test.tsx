@@ -121,6 +121,7 @@ const paneProps = (
   allMessagesLoaded: true,
   isLoadingAllMessages: false,
   loadAllJustFinished: false,
+  loadAllTooLarge: false,
   showLoadAllOverlay: false,
   createDiff: () => [],
   onGrantToolPermission: () => ({ success: false }),

@@ -1006,6 +1006,8 @@ export function useSessionStore(
     sessionId: string,
     opts: SessionMessagesRequestOptions & {
       canRequest?: CanRequestHistory;
+      /** Rethrows a failed request so the caller can read the server's error code. */
+      throwOnError?: boolean;
     } = {},
   ) => {
     const slot = getSlot(sessionId);
@@ -1013,7 +1015,7 @@ export function useSessionStore(
     notify(sessionId);
 
     return enqueueHistoryMutation(slot, async () => {
-      const { canRequest = () => true, ...requestOptions } = opts;
+      const { canRequest = () => true, throwOnError = false, ...requestOptions } = opts;
       if (!canRequest()) {
         slot.status = 'idle';
         notify(sessionId);
@@ -1062,6 +1064,7 @@ export function useSessionStore(
         console.error(`[SessionStore] fetch failed for ${sessionId}:`, error);
         slot.status = 'error';
         notify(sessionId);
+        if (throwOnError) throw error;
         return slot;
       }
     });

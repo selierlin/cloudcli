@@ -178,6 +178,7 @@
       "loadAll": "Alle Nachrichten laden",
       "loadingAll": "Alle Nachrichten werden geladen...",
       "allLoaded": "Alle Nachrichten geladen",
+      "loadAllTooLarge": "Diese Unterhaltung ist zu groß, um sie vollständig zu laden. Blättern Sie nach oben, um sie seitenweise zu lesen.",
       "perfWarning": "Alle Nachrichten geladen – Scrollen kann langsamer sein. Klick auf 'Nach unten scrollen', um die Leistung wiederherzustellen."
     }
   },

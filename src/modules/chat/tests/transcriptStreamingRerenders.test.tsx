@@ -112,6 +112,7 @@ function paneProps(chatMessages: ChatMessage[]) {
     allMessagesLoaded: true,
     isLoadingAllMessages: false,
     loadAllJustFinished: false,
+    loadAllTooLarge: false,
     showLoadAllOverlay: false,
     showRawParameters: false,
     showThinking: true,

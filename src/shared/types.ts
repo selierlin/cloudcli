@@ -704,6 +704,12 @@ export type SessionMessagesRequestOptions = {
   byteBudget?: number;
   cursor?: string;
   seek?: SessionHistorySeekTarget;
+  /**
+   * Byte cap for an unbounded (`limit: null`) read. The server refuses with
+   * `HISTORY_TOO_LARGE` instead of sending a payload the device cannot hold;
+   * paged reads ignore it.
+   */
+  maxBytes?: number;
 };
 
 /** Stable facts from a search result used to request a bounded history window around it. */

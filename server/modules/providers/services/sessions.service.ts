@@ -9,6 +9,7 @@ import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-c
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
 import {
+  assertHistoryWithinByteLimit,
   paginateHistoryByCursor,
   paginateHistoryByTurn,
 } from '@/modules/providers/services/turn-history-pagination.service.js';
@@ -1032,7 +1033,7 @@ export const sessionsService = {
 
   async fetchHistory(
     sessionId: string,
-    options: Pick<FetchHistoryOptions, 'limit' | 'offset' | 'pageMode' | 'byteBudget' | 'cursor' | 'seek'> = {},
+    options: Pick<FetchHistoryOptions, 'limit' | 'offset' | 'pageMode' | 'byteBudget' | 'cursor' | 'seek' | 'maxBytes'> = {},
   ): Promise<FetchHistoryResult> {
     const session = sessionsDb.getSessionById(sessionId);
     if (!session) {
@@ -1102,6 +1103,13 @@ export const sessionsService = {
         usesPagedHistory ? null : requestedLimit,
         usesPagedHistory ? 0 : requestedOffset,
       );
+    }
+
+    // An unbounded read hands the whole transcript over in one payload. A
+    // client that knows it cannot hold that much asks for a cap and gets a
+    // refusal instead of an allocation it would die parsing.
+    if (!usesPagedHistory && requestedLimit === null && options.maxBytes !== undefined) {
+      assertHistoryWithinByteLimit(result.messages, options.maxBytes);
     }
 
     if (usesPagedHistory) {

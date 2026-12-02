@@ -229,6 +229,7 @@
       "loadAll": "Načíst všechny zprávy",
       "loadingAll": "Načítání všech zpráv...",
       "allLoaded": "Všechny zprávy načteny",
+      "loadAllTooLarge": "Tato konverzace je příliš velká, než aby se načetla celá. Posouváním nahoru čtěte po stránkách.",
       "perfWarning": "Všechny zprávy načteny – posouvání může být pomalejší. Výkon obnovíte kliknutím na „Posunout na konec“."
     }
   },

@@ -242,6 +242,7 @@
       "loadAll": "Tüm mesajları yükle",
       "loadingAll": "Tüm mesajlar yükleniyor...",
       "allLoaded": "Tüm mesajlar yüklendi",
+      "loadAllTooLarge": "Bu konuşma bu cihazda tamamen yüklenemeyecek kadar büyük. Sayfa sayfa okumak için yukarı kaydırın.",
       "perfWarning": "Tüm mesajlar yüklendi — kaydırma yavaşlayabilir. Performansı geri getirmek için \"En alta git\"e tıkla."
     }
   },

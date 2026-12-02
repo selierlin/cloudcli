@@ -969,6 +969,14 @@ export type FetchHistoryOptions = {
   cursor?: string;
   /** Stable facts from a search hit used to open a bounded Turn page around it. */
   seek?: HistorySeekTarget;
+  /**
+   * Upper bound on the serialized bytes of an unbounded (`limit: null`) read.
+   *
+   * A phone cannot hold a 100 MB transcript in its JS heap, so it asks for a
+   * cap and gets a `HISTORY_TOO_LARGE` refusal instead of a payload it would
+   * die parsing. Paged reads are already bounded by `byteBudget` and ignore it.
+   */
+  maxBytes?: number;
 };
 
 /** Identifies one normalized history row without depending on volatile transport ids. */

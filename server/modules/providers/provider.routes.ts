@@ -1633,6 +1633,11 @@ router.get(
     const seekAfterTurns = usesPagedHistory
       ? parseBoundedIntegerQuery(req.query.seekAfterTurns, 'seekAfterTurns', DEFAULT_SEEK_AFTER_TURNS, 0, 8)
       : undefined;
+    // Only an unbounded rows read can grow without limit; paged modes are
+    // already bounded by `byteBudget`.
+    const maxBytes = usesPagedHistory
+      ? undefined
+      : parseBoundedIntegerQuery<number | null>(req.query.maxBytes, 'maxBytes', null, 1024) ?? undefined;
 
     const result = await sessionsService.fetchHistory(sessionId, {
       limit,
@@ -1640,6 +1645,7 @@ router.get(
       pageMode,
       byteBudget,
       cursor,
+      maxBytes,
       seek: seekSeq !== undefined || seekTimestamp || seekSnippet || seekAnchorId
         ? {
             ...(seekSeq !== undefined ? { seq: seekSeq } : {}),

@@ -7,6 +7,7 @@ import {
   decodeHistoryCursor,
 } from '@/modules/providers/services/history-cursor.service.js';
 import {
+  assertHistoryWithinByteLimit,
   paginateHistoryByCursor,
   paginateHistoryByTurn,
 } from '@/modules/providers/services/turn-history-pagination.service.js';
@@ -593,4 +594,32 @@ test('a truncated transcript resets the cursor instead of returning a stitched p
 
   assert.equal(reset.pageInfo?.reset, true);
   assert.deepEqual(reset.messages.map((message) => message.id), ['u2', 'a2']);
+});
+
+test('an unbounded read past its byte cap is refused with the measured size', () => {
+  const messages = [row('u1', 'user', 'question'), row('a1', 'assistant', 'answer')];
+  const bytes = messages.reduce(
+    (total, message) => total + Buffer.byteLength(JSON.stringify(message), 'utf8'),
+    0,
+  );
+
+  // The cap is inclusive: exactly the payload's size still travels, one byte
+  // less refuses, and the refusal names both numbers so a client can explain
+  // itself.
+  assert.doesNotThrow(() => assertHistoryWithinByteLimit(messages, bytes));
+  assert.throws(
+    () => assertHistoryWithinByteLimit(messages, bytes - 1),
+    (error: unknown) => {
+      const refusal = error as {
+        code?: string;
+        statusCode?: number;
+        details?: { bytes?: number; maxBytes?: number };
+      };
+      assert.equal(refusal.code, 'HISTORY_TOO_LARGE');
+      assert.equal(refusal.statusCode, 413);
+      assert.equal(refusal.details?.bytes, bytes);
+      assert.equal(refusal.details?.maxBytes, bytes - 1);
+      return true;
+    },
+  );
 });

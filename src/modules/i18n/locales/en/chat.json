@@ -505,6 +505,7 @@
       "loadAll": "Load all messages",
       "loadingAll": "Loading all messages...",
       "allLoaded": "All messages loaded",
+      "loadAllTooLarge": "This conversation is too large to load in full on this device. Scroll up to read it in pages.",
       "perfWarning": "All messages loaded — scrolling may be slower. Click \"Scroll to bottom\" to restore performance."
     }
   },

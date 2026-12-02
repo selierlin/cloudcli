@@ -232,6 +232,7 @@
       "loadAll": "Cargar todos los mensajes",
       "loadingAll": "Cargando todos los mensajes...",
       "allLoaded": "Todos los mensajes cargados",
+      "loadAllTooLarge": "Esta conversación es demasiado grande para cargarla entera en este dispositivo. Desplázate hacia arriba para leerla por páginas.",
       "perfWarning": "Todos los mensajes cargados — el desplazamiento puede ser más lento. Haz clic en \"Ir al final\" para recuperar el rendimiento."
     }
   },

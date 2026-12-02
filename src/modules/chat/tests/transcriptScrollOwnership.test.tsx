@@ -1646,6 +1646,82 @@ describe('render-window growth restore', () => {
       'an armed restore must not outlive its own commit and fire on a later one',
     );
   });
+
+  it('keeps paging when the server refuses a full load for size', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([
+      [SESSION_A, buildMessages(300)],
+    ]);
+    const store = createStore(messages);
+    const { result } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+
+    // The mount effect also reads a page; only the rows-mode full read is
+    // refused, so the refusal cannot be consumed by the other call.
+    const resolvePage = store.fetchFromServer.getMockImplementation()!;
+    store.fetchFromServer.mockImplementation(async (sessionId: string, options?: unknown) => {
+      if ((options as { pageMode?: string } | undefined)?.pageMode !== 'turns') {
+        // Only the server's code is the contract; matching by error class would
+        // break under this file's `vi.resetModules()`.
+        throw Object.assign(new Error('HTTP 413'), { code: 'HISTORY_TOO_LARGE' });
+      }
+      return resolvePage(sessionId, options);
+    });
+
+    await act(async () => {
+      await result.current.loadAllMessages();
+    });
+
+    assert.equal(result.current.allMessagesLoaded, false, 'a refusal loads nothing');
+    assert.equal(result.current.loadAllTooLarge, true);
+    assert.equal(
+      result.current.showLoadAllOverlay,
+      true,
+      'the refusal surfaces the explanation pill on the click that caused it',
+    );
+
+    // A second click is answered from the refusal already on record instead of
+    // repeating a request the server will only refuse again.
+    const requestsBeforeRetry = store.fetchFromServer.mock.calls.length;
+    await act(async () => {
+      await result.current.loadAllMessages();
+    });
+    assert.equal(store.fetchFromServer.mock.calls.length, requestsBeforeRetry);
+  });
+
+  it('asks for the phone byte cap only inside the native shell', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([
+      [SESSION_A, buildMessages(300)],
+    ]);
+    const store = createStore(messages);
+    const { result } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+
+    // The mount effect's page is not the request under test; read only the
+    // rows-mode full read the button sends.
+    const loadAllRequest = () => store.fetchFromServer.mock.calls
+      .filter(([, options]) => (options as { pageMode?: string } | undefined)?.pageMode !== 'turns')
+      .at(-1)?.[1] as { maxBytes?: number } | undefined;
+
+    await act(async () => {
+      await result.current.loadAllMessages();
+    });
+    assert.equal(loadAllRequest()?.maxBytes, undefined, 'the desktop keeps the unbounded read');
+
+    const capacitor = window as unknown as { Capacitor?: unknown };
+    capacitor.Capacitor = { isNativePlatform: () => true };
+    try {
+      await act(async () => {
+        await result.current.loadAllMessages();
+      });
+    } finally {
+      delete capacitor.Capacitor;
+    }
+    assert.equal(loadAllRequest()?.maxBytes, 20 * 1024 * 1024);
+  });
 });
 
 describe('render window alignment', () => {

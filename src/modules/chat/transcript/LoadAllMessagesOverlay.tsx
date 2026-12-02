@@ -17,6 +17,8 @@ type LoadAllMessagesOverlayProps = {
   showLoadAllOverlay: boolean;
   isLoadingAllMessages: boolean;
   loadAllJustFinished: boolean;
+  /** The server refused a full load because the transcript exceeds the device's byte cap. */
+  loadAllTooLarge: boolean;
   totalMessages: number;
   onLoadAllMessages: () => void;
 };
@@ -29,6 +31,7 @@ export default function LoadAllMessagesOverlay({
   showLoadAllOverlay,
   isLoadingAllMessages,
   loadAllJustFinished,
+  loadAllTooLarge,
   totalMessages,
   onLoadAllMessages,
 }: LoadAllMessagesOverlayProps) {
@@ -57,7 +60,12 @@ export default function LoadAllMessagesOverlay({
           style={!isLoadingAllMessages ? { animation: 'loadAllOverlayAutoFade 2500ms ease forwards' } : undefined}
         >
           <style>{loadAllOverlayAnimationStyle}</style>
-          {loadAllJustFinished ? (
+          {loadAllTooLarge ? (
+            // A refusal, said plainly: the session stays readable page by page.
+            <div className="rounded-full bg-amber-600 px-4 py-1.5 text-xs font-medium text-n-white shadow-lg dark:bg-amber-500">
+              {t('session.messages.loadAllTooLarge')}
+            </div>
+          ) : loadAllJustFinished ? (
             <div className="flex items-center space-x-2 rounded-full bg-green-600 px-4 py-1.5 text-xs font-medium text-n-white shadow-lg dark:bg-green-500">
               <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />

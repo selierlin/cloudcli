@@ -120,6 +120,30 @@ function serializedBytes(messages: NormalizedMessage[], start: number, end: numb
   return bytes;
 }
 
+/**
+ * Refuses an unbounded history read that would exceed the byte cap the caller
+ * asked for.
+ *
+ * The same per-row serialized accounting the paged readers budget against is
+ * used here, so the cap measures what the client would actually receive and
+ * parse. Throwing instead of trimming is deliberate: a rows-mode page carries
+ * an offset from the start of the transcript, so a tail-truncated reply could
+ * not be paginated further without a second contract.
+ */
+export function assertHistoryWithinByteLimit(
+  messages: NormalizedMessage[],
+  maxBytes: number,
+): void {
+  const bytes = serializedBytes(messages, 0, messages.length);
+  if (bytes > maxBytes) {
+    throw new AppError('The session history is larger than the client can hold.', {
+      code: 'HISTORY_TOO_LARGE',
+      statusCode: 413,
+      details: { bytes, maxBytes },
+    });
+  }
+}
+
 function findSeekWindowStart(
   messages: NormalizedMessage[],
   seekIndex: number,

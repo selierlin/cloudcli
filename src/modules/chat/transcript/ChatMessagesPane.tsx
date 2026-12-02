@@ -225,6 +225,8 @@ type ChatMessagesPaneProps = {
   allMessagesLoaded: boolean;
   isLoadingAllMessages: boolean;
   loadAllJustFinished: boolean;
+  /** The server refused a full load because the transcript exceeds the device's byte cap. */
+  loadAllTooLarge: boolean;
   showLoadAllOverlay: boolean;
   createDiff: any;
   onFileOpen?: (filePath: string, diffInfo?: unknown) => void;
@@ -307,6 +309,7 @@ function ChatMessagesPane({
   allMessagesLoaded,
   isLoadingAllMessages,
   loadAllJustFinished,
+  loadAllTooLarge,
   showLoadAllOverlay,
   createDiff,
   onEditMessage,
@@ -719,6 +722,7 @@ function ChatMessagesPane({
               showLoadAllOverlay={showLoadAllOverlay}
               isLoadingAllMessages={isLoadingAllMessages}
               loadAllJustFinished={loadAllJustFinished}
+              loadAllTooLarge={loadAllTooLarge}
               totalMessages={totalMessages}
               onLoadAllMessages={loadAllMessages}
             />

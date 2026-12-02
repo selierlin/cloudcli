@@ -191,6 +191,7 @@ export const sessionMessagesUrl = (
     byteBudget,
     cursor,
     seek,
+    maxBytes,
   }: SessionMessagesRequestOptions = {},
 ): string => {
   const base = `/api/providers/sessions/${encodeURIComponent(sessionId)}/messages`;
@@ -208,7 +209,7 @@ export const sessionMessagesUrl = (
     })}`;
   }
   return limit === null || limit === undefined
-    ? base
+    ? `${base}${query({ maxBytes })}`
     : `${base}${query({ limit, offset: offset ?? 0 })}`;
 };
 

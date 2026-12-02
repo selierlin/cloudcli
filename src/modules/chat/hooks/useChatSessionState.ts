@@ -35,6 +35,7 @@ import {
 } from '@/modules/chat/utils/historyStartPagination';
 import type { HistoryStartPageState } from '@/modules/chat/utils/historyStartPagination';
 import { readSelectedProvider } from '@/shared/selectedProvider';
+import { isCapacitorNativeShell } from '@/shared/utils';
 import { noteScrollWrite, noteTranscriptEvent } from '@/shared/debug/scrollDiagnostics';
 import type { SearchTarget } from '@/modules/chat/utils/searchTargetLocator';
 import { useSideQuestions } from '@/modules/chat/hooks/useSideQuestions';
@@ -45,6 +46,15 @@ const INITIAL_VISIBLE_MESSAGES = 100;
 const VISIBLE_WINDOW_GROWTH_ROWS = 100;
 /** Screens from the top within which loaded-but-unrendered rows are grown in. */
 const WINDOW_AUTO_EXPAND_SCREENS = 1.5;
+/**
+ * Byte cap for an interactive full-history load in the native phone shell.
+ *
+ * The WebView holds the parsed transcript next to the raw JSON response, so a
+ * session past this size is refused by the server before the phone can run out
+ * of JS heap (D1). Desktop keeps the unbounded read: the cap is a phone memory
+ * guard, not a product limit.
+ */
+const NATIVE_LOAD_ALL_MAX_BYTES = 20 * 1024 * 1024;
 
 /**
  * Whether a reported budget accounts for no tokens at all.
@@ -64,6 +74,20 @@ const isZeroTokenUsage = (usage: Record<string, unknown> | null | undefined): bo
     return Number.isFinite(parsed) ? parsed : 0;
   };
   return read(usage.used) === 0 && read(usage.inputTokens) + read(usage.outputTokens) === 0;
+};
+
+/**
+ * The server's error code from a failed history request.
+ *
+ * Read off the value instead of matching an error class: the store builds its
+ * request errors in another module, and matching by class breaks whenever that
+ * module is re-instantiated (test module resets, HMR), while the code string is
+ * the server's own contract.
+ */
+const errorCodeOf = (error: unknown): string | undefined => {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' ? code : undefined;
 };
 
 /**
@@ -528,6 +552,12 @@ export function useChatSessionState({
   const [allMessagesLoaded, setAllMessagesLoaded] = useState(false);
   const [isLoadingAllMessages, setIsLoadingAllMessages] = useState(false);
   const [loadAllJustFinished, setLoadAllJustFinished] = useState(false);
+  /**
+   * The server refused a full load because the transcript exceeds the phone's
+   * byte cap. Stays true for the session so the affordance explains itself
+   * instead of offering the same doomed request again.
+   */
+  const [loadAllTooLarge, setLoadAllTooLarge] = useState(false);
   const [showLoadAllOverlay, setShowLoadAllOverlay] = useState(false);
   /**
    * Bumped by every arm of `pendingScrollRestoreRef`.
@@ -788,6 +818,7 @@ export function useChatSessionState({
     allMessagesLoadedRef.current = false;
     setIsLoadingAllMessages(false);
     setLoadAllJustFinished(false);
+    setLoadAllTooLarge(false);
     setShowLoadAllOverlay(false);
     setSearchTarget(null);
     wasNearTopRef.current = false;
@@ -2161,6 +2192,7 @@ export function useChatSessionState({
     allMessagesLoadedRef.current = false;
     setIsLoadingAllMessages(false);
     setLoadAllJustFinished(false);
+    setLoadAllTooLarge(false);
     setShowLoadAllOverlay(false);
     wasNearTopRef.current = false;
     // The lock is a promise about the page that was just inserted above the
@@ -2699,10 +2731,26 @@ export function useChatSessionState({
   // "Load all" overlay visibility is driven by scroll-to-top in handleScroll;
   // timers are cleared on session change via the reset effect above.
 
+  /** Shows the load-all pill for its fixed dwell, replacing any earlier timer. */
+  const showLoadAllPill = useCallback(() => {
+    if (loadAllOverlayTimerRef.current) clearTimeout(loadAllOverlayTimerRef.current);
+    setShowLoadAllOverlay(true);
+    loadAllOverlayTimerRef.current = setTimeout(() => {
+      setShowLoadAllOverlay(false);
+      loadAllOverlayTimerRef.current = null;
+    }, 2500);
+  }, []);
+
   const loadAllMessages = useCallback(async () => {
     if (!isActive) return;
     if (!selectedSession || !selectedProject) return;
     if (isLoadingAllMessages) return;
+    if (loadAllTooLarge) {
+      // Already refused for size: asking again would only refuse again. The
+      // click still deserves an answer, so surface the explanation pill.
+      showLoadAllPill();
+      return;
+    }
     const requestSessionId = selectedSession.id;
     allMessagesLoadedRef.current = true;
     isLoadingMoreRef.current = true;
@@ -2726,10 +2774,14 @@ export function useChatSessionState({
       const slot = await sessionStore.fetchFromServer(requestSessionId, {
         limit: null,
         offset: 0,
+        // The phone shell caps the payload; either side of the cap the request
+        // is the same, and the server refuses over-size reads before sending.
+        ...(isCapacitorNativeShell() ? { maxBytes: NATIVE_LOAD_ALL_MAX_BYTES } : {}),
         canRequest: () => (
           isActiveRef.current
           && activeSessionIdRef.current === requestSessionId
         ),
+        throwOnError: true,
       });
 
       if (activeSessionIdRef.current !== requestSessionId) return;
@@ -2758,14 +2810,21 @@ export function useChatSessionState({
         setShowLoadAllOverlay(false);
       }
     } catch (error) {
-      console.error('Error loading all messages:', error);
+      // A size refusal is an answer, not a failure: keep the transcript as it
+      // is and let the pill explain why the request will not be offered again.
+      if (errorCodeOf(error) === 'HISTORY_TOO_LARGE') {
+        setLoadAllTooLarge(true);
+        showLoadAllPill();
+      } else {
+        console.error('Error loading all messages:', error);
+        setShowLoadAllOverlay(false);
+      }
       allMessagesLoadedRef.current = false;
-      setShowLoadAllOverlay(false);
     } finally {
       isLoadingMoreRef.current = false;
       setIsLoadingAllMessages(false);
     }
-  }, [armScrollRestore, isActive, selectedSession, selectedProject, isLoadingAllMessages, sessionStore, setIsUserScrolledUp]);
+  }, [armScrollRestore, isActive, selectedSession, selectedProject, isLoadingAllMessages, loadAllTooLarge, sessionStore, setIsUserScrolledUp, showLoadAllPill]);
 
   const loadEarlierMessages = useCallback(() => {
     // Pure render-window growth: the store already holds every message, so this
@@ -2850,6 +2909,7 @@ export function useChatSessionState({
     allMessagesLoaded,
     isLoadingAllMessages,
     loadAllJustFinished,
+    loadAllTooLarge,
     showLoadAllOverlay,
     createDiff,
     scrollContainerRef,

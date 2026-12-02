@@ -735,6 +735,50 @@ test('session messages route compresses large history responses', async (t) => {
   });
 });
 
+test('an unbounded messages read above its byte cap is refused', async (t) => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    sessionsDb.createAppSession('capped-history-session', 'claude', workspacePath);
+    sessionsDb.assignProviderSessionId('capped-history-session', 'claude-native-capped');
+
+    mock.method(providerRegistry, 'resolveProvider', (() => ({
+      sessions: {
+        fetchHistory: async () => ({
+          messages: [
+            {
+              id: 'capped-message',
+              sessionId: 'claude-native-capped',
+              timestamp: '2026-08-26T10:00:00.000Z',
+              provider: 'claude',
+              kind: 'text',
+              role: 'assistant',
+              content: 'history payload '.repeat(100),
+            },
+          ],
+          total: 1,
+          hasMore: false,
+          offset: 0,
+          limit: null,
+        }),
+      },
+    })) as unknown as typeof providerRegistry.resolveProvider);
+    t.after(() => mock.reset());
+
+    const refused = await fetch(
+      `${baseUrl}/api/providers/sessions/capped-history-session/messages?maxBytes=1024`,
+    );
+    const refusal = await refused.json() as { error: { code: string } };
+    assert.equal(refused.status, 413);
+    assert.equal(refusal.error.code, 'HISTORY_TOO_LARGE');
+
+    // The same read under a cap it meets is served: the refusal is size, not
+    // the parameter itself.
+    const served = await fetch(
+      `${baseUrl}/api/providers/sessions/capped-history-session/messages?maxBytes=10000`,
+    );
+    assert.equal(served.status, 200);
+  });
+});
+
 test('turn pagination cursor keeps the original snapshot when a newer turn is appended', async (t) => {
   await withProviderServer(async (baseUrl, workspacePath) => {
     sessionsDb.createAppSession('turn-page-session', 'claude', workspacePath);
