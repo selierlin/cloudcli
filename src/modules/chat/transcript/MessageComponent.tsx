@@ -40,8 +40,6 @@ type MessageComponentProps = {
   isProcessRunMember?: boolean;
   /** The containing process renders the harness header once for all of its assistant messages. */
   hidesProcessIdentity?: boolean;
-  /** Search temporarily reveals this reasoning block without taking disclosure ownership from the user. */
-  isReasoningSearchTarget?: boolean;
   suppressReasoningAutoCollapse?: boolean;
   onReasoningUserOpenChange?: (key: string, open: boolean) => void;
   onReasoningProgramOpen?: (key: string) => void;
@@ -101,7 +99,7 @@ function SideQuestionDismissButton({ label, onDismiss }: { label: string; onDism
  * Rendered by chat's ChatMessagesPane and ToolGroupContainer to draw one
  * transcript entry — user turn, assistant turn, or a tool call and its result.
  */
-const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, reasoningPresentation, reasoningDisclosureState, isProcessRunMember, hidesProcessIdentity, isReasoningSearchTarget, suppressReasoningAutoCollapse, onReasoningUserOpenChange, onReasoningProgramOpen, onReasoningProgramCollapse, onEditMessage, onForkFromMessage, onAskAsideFromMessage, isExportSelecting, isExportSelected, onSelectExportRow, turnDurationMs }: MessageComponentProps) => {
+const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, reasoningPresentation, reasoningDisclosureState, isProcessRunMember, hidesProcessIdentity, suppressReasoningAutoCollapse, onReasoningUserOpenChange, onReasoningProgramOpen, onReasoningProgramCollapse, onEditMessage, onForkFromMessage, onAskAsideFromMessage, isExportSelecting, isExportSelected, onSelectExportRow, turnDurationMs }: MessageComponentProps) => {
   const { t } = useTranslation('chat');
   // A side question never groups with its neighbours: it is drawn as its own
   // tinted aside regardless of what came before or after it.
@@ -653,15 +651,14 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
               /* Thinking messages — Reasoning component (ai-elements pattern).
                  Standalone streaming reasoning opens itself; reasoning inside
                  a Process Run stays folded except while it is the live
-                 stream, so narration remains the visible spine. A matching
-                 search reveal overrides the fold.
+                 stream, so narration remains the visible spine. A reveal
+                 opens it by writing user ownership into the disclosure state.
                  The body keeps one element type across streaming completion. */
               <Reasoning
                 open={
                   isProcessRunMember
                     ? Boolean(
-                        isReasoningSearchTarget
-                        || reasoningDisclosureState?.ownership === 'user_open'
+                        reasoningDisclosureState?.ownership === 'user_open'
                         // A still-streaming block reveals itself while its run
                         // is open — the reader expanded the process to watch it
                         // work. Completion drops the term, so the block folds

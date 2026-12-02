@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -35,7 +35,7 @@ type ToolGroupContainerProps = {
   showThinking?: boolean;
   selectedProject?: Project | null;
   provider: LLMProvider | string;
-  /** Changes whenever search targets one of this group's tools. */
+  /** Changes whenever a reveal targets one of this group's tools; opens the batch once. */
   revealRequestId?: number;
 };
 
@@ -136,10 +136,17 @@ function ToolGroupContainer({
   // Standalone batches own their toggle locally; Process Run batches lift it
   // so closing the outer disclosure does not discard the user's reading state.
   const [internalExpanded, setInternalExpanded] = useState(!isGrouped);
-  const isExpanded = Boolean(
-    revealRequestId !== undefined
-    || (expanded ?? internalExpanded)
-  );
+  // A standalone batch opens from a reveal by writing the state once. A lift-
+  // owned batch is opened by the pane, which holds that disclosure; either way
+  // the open is a state change, so the reader's own toggle wins afterwards.
+  const seededRevealRequestIdRef = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (expanded !== undefined || revealRequestId === undefined) return;
+    if (seededRevealRequestIdRef.current === revealRequestId) return;
+    seededRevealRequestIdRef.current = revealRequestId;
+    setInternalExpanded(true);
+  }, [expanded, revealRequestId]);
+  const isExpanded = Boolean(expanded ?? internalExpanded);
   const toggleExpanded = () => {
     const nextExpanded = !isExpanded;
     if (expanded === undefined) setInternalExpanded(nextExpanded);

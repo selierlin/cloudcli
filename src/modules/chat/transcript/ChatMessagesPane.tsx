@@ -123,6 +123,11 @@ function estimateToolGroupRowHeight(messages: ChatMessage[], collapseAbove?: num
 const TOP_CHROME_SLOT_CLASS =
   'min-h-10 border-b border-border py-2 text-center text-sm text-muted-foreground';
 
+/** Lifted disclosure key for a Process Run's tool batch, named by its first member. */
+function processToolDisclosureKey(firstMemberKey: string): string {
+  return `process-tools:${firstMemberKey}`;
+}
+
 type ExecutionDisclosure = 'user_open' | 'user_closed';
 type ExecutionDisclosureRegistry = Record<string, Record<string, ExecutionDisclosure>>;
 const EMPTY_EXECUTION_DISCLOSURE: Record<string, ExecutionDisclosure> = {};
@@ -459,16 +464,16 @@ function ChatMessagesPane({
     () => groupConsecutiveTools(visibleMessages, Boolean(showThinking)),
     [visibleMessages, showThinking],
   );
-  const revealedMessageKey = useMemo(() => {
+  const revealedMessage = useMemo(() => {
     if (!revealRequest || revealRequest.sessionId !== sessionId) return undefined;
     // Match on the row's stable key: a timestamp can name several rows (tool
     // use and its result are often stamped alike), and picking the first one
     // discloses the wrong group.
-    const target = visibleMessages.find(
+    return visibleMessages.find(
       (message) => getTranscriptMessageKey(message) === revealRequest.messageKey,
     );
-    return target ? getMessageKey(target) : undefined;
-  }, [getMessageKey, revealRequest, sessionId, visibleMessages]);
+  }, [revealRequest, sessionId, visibleMessages]);
+  const revealedMessageKey = revealedMessage ? getMessageKey(revealedMessage) : undefined;
   const resolveExecutionDisclosure = useCallback(
     (group: { disclosureKey: string; disclosureAliases: string[] }) =>
       executionDisclosure[group.disclosureKey] ??
@@ -498,6 +503,69 @@ function ChatMessagesPane({
   const revealedExecutionDisclosureKey = revealedMessageKey
     ? executionProjection.memberDisclosureKeys.get(revealedMessageKey)
     : undefined;
+  // The Process Run batch that holds the revealed row, when the row is one of
+  // its tools. Its disclosure is lifted, so the reveal has to open it here.
+  const revealedToolDisclosureKey = useMemo(() => {
+    if (!revealedMessageKey) return undefined;
+    for (const item of groupedVisibleMessages) {
+      if (!isToolGroupItem(item)) continue;
+      const keys = item.messages.map(getMessageKey);
+      if (!keys.includes(revealedMessageKey)) continue;
+      const nested = keys.some((key) => executionProjection.memberDisclosureKeys.has(key));
+      return nested ? processToolDisclosureKey(keys[0]!) : undefined;
+    }
+    return undefined;
+  }, [executionProjection, getMessageKey, groupedVisibleMessages, revealedMessageKey]);
+
+  // A reveal is the reader asking to see one row, so it opens that row's run,
+  // batch and reasoning block once. Writing the open into the disclosure state
+  // — rather than forcing it while rendering — is what hands the fold back:
+  // after this frame the reader's own toggle wins. A new request opens again.
+  const seededRevealRef = useRef<{ sessionId: string | null; requestId: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!revealRequest || revealRequest.sessionId !== sessionId) return;
+    const seeded = seededRevealRef.current;
+    if (seeded?.sessionId === sessionId && seeded.requestId === revealRequest.requestId) return;
+    if (!revealedMessageKey) return;
+    seededRevealRef.current = { sessionId, requestId: revealRequest.requestId };
+    if (revealedExecutionDisclosureKey) {
+      dispatchExecutionDisclosure({
+        type: 'toggle',
+        sessionKey: sessionDisclosureKey,
+        disclosureKey: revealedExecutionDisclosureKey,
+        open: true,
+      });
+    }
+    if (revealedToolDisclosureKey) {
+      dispatchExecutionDisclosure({
+        type: 'toggle',
+        sessionKey: sessionDisclosureKey,
+        disclosureKey: revealedToolDisclosureKey,
+        open: true,
+      });
+    }
+    const reasoningPresentation = revealedMessage
+      ? reasoningPresentations.get(revealedMessage)
+      : undefined;
+    if (reasoningPresentation) {
+      dispatchDisclosure({
+        type: 'user',
+        key: reasoningPresentation.disclosureKey,
+        open: true,
+      });
+    }
+  }, [
+    dispatchDisclosure,
+    reasoningPresentations,
+    revealRequest,
+    revealedExecutionDisclosureKey,
+    revealedMessage,
+    revealedMessageKey,
+    revealedToolDisclosureKey,
+    sessionDisclosureKey,
+    sessionId,
+  ]);
+
   const hasTopChrome =
     (isLoadingMoreMessages && !isLoadingAllMessages && !allMessagesLoaded) ||
     (hasMoreMessages && !isLoadingMoreMessages && !allMessagesLoaded && totalMessages > 0) ||
@@ -517,10 +585,9 @@ function ChatMessagesPane({
   const isExecutionProcessCollapsed = useCallback(
     (group: { disclosureKey: string; disclosureAliases: string[]; defaultCollapsed: boolean }) => {
       const disclosure = resolveExecutionDisclosure(group);
-      if (revealedExecutionDisclosureKey === group.disclosureKey) return false;
       return disclosure !== 'user_open' && group.defaultCollapsed;
     },
-    [resolveExecutionDisclosure, revealedExecutionDisclosureKey],
+    [resolveExecutionDisclosure],
   );
 
   return (
@@ -696,7 +763,7 @@ function ChatMessagesPane({
                       ? PROCESS_RUN_TOOL_COLLAPSE_ABOVE
                       : undefined;
                     const toolDisclosureKey = executionGroup
-                      ? `process-tools:${itemMessageKeys[0]}`
+                      ? processToolDisclosureKey(itemMessageKeys[0]!)
                       : undefined;
                     const toolDisclosure = toolDisclosureKey
                       ? executionDisclosure[toolDisclosureKey]
@@ -840,9 +907,6 @@ function ChatMessagesPane({
                           reasoningDisclosureState={reasoningDisclosureState}
                           isProcessRunMember={Boolean(executionGroup)}
                           hidesProcessIdentity={Boolean(executionGroup && item.type === 'assistant')}
-                          isReasoningSearchTarget={Boolean(
-                            item.isThinking && revealedMessageKey === messageKey,
-                          )}
                           suppressReasoningAutoCollapse={isUserScrolledUp}
                           onReasoningUserOpenChange={handleReasoningUserOpenChange}
                           onReasoningProgramOpen={handleReasoningProgramOpen}

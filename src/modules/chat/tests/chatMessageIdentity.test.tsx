@@ -486,6 +486,111 @@ test('a reveal names its row by key when two rows share a timestamp', () => {
   assert.match(view.container.textContent ?? '', /target private detail/);
 });
 
+test('a reveal opens the process run and its batch once, then the reader owns the fold', () => {
+  const user: ChatMessage = {
+    id: 'user', type: 'user', content: 'Inspect', timestamp: '2026-09-16T10:00:00.000Z',
+  };
+  const tool: ChatMessage = {
+    id: 'tool', type: 'assistant', content: '', timestamp: '2026-09-16T10:00:01.000Z',
+    isToolUse: true, toolName: 'Read', toolInput: { file_path: '/repo/a.ts' }, toolStatus: 'completed',
+  };
+  const answer: ChatMessage = {
+    id: 'answer', type: 'assistant', content: 'Done', timestamp: '2026-09-16T10:00:02.000Z',
+  };
+  const renderPane = (requestId: number) => (
+    <UiPreferencesProvider>
+      <ChatMessagesPane
+        {...paneProps([user, tool, answer])}
+        isProcessing={false}
+        revealRequest={{
+          sessionId: 'session-1',
+          messageKey: getTranscriptMessageKey(tool),
+          requestId,
+        }}
+      />
+    </UiPreferencesProvider>
+  );
+
+  const view = render(renderPane(1));
+  assert.equal(
+    view.getByRole('button', { name: /transcript\.executionProcess\.execution/ }).getAttribute('aria-expanded'),
+    'true',
+  );
+  assert.equal(view.getByTestId('tool-group-toggle').getAttribute('aria-expanded'), 'true');
+
+  // The reveal opened the run by writing the disclosure state, so the reader
+  // can close it again — and it stays closed while the same request stands.
+  fireEvent.click(view.getByRole('button', { name: /transcript\.executionProcess\.execution/ }));
+  assert.equal(
+    view.getByRole('button', { name: /transcript\.executionProcess\.execution/ }).getAttribute('aria-expanded'),
+    'false',
+  );
+  assert.equal(view.queryByTestId('tool-group'), null);
+
+  view.rerender(renderPane(1));
+  assert.equal(
+    view.getByRole('button', { name: /transcript\.executionProcess\.execution/ }).getAttribute('aria-expanded'),
+    'false',
+  );
+
+  // A later reveal is a new ask, so it opens the run again.
+  view.rerender(renderPane(2));
+  assert.equal(
+    view.getByRole('button', { name: /transcript\.executionProcess\.execution/ }).getAttribute('aria-expanded'),
+    'true',
+  );
+});
+
+test('a reveal opens the targeted reasoning once, then the reader owns the fold', () => {
+  const user: ChatMessage = {
+    id: 'user', type: 'user', content: 'Inspect the code', timestamp: '2026-09-16T10:01:00.000Z',
+  };
+  const reasoning: ChatMessage = {
+    id: 'reasoning', type: 'assistant', content: 'target private detail',
+    timestamp: '2026-09-16T10:01:01.000Z', isThinking: true,
+  };
+  const answer: ChatMessage = {
+    id: 'answer', type: 'assistant', content: 'Finished.', timestamp: '2026-09-16T10:01:02.000Z',
+  };
+  const renderPane = (requestId: number) => (
+    <UiPreferencesProvider>
+      <ChatMessagesPane
+        {...paneProps([user, reasoning, answer])}
+        isProcessing={false}
+        showThinking
+        revealRequest={{
+          sessionId: 'session-1',
+          messageKey: getTranscriptMessageKey(reasoning),
+          requestId,
+        }}
+      />
+    </UiPreferencesProvider>
+  );
+
+  const view = render(renderPane(1));
+  const toggles = view.getAllByRole('button', { name: /Thought for/ });
+  assert.equal(toggles[0]?.getAttribute('aria-expanded'), 'true');
+  assert.match(view.container.textContent ?? '', /target private detail/);
+
+  fireEvent.click(toggles[0]!);
+  assert.equal(
+    view.getAllByRole('button', { name: /Thought for/ })[0]?.getAttribute('aria-expanded'),
+    'false',
+  );
+
+  view.rerender(renderPane(1));
+  assert.equal(
+    view.getAllByRole('button', { name: /Thought for/ })[0]?.getAttribute('aria-expanded'),
+    'false',
+  );
+
+  view.rerender(renderPane(2));
+  assert.equal(
+    view.getAllByRole('button', { name: /Thought for/ })[0]?.getAttribute('aria-expanded'),
+    'true',
+  );
+});
+
 test('keeps only the final assistant prose visible until its single process run is opened', () => {
   const user: ChatMessage = {
     id: 'user', type: 'user', content: 'Review and commit', timestamp: '2026-09-16T10:00:00.000Z',

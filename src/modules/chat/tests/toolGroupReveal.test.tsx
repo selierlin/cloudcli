@@ -92,7 +92,7 @@ describe('tool group search reveal', () => {
     expect(view.queryByText('messageTypes.claude')).toBeNull();
   });
 
-  it('expands the targeted group when a reveal request arrives', () => {
+  it('opens the targeted group once, then hands the fold back to the reader', () => {
     const messages: ChatMessage[] = [
       {
         id: 'tool-1', type: 'assistant', content: '', timestamp: '2026-09-16T10:00:01.000Z',
@@ -127,9 +127,17 @@ describe('tool group search reveal', () => {
 
     expect(view.getByRole('button', { name: /Read/ }).getAttribute('aria-expanded')).toBe('true');
 
-    view.rerender(renderGroup());
-
+    // The reveal opened the batch by writing its state, so the reader's own
+    // toggle now wins: closing it stays closed across re-renders of the same
+    // request.
+    fireEvent.click(view.getByRole('button', { name: /Read/ }));
     expect(view.getByRole('button', { name: /Read/ }).getAttribute('aria-expanded')).toBe('false');
+    view.rerender(renderGroup(1));
+    expect(view.getByRole('button', { name: /Read/ }).getAttribute('aria-expanded')).toBe('false');
+
+    // A later reveal is a new ask, so it opens the batch again.
+    view.rerender(renderGroup(2));
+    expect(view.getByRole('button', { name: /Read/ }).getAttribute('aria-expanded')).toBe('true');
   });
 
   it('retains a parent-owned tool disclosure across remounts', () => {
