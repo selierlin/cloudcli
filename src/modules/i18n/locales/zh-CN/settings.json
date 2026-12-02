@@ -74,7 +74,8 @@
     "sections": {
       "appearance": "外观",
       "toolDisplay": "工具显示",
-      "inputSettings": "输入设置"
+      "inputSettings": "输入设置",
+      "sessionTitles": "会话标题"
     },
     "tabs": {
       "settings": "快捷设置",
@@ -98,6 +99,8 @@
     "sendByCtrlEnter": "使用 Ctrl+Enter 发送",
     "voiceEnabled": "语音（麦克风 + 朗读）",
     "sendByCtrlEnterDescription": "启用后，按 Ctrl+Enter 发送消息，而不是仅按 Enter。这对于使用输入法的用户可以避免意外发送。",
+    "autoGenerateSessionTitles": "自动生成会话标题",
+    "autoGenerateSessionTitlesDescription": "开启后，CloudCLI 会在会话首轮回复完成后让 Claude 生成一个标题。关闭后不再自动生成新标题。",
     "dragHandle": {
       "dragging": "正在拖拽手柄",
       "closePanel": "关闭设置面板",

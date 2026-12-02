@@ -76,6 +76,9 @@ export type LLMProvider = 'claude' | 'codex' | 'cursor' | 'opencode' | 'dsh' | '
  * `manual_rename` is always authoritative; lower-priority automatic sources
  * such as `history_display` and `claude_last_prompt` may be upgraded, while a
  * provider-authored `claude_custom_title` is preserved over generated titles.
+ * `ai_generated` sits between the provider-authored titles and the
+ * first-message fallbacks: one of those may replace it, but a provider rescan
+ * that only re-derives the opening prompt must not.
  */
 export type SessionNameSource =
   | 'manual_rename'
@@ -86,6 +89,7 @@ export type SessionNameSource =
   | 'history_display'
   | 'first_user_prompt'
   | 'provider_title'
+  | 'ai_generated'
   | 'fork'
   | 'legacy_unknown';
 

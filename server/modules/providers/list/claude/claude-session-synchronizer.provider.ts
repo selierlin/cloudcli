@@ -7,6 +7,7 @@ import {
   buildLookupMap,
   extractFirstValidJsonlData,
   findFilesRecursivelyCreatedAfter,
+  isSessionTitleGenerationCwd,
   normalizeSessionName,
   readFileTimestamps,
 } from '@/shared/utils.js';
@@ -222,6 +223,13 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     });
 
     if (!parsed) {
+      return null;
+    }
+
+    // The app's own title generator runs an ephemeral Claude query with
+    // `persistSession: false`. This is the second line of defence: if a future
+    // SDK ever writes that transcript anyway, it must not become a session.
+    if (isSessionTitleGenerationCwd(parsed.projectPath)) {
       return null;
     }
 

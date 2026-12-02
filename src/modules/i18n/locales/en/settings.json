@@ -72,7 +72,8 @@
     "sections": {
       "appearance": "Appearance",
       "toolDisplay": "Tool Display",
-      "inputSettings": "Input Settings"
+      "inputSettings": "Input Settings",
+      "sessionTitles": "Session Titles"
     },
     "tabs": {
       "settings": "Quick Settings",
@@ -96,6 +97,8 @@
     "sendByCtrlEnter": "Send by Ctrl+Enter",
     "voiceEnabled": "Voice (mic + read aloud)",
     "sendByCtrlEnterDescription": "When enabled, pressing Ctrl+Enter will send the message instead of just Enter. This is useful for IME users to avoid accidental sends.",
+    "autoGenerateSessionTitles": "Generate session titles automatically",
+    "autoGenerateSessionTitlesDescription": "When on, CloudCLI asks Claude to name a session after its first reply. Turn this off to stop new automatic titles.",
     "dragHandle": {
       "dragging": "Dragging handle",
       "closePanel": "Close settings panel",

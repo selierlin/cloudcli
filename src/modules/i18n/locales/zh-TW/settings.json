@@ -55,7 +55,8 @@
     "sections": {
       "appearance": "外觀",
       "toolDisplay": "工具顯示",
-      "inputSettings": "輸入設定"
+      "inputSettings": "輸入設定",
+      "sessionTitles": "會話標題"
     },
     "tabs": {
       "settings": "快速設定",
@@ -74,6 +75,8 @@
     "showThinking": "顯示思考過程",
     "sendByCtrlEnter": "使用 Ctrl+Enter 傳送",
     "sendByCtrlEnterDescription": "啟用後，按 Ctrl+Enter 傳送訊息，而不是僅按 Enter。這對於使用輸入法的使用者可以避免意外傳送。",
+    "autoGenerateSessionTitles": "自動產生會話標題",
+    "autoGenerateSessionTitlesDescription": "開啟後，CloudCLI 會在會話首輪回覆完成後讓 Claude 產生一個標題。關閉後不再自動產生新標題。",
     "dragHandle": {
       "dragging": "正在拖曳手柄",
       "closePanel": "關閉設定面板",

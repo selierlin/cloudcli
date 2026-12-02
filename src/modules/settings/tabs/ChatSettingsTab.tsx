@@ -48,6 +48,21 @@ export default function ChatSettingsTab() {
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+
+      <SettingsSection title={t('quickSettings.sections.sessionTitles')}>
+        <SettingsCard>
+          <SettingsRow
+            label={t('quickSettings.autoGenerateSessionTitles')}
+            description={t('quickSettings.autoGenerateSessionTitlesDescription')}
+          >
+            <SettingsToggle
+              checked={preferences.autoGenerateSessionTitles}
+              onChange={(value) => setPreference('autoGenerateSessionTitles', value)}
+              ariaLabel={t('quickSettings.autoGenerateSessionTitles')}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
     </div>
   );
 }

@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { ClaudeSessionSynchronizer } from '@/modules/providers/list/claude/claude-session-synchronizer.provider.js';
+import { resolveSessionTitleGenerationCwd } from '@/shared/utils.js';
 
 const patchHomeDir = (nextHomeDir: string) => {
   const original = os.homedir;
@@ -88,6 +89,22 @@ const readCustomName = (sessionId: string): string | null =>
 const readSession = (sessionId: string) =>
   sessionsDb.getSessionByProviderSessionId(sessionId)
     ?? sessionsDb.getSessionById(sessionId);
+
+test('skips transcripts written by the session title generator', async () => {
+  await withIsolatedEnvironment(async (homeDir) => {
+    const sessionId = 'sess-title-generation';
+    const cwd = resolveSessionTitleGenerationCwd();
+    await writeSessionFile(homeDir, sessionId, [
+      makeUserMessage(sessionId, cwd, 'Write a title for this conversation.'),
+      makeAssistantMessage(sessionId, cwd, 'Draft title'),
+    ]);
+
+    const processed = await new ClaudeSessionSynchronizer().synchronize();
+
+    assert.equal(processed, 0);
+    assert.equal(sessionsDb.getSessionByProviderSessionId(sessionId), null);
+  });
+});
 
 test('uses the first user prompt when no title metadata exists', async () => {
   await withIsolatedEnvironment(async (homeDir) => {
