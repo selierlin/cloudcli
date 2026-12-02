@@ -224,9 +224,12 @@ function WorkspaceMain({
 
           {activeTab === 'shell' && (
             <div className="h-full w-full overflow-hidden">
+              {/* A terminal, not a resume of the chat's session: it opens the
+                  user's shell in the project directory and ignores the
+                  selected session. */}
               <StandaloneShell
                 project={selectedProject}
-                session={selectedSession}
+                isPlainShell
                 showHeader={false}
                 isActive={activeTab === 'shell'}
               />
