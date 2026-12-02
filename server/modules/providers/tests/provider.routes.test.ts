@@ -1278,12 +1278,11 @@ test('seek keeps an interior hit visible when its turn is larger than the byte b
     assert.equal(response.status, 200);
     assert.deepEqual(
       payload.data.messages.map((message) => message.id),
-      ['tool-use', 'tool-result'],
-      'the bounded page should keep the result searchable and attachable to its tool call',
+      ['tool-use', 'tool-result', 'oversized-answer'],
+      'the hit keeps its tool call and a row below it, so it is not pinned to the page edge',
     );
     assert.ok(payload.data.pageInfo.nextCursor, 'the omitted prefix should remain pageable');
-    assert.ok(payload.data.pageInfo.newerCursor, 'the omitted suffix should remain pageable');
-    assert.deepEqual(payload.data.pageInfo.partial, { older: true, newer: true });
+    assert.deepEqual(payload.data.pageInfo.partial, { older: true, newer: false });
   });
 });
 

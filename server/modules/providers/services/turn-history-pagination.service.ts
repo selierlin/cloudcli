@@ -143,12 +143,17 @@ function createOversizedSeekWindow(
   seekIndex: number,
   turnStart: number,
   turnEnd: number,
+  beforeTurns: number,
+  afterTurns: number,
   byteBudget: number,
 ): { start: number; endExclusive: number; pageBytes: number } {
   // A tool result is not independently renderable: the client attaches it to
   // its tool-use row. Keep that pair together even when it makes the byte
   // budget soft, just as one oversized normalized message is already allowed.
   let start = findSeekWindowStart(messages, seekIndex, turnStart);
+  // Where the window starts before it grows. A paired tool-use already gives
+  // the hit a row above it, so only a hit with nothing there gets a free row.
+  const pairStart = start;
   let endExclusive = seekIndex + 1;
   let pageBytes = serializedBytes(messages, start, endExclusive);
 
@@ -158,20 +163,53 @@ function createOversizedSeekWindow(
   // seek window. The trailing pass returns the unused half when the leading
   // side ran out of rows.
   const halfBudget = pageBytes + Math.max(0, byteBudget - pageBytes) / 2;
+
+  // Rows inside the target Turn are used first. When one side has none left —
+  // the hit is the Turn's first or last row — the same side may borrow from the
+  // neighbouring Turns so it still has content to scroll past; otherwise the
+  // client can only pin the hit to that edge of the page. Neighbours are taken
+  // row by row from the edge facing the hit, so an oversized neighbour only
+  // contributes what the budget allows.
+  let beforeBoundary = turnStart;
+  let beforeTurnsLeft = beforeTurns;
+  let afterBoundary = turnEnd;
+  let afterTurnsLeft = afterTurns;
+  let beforeTakenRows = 0;
+  let afterTakenRows = 0;
+  // A paired tool-use already fills the row above the hit, so that side gets
+  // no free row; the trailing side gets one unless it is the hit itself.
+  const aboveRowIsFree = pairStart === seekIndex;
+
   const takeAfter = (limit: number) => {
-    while (endExclusive < turnEnd) {
+    while (endExclusive < messages.length) {
+      if (endExclusive === afterBoundary) {
+        if (afterTurnsLeft <= 0) return;
+        afterTurnsLeft -= 1;
+        afterBoundary = findTurnEndAfter(messages, afterBoundary);
+      }
       const messageBytes = serializedBytes(messages, endExclusive, endExclusive + 1);
-      if (pageBytes + messageBytes > limit) return;
+      // The row touching the hit is taken even when it alone overruns the
+      // budget: a side with no row at all cannot be scrolled past, so the hit
+      // would be pinned to that edge. Later rows still respect the budget.
+      if (afterTakenRows > 0 && pageBytes + messageBytes > limit) return;
       endExclusive += 1;
       pageBytes += messageBytes;
+      afterTakenRows += 1;
     }
   };
   const takeBefore = (limit: number) => {
-    while (start > turnStart) {
+    while (start > 0) {
+      if (start === beforeBoundary) {
+        if (beforeTurnsLeft <= 0) return;
+        beforeTurnsLeft -= 1;
+        beforeBoundary = findTurnStartBefore(messages, beforeBoundary);
+      }
       const messageBytes = serializedBytes(messages, start - 1, start);
-      if (pageBytes + messageBytes > limit) return;
+      const rowIsFree = aboveRowIsFree && beforeTakenRows === 0;
+      if (!rowIsFree && pageBytes + messageBytes > limit) return;
       start -= 1;
       pageBytes += messageBytes;
+      beforeTakenRows += 1;
     }
   };
 
@@ -313,6 +351,8 @@ function cutTurnPage({
         seekIndex,
         seekTurnStart,
         seekTurnEnd,
+        seek?.beforeTurns ?? 0,
+        seek?.afterTurns ?? 0,
         byteBudget,
       )
     : null;

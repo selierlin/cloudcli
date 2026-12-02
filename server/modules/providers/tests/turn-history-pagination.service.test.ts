@@ -244,8 +244,103 @@ test('an oversized seek leaves rows on both sides of the hit', () => {
   assert.ok(page.pageInfo?.partial.newer, 'the cut end is inside the Turn');
 });
 
-test('a seek past the last row is not found', () => {
-  assert.throws(
+test('a hit on an oversized Turn first row borrows rows from the Turn above', () => {
+  // Turn 2 cannot fit, and the hit is its opening prompt: the only rows that
+  // can sit above it live in the previous Turn. Without them the client has
+  // nothing to scroll past and the hit stays pinned to the top of the page.
+  const messages = [
+    row('p1', 'user', 'previous question', 0),
+    row('p2', 'assistant', 'previous answer', 1),
+    row('p3', 'assistant', 'previous follow-up', 2),
+    row('u2', 'user', 'the hit', 3),
+    ...Array.from({ length: 10 }, (_, index) => row(`m${index}`, 'assistant', `line ${index}`, index + 4)),
+  ];
+
+  const page = paginateHistoryByTurn({
+    sessionId: 'session',
+    history: historyOf(messages),
+    byteBudget: 12_000,
+    seek: { seq: 3, beforeTurns: 1, afterTurns: 0 },
+  });
+
+  const ids = page.messages.map((message) => message.id);
+  const hitIndex = ids.indexOf('u2');
+  assert.ok(hitIndex > 0, `rows above the hit: ${ids.join(',')}`);
+  assert.ok(hitIndex < ids.length - 1, 'rows below the hit');
+  assert.equal(page.pageInfo?.targetSeq, 3);
+});
+
+test('a hit on an oversized Turn last row borrows rows from the Turn below', () => {
+  // The mirror case: the hit closes an oversized Turn, so the rows below it
+  // have to come from the next Turn.
+  const messages = [
+    row('u1', 'user', 'opening question', 0),
+    ...Array.from({ length: 10 }, (_, index) => row(`m${index}`, 'assistant', `line ${index}`, index + 1)),
+    row('u2', 'user', 'next question', 11),
+    row('a2', 'assistant', 'next answer', 12),
+  ];
+
+  const page = paginateHistoryByTurn({
+    sessionId: 'session',
+    history: historyOf(messages),
+    byteBudget: 12_000,
+    seek: { seq: 10, beforeTurns: 0, afterTurns: 1 },
+  });
+
+  const ids = page.messages.map((message) => message.id);
+  const hitIndex = ids.indexOf('m9');
+  assert.ok(hitIndex > 0, 'rows above the hit');
+  assert.ok(hitIndex < ids.length - 1, `rows below the hit: ${ids.join(',')}`);
+  assert.equal(page.pageInfo?.targetSeq, 10);
+});
+
+test('an oversized seek keeps the row beside the hit even when it alone overruns the budget', () => {
+  // The row after the hit is 8 KB against a ~7 KB side budget. Skipping it
+  // would leave the hit with nothing below to scroll past, so the page could
+  // never centre it.
+  const sized = (id: string, bytes: number, rowSeq: number): HistoryRow => ({
+    ...row(id, 'assistant', '', rowSeq),
+    content: 'y'.repeat(bytes),
+  });
+  const messages = [
+    row('p1', 'user', 'previous question', 0),
+    row('p2', 'assistant', 'previous answer', 1),
+    row('u2', 'user', 'the hit', 2),
+    sized('big', 8_000, 3),
+    ...Array.from({ length: 4 }, (_, index) => row(`m${index}`, 'assistant', `line ${index}`, index + 4)),
+  ];
+
+  const page = paginateHistoryByTurn({
+    sessionId: 'session',
+    history: historyOf(messages),
+    byteBudget: 12_000,
+    seek: { seq: 2, beforeTurns: 0, afterTurns: 0 },
+  });
+
+  assert.deepEqual(page.messages.map((message) => message.id), ['u2', 'big']);
+});
+
+test('an oversized seek without neighbours stays inside its Turn', () => {
+  const messages = [
+    row('p1', 'user', 'previous question', 0),
+    row('p2', 'assistant', 'previous answer', 1),
+    row('u2', 'user', 'the hit', 2),
+    ...Array.from({ length: 10 }, (_, index) => row(`m${index}`, 'assistant', `line ${index}`, index + 3)),
+  ];
+
+  const page = paginateHistoryByTurn({
+    sessionId: 'session',
+    history: historyOf(messages),
+    byteBudget: 12_000,
+    seek: { seq: 2, beforeTurns: 0, afterTurns: 0 },
+  });
+
+  assert.equal(page.messages[0]?.id, 'u2', 'an explicit zero keeps the window Turn-local');
+  assert.equal(page.pageInfo?.startSeq, 2);
+  assert.equal(page.pageInfo?.partial.older, false);
+});
+
+test('a seek past the last row is not found', () => {  assert.throws(
     () => paginateHistoryByCursor({
       sessionId: 'session',
       history: historyOf(rowsWithHole()),
