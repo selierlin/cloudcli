@@ -36,6 +36,8 @@ type QuickSettingsContentProps = {
   exportExpanded: boolean;
   onExportToggle: () => void;
   isLoading: boolean;
+  /** The phone shell refused the full download, so the export rows cannot run. */
+  fullTranscriptTooLarge?: boolean;
 };
 
 /**
@@ -82,6 +84,7 @@ export default function QuickSettingsContent({
   exportExpanded,
   onExportToggle,
   isLoading,
+  fullTranscriptTooLarge = false,
 }: QuickSettingsContentProps) {
   const { t } = useTranslation('settings');
   const {
@@ -199,6 +202,7 @@ export default function QuickSettingsContent({
         isOpen={exportExpanded}
         onToggle={onExportToggle}
         isLoading={isLoading}
+        tooLarge={fullTranscriptTooLarge}
       />
     </div>
   );

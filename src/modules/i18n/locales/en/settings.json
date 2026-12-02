@@ -87,6 +87,7 @@
     "export": {
       "title": "Export",
       "loading": "Loading conversation…",
+      "tooLarge": "This conversation is too large to export in full on this device.",
       "generating": "Generating {{format}}…",
       "sizeHint": "About {{size}} of text (images excluded) — generating may take a few seconds",
       "share": "Share link…"

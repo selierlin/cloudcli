@@ -89,6 +89,7 @@
     "export": {
       "title": "导出对话",
       "loading": "正在加载聊天记录…",
+      "tooLarge": "会话过大，无法在此设备上导出完整内容。",
       "generating": "正在生成 {{format}}…",
       "sizeHint": "文本约 {{size}}（不含图片），生成需要几秒",
       "share": "分享链接…"

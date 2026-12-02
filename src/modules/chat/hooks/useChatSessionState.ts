@@ -35,7 +35,8 @@ import {
 } from '@/modules/chat/utils/historyStartPagination';
 import type { HistoryStartPageState } from '@/modules/chat/utils/historyStartPagination';
 import { readSelectedProvider } from '@/shared/selectedProvider';
-import { isCapacitorNativeShell } from '@/shared/utils';
+import { getErrorCode, isCapacitorNativeShell } from '@/shared/utils';
+import { NATIVE_FULL_TRANSCRIPT_MAX_BYTES } from '@/shared/constants';
 import { noteScrollWrite, noteTranscriptEvent } from '@/shared/debug/scrollDiagnostics';
 import type { SearchTarget } from '@/modules/chat/utils/searchTargetLocator';
 import { useSideQuestions } from '@/modules/chat/hooks/useSideQuestions';
@@ -46,15 +47,6 @@ const INITIAL_VISIBLE_MESSAGES = 100;
 const VISIBLE_WINDOW_GROWTH_ROWS = 100;
 /** Screens from the top within which loaded-but-unrendered rows are grown in. */
 const WINDOW_AUTO_EXPAND_SCREENS = 1.5;
-/**
- * Byte cap for an interactive full-history load in the native phone shell.
- *
- * The WebView holds the parsed transcript next to the raw JSON response, so a
- * session past this size is refused by the server before the phone can run out
- * of JS heap (D1). Desktop keeps the unbounded read: the cap is a phone memory
- * guard, not a product limit.
- */
-const NATIVE_LOAD_ALL_MAX_BYTES = 20 * 1024 * 1024;
 
 /**
  * Whether a reported budget accounts for no tokens at all.
@@ -74,20 +66,6 @@ const isZeroTokenUsage = (usage: Record<string, unknown> | null | undefined): bo
     return Number.isFinite(parsed) ? parsed : 0;
   };
   return read(usage.used) === 0 && read(usage.inputTokens) + read(usage.outputTokens) === 0;
-};
-
-/**
- * The server's error code from a failed history request.
- *
- * Read off the value instead of matching an error class: the store builds its
- * request errors in another module, and matching by class breaks whenever that
- * module is re-instantiated (test module resets, HMR), while the code string is
- * the server's own contract.
- */
-const errorCodeOf = (error: unknown): string | undefined => {
-  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined;
-  const code = (error as { code?: unknown }).code;
-  return typeof code === 'string' ? code : undefined;
 };
 
 /**
@@ -2776,7 +2754,7 @@ export function useChatSessionState({
         offset: 0,
         // The phone shell caps the payload; either side of the cap the request
         // is the same, and the server refuses over-size reads before sending.
-        ...(isCapacitorNativeShell() ? { maxBytes: NATIVE_LOAD_ALL_MAX_BYTES } : {}),
+        ...(isCapacitorNativeShell() ? { maxBytes: NATIVE_FULL_TRANSCRIPT_MAX_BYTES } : {}),
         canRequest: () => (
           isActiveRef.current
           && activeSessionIdRef.current === requestSessionId
@@ -2812,7 +2790,7 @@ export function useChatSessionState({
     } catch (error) {
       // A size refusal is an answer, not a failure: keep the transcript as it
       // is and let the pill explain why the request will not be offered again.
-      if (errorCodeOf(error) === 'HISTORY_TOO_LARGE') {
+      if (getErrorCode(error) === 'HISTORY_TOO_LARGE') {
         setLoadAllTooLarge(true);
         showLoadAllPill();
       } else {

@@ -278,6 +278,16 @@ export const SETTING_ROW_CLASS =
  */
 export const SESSION_STORE_MODE_STORAGE_KEY = 'cloudcli.sessionStoreMode';
 
+/**
+ * Byte ceiling for an unbounded history read on the Capacitor native shell.
+ *
+ * A phone cannot hold a 100 MB transcript in its JS heap, so both "load all"
+ * and the export section's full download ask the server to refuse an over-size
+ * read before sending it. Desktop reads stay uncapped: the browser has the
+ * memory, and a refusal there would remove a capability rather than protect one.
+ */
+export const NATIVE_FULL_TRANSCRIPT_MAX_BYTES = 20 * 1024 * 1024;
+
 // ---------------------------
 
 //----------------- TERMINAL TIMING ------------

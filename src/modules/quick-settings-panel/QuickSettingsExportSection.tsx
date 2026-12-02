@@ -24,6 +24,8 @@ type QuickSettingsExportSectionProps = {
   onToggle: () => void;
   /** True while the full transcript is being fetched after the section expands. */
   isLoading?: boolean;
+  /** The full download was refused for size, so none of the export rows can run. */
+  tooLarge?: boolean;
 };
 
 /** Rounds to one decimal from a megabyte up, so the hint never reads "0.98 MB". */
@@ -67,6 +69,7 @@ export default function QuickSettingsExportSection({
   isOpen,
   onToggle,
   isLoading = false,
+  tooLarge = false,
 }: QuickSettingsExportSectionProps) {
   const { t } = useTranslation('settings');
   const [pendingFormat, setPendingFormat] = useState<TranscriptExportFormat | null>(null);
@@ -138,7 +141,13 @@ export default function QuickSettingsExportSection({
 
       {isOpen && (
         <div className="space-y-1 pl-6">
-          {isLoading ? (
+          {tooLarge ? (
+            // A refusal is an answer: the phone will not take the payload, so
+            // offering the rows would only fail again. Say why instead.
+            <p className="text-xs text-muted-foreground">
+              {t('quickSettings.export.tooLarge')}
+            </p>
+          ) : isLoading ? (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               {t('quickSettings.export.loading')}

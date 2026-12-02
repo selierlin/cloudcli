@@ -168,7 +168,7 @@ function QuickSettingsPanelView({ selectedProject, onInsertCommand }: QuickSetti
     };
   }, [close, isOpen]);
 
-  const { outlineItems, chatMessages, isLoading } = useSessionOutlineData({
+  const { outlineItems, chatMessages, isLoading, fullTranscriptTooLarge } = useSessionOutlineData({
     isOpen,
     selectedSession,
     activeTab,
@@ -222,6 +222,7 @@ function QuickSettingsPanelView({ selectedProject, onInsertCommand }: QuickSetti
             exportExpanded={exportExpanded}
             onExportToggle={() => setExportExpanded((previous) => !previous)}
             isLoading={isLoading}
+            fullTranscriptTooLarge={fullTranscriptTooLarge}
           />
         ) : activeTab === 'outline' ? (
           <QuickSettingsOutline items={outlineItems} isLoading={isLoading} onJumpToMessage={handleJumpToMessage} />

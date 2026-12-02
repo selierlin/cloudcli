@@ -140,6 +140,25 @@ test('says so when the export throws', async () => {
   });
 });
 
+test('explains a size refusal instead of offering formats that cannot run', () => {
+  const { getByText, queryByText } = render(
+    <QuickSettingsExportSection
+      messages={[{ type: 'user', content: 'hi' } as ChatMessage]}
+      sessionTitle="Conversation"
+      provider={'claude' as LLMProvider}
+      selectedProject={null}
+      isOpen
+      onToggle={() => {}}
+      tooLarge
+    />,
+  );
+
+  assert.ok(getByText('quickSettings.export.tooLarge'));
+  assert.equal(queryByText('Markdown (.md)'), null);
+  assert.equal(queryByText('Web Page (.html)'), null);
+  assert.equal(queryByText('quickSettings.export.share'), null);
+});
+
 test('stays quiet for a transcript that exports instantly', () => {
   const { queryByText } = renderWith([{ type: 'user', content: 'hi' } as ChatMessage]);
 

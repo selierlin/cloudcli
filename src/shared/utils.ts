@@ -763,6 +763,25 @@ export const switchToSavedServer = async (server: SavedServer): Promise<boolean>
 
 // ---------------------------
 
+//----------------- ERROR CODE ------------
+
+/**
+ * The server's machine-readable `code` from a thrown request error.
+ *
+ * Read off the value instead of matching an error class: request errors are
+ * built in another module, and matching by class breaks whenever that module is
+ * re-instantiated (test module resets, HMR), while the code string is the
+ * server's own contract. The chat transcript and the export section both need
+ * it to tell a size refusal apart from a real failure.
+ */
+export function getErrorCode(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' ? code : undefined;
+}
+
+// ---------------------------
+
 //----------------- SESSION LOADING MODE ------------
 
 /**

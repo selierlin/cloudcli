@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 
 import { normalizedToChatMessages, useSessionStore } from '@/modules/chat';
 import { api } from '@/shared/api';
+import { NATIVE_FULL_TRANSCRIPT_MAX_BYTES } from '@/shared/constants';
+import { getErrorCode, isCapacitorNativeShell } from '@/shared/utils';
 import type { ChatMessage, ProjectSession, QuickSettingsTab, SessionOutlineItem } from '@/shared/types';
 
 type UseSessionOutlineDataOptions = {
@@ -34,6 +36,10 @@ export function useSessionOutlineData({
   const [outlineItems, setOutlineItems] = useState<SessionOutlineItem[]>([]);
   const [isOutlineLoading, setIsOutlineLoading] = useState(false);
   const [isChatLoading, setIsChatLoading] = useState(false);
+  // Set when the phone shell refuses the full download: the export section then
+  // explains why none of its formats are offered instead of showing an empty,
+  // silently broken row.
+  const [fullTranscriptTooLarge, setFullTranscriptTooLarge] = useState(false);
   const outlineCacheRef = useRef(new Map<string, { items: SessionOutlineItem[]; fetchedAt: number }>());
   const sessionId = selectedSession?.id ?? null;
   const needsFullTranscript = isOpen && exportExpanded;
@@ -42,6 +48,7 @@ export function useSessionOutlineData({
   useEffect(() => {
     if (!needsFullTranscript || !sessionId) {
       setIsChatLoading(false);
+      setFullTranscriptTooLarge(false);
       return;
     }
     let cancelled = false;
@@ -58,12 +65,25 @@ export function useSessionOutlineData({
       return;
     }
     setIsChatLoading(true);
+    setFullTranscriptTooLarge(false);
     sessionStore.setActiveSession(sessionId);
     void sessionStore
       .fetchFromServer(sessionId, {
         limit: null,
         offset: 0,
+        // Same phone memory guard as "load all": the export builds its document
+        // in the WebView from this payload.
+        ...(isCapacitorNativeShell() ? { maxBytes: NATIVE_FULL_TRANSCRIPT_MAX_BYTES } : {}),
         canRequest: () => !cancelled,
+        throwOnError: true,
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        if (getErrorCode(error) === 'HISTORY_TOO_LARGE') {
+          setFullTranscriptTooLarge(true);
+        } else {
+          console.error('[QuickSettings] Failed to load the full transcript for export:', error);
+        }
       })
       .finally(() => {
         if (!cancelled) setIsChatLoading(false);
@@ -119,5 +139,6 @@ export function useSessionOutlineData({
     outlineItems,
     chatMessages,
     isLoading: activeTab === 'outline' ? isOutlineLoading : isChatLoading,
+    fullTranscriptTooLarge,
   };
 }
