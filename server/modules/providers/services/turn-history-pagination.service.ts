@@ -1,16 +1,16 @@
-import { createHash } from 'node:crypto';
-
 import type { FetchHistoryResult, HistorySeekTarget, NormalizedMessage } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
-
-type TurnHistoryCursor = {
-  version: 1;
-  sessionId: string;
-  snapshotTotal: number;
-  snapshotVersion: string;
-  direction: 'older' | 'newer';
-  boundary: number;
-};
+import {
+  createHistoryHeadVersion,
+  createHistoryLineage,
+  createHistoryPrefixHash,
+  decodeHistoryCursor,
+  encodeHistoryCursor,
+  ensureRowSequence,
+  historyRowCount,
+  indexAtRowSeq,
+  rowSeqAt,
+} from '@/modules/providers/services/history-cursor.service.js';
 
 type PaginateHistoryByTurnInput = {
   sessionId: string;
@@ -22,53 +22,6 @@ type PaginateHistoryByTurnInput = {
 
 function isVisibleUserTurnStart(message: NormalizedMessage): boolean {
   return message.kind === 'text' && message.role === 'user' && !message.isLocalCommand;
-}
-
-function createSnapshotVersion(messages: NormalizedMessage[]): string {
-  const hash = createHash('sha256');
-  for (const message of messages) {
-    // Some adapters synthesize fresh transport ids on every read. Snapshot
-    // continuity follows semantic transcript facts, not those volatile ids.
-    const stableMessage: Record<string, unknown> = { ...message };
-    delete stableMessage.id;
-    delete stableMessage.sessionId;
-    delete stableMessage.segmentId;
-    hash.update(JSON.stringify(stableMessage));
-    hash.update('\n');
-  }
-  return hash.digest('base64url').slice(0, 22);
-}
-
-function encodeCursor(cursor: TurnHistoryCursor): string {
-  return Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url');
-}
-
-function decodeCursor(value: string, sessionId: string): TurnHistoryCursor {
-  try {
-    const parsed = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as Partial<TurnHistoryCursor>;
-    if (
-      parsed.version !== 1
-      || parsed.sessionId !== sessionId
-      || !Number.isInteger(parsed.snapshotTotal)
-      || (parsed.direction !== 'older' && parsed.direction !== 'newer')
-      || !Number.isInteger(parsed.boundary)
-      || typeof parsed.snapshotVersion !== 'string'
-      || parsed.snapshotTotal! < 0
-      || parsed.boundary! < 0
-      || parsed.boundary! > parsed.snapshotTotal!
-      // The server only issues a newer cursor strictly inside the snapshot;
-      // a tail boundary is a fabricated shape that would page past the end.
-      || (parsed.direction === 'newer' && parsed.boundary === parsed.snapshotTotal)
-    ) {
-      throw new Error('invalid cursor shape');
-    }
-    return parsed as TurnHistoryCursor;
-  } catch {
-    throw new AppError('History cursor is invalid.', {
-      code: 'INVALID_HISTORY_CURSOR',
-      statusCode: 400,
-    });
-  }
 }
 
 function findTurnStartBefore(messages: NormalizedMessage[], endExclusive: number): number {
@@ -100,6 +53,18 @@ function searchableMessageText(message: NormalizedMessage): string {
 }
 
 function findSeekIndex(messages: NormalizedMessage[], seek: HistorySeekTarget): number {
+  // `seq` is the rowSeq the index row was handed out with, so it resolves by
+  // position instead of by content. It stays valid across appends, and a hole
+  // left by folding resolves to the nearest surviving row after it.
+  if (seek.seq !== undefined) {
+    const seqIndex = indexAtRowSeq(messages, seek.seq);
+    if (seqIndex < messages.length) return seqIndex;
+    throw new AppError('The requested history position was not found.', {
+      code: 'HISTORY_SEEK_TARGET_NOT_FOUND',
+      statusCode: 404,
+    });
+  }
+
   if (seek.transcriptAnchorId) {
     const anchorIndex = messages.findIndex(
       (message) => message.transcriptAnchorId === seek.transcriptAnchorId,
@@ -187,52 +152,146 @@ function createOversizedSeekWindow(
   let endExclusive = seekIndex + 1;
   let pageBytes = serializedBytes(messages, start, endExclusive);
 
-  // Prefer the context after the hit (usually the answer that follows a user
-  // prompt), then spend any remaining budget on preceding context.
-  while (endExclusive < turnEnd) {
-    const messageBytes = serializedBytes(messages, endExclusive, endExclusive + 1);
-    if (pageBytes + messageBytes > byteBudget) break;
-    endExclusive += 1;
-    pageBytes += messageBytes;
-  }
-  while (start > turnStart) {
-    const messageBytes = serializedBytes(messages, start - 1, start);
-    if (pageBytes + messageBytes > byteBudget) break;
-    start -= 1;
-    pageBytes += messageBytes;
-  }
+  // Give each side half of the remaining budget before either may spend what
+  // is left. One side alone must not empty the page: a hit that has no row
+  // above (or below) it cannot be centred, and that is the whole point of a
+  // seek window. The trailing pass returns the unused half when the leading
+  // side ran out of rows.
+  const halfBudget = pageBytes + Math.max(0, byteBudget - pageBytes) / 2;
+  const takeAfter = (limit: number) => {
+    while (endExclusive < turnEnd) {
+      const messageBytes = serializedBytes(messages, endExclusive, endExclusive + 1);
+      if (pageBytes + messageBytes > limit) return;
+      endExclusive += 1;
+      pageBytes += messageBytes;
+    }
+  };
+  const takeBefore = (limit: number) => {
+    while (start > turnStart) {
+      const messageBytes = serializedBytes(messages, start - 1, start);
+      if (pageBytes + messageBytes > limit) return;
+      start -= 1;
+      pageBytes += messageBytes;
+    }
+  };
+
+  // Context after the hit usually carries the answer that follows a prompt.
+  takeAfter(halfBudget);
+  takeBefore(byteBudget);
+  takeAfter(byteBudget);
 
   return { start, endExclusive, pageBytes };
 }
 
 /**
- * Used by sessionsService to page a normalized transcript at Turn boundaries
- * while an opaque cursor pins later requests to the first page's append-only snapshot.
+ * Builds a seek page that keeps the hit's Turn whole and adds up to the
+ * requested number of neighbouring Turns on each side. Content on both sides
+ * is what lets the client centre the hit row instead of leaving it at the
+ * page's edge. The target Turn is always kept; neighbours are best-effort
+ * within the byte budget, so a page never grows past one budget just for
+ * context.
  */
-export function paginateHistoryByTurn({
+function createSeekTurnWindow(
+  messages: NormalizedMessage[],
+  turnStart: number,
+  turnEnd: number,
+  beforeTurns: number,
+  afterTurns: number,
+  byteBudget: number,
+): { start: number; endExclusive: number; pageBytes: number } {
+  let start = turnStart;
+  let endExclusive = turnEnd;
+  let pageBytes = serializedBytes(messages, start, endExclusive);
+
+  // Each side gets half of what the target Turn leaves before either may
+  // spend the rest, so one large neighbour cannot starve the other side and
+  // pin the hit to the page's edge. Whatever the first side does not use is
+  // available to the second.
+  const halfBudget = pageBytes + Math.max(0, byteBudget - pageBytes) / 2;
+  let beforeTaken = 0;
+  let afterTaken = 0;
+  const takeBefore = (limit: number) => {
+    while (beforeTaken < beforeTurns && start > 0) {
+      const previousStart = findTurnStartBefore(messages, start);
+      const turnBytes = serializedBytes(messages, previousStart, start);
+      if (pageBytes + turnBytes > limit) return;
+      start = previousStart;
+      pageBytes += turnBytes;
+      beforeTaken += 1;
+    }
+  };
+  const takeAfter = (limit: number) => {
+    while (afterTaken < afterTurns && endExclusive < messages.length) {
+      const nextEnd = findTurnEndAfter(messages, endExclusive);
+      const turnBytes = serializedBytes(messages, endExclusive, nextEnd);
+      if (pageBytes + turnBytes > limit) return;
+      endExclusive = nextEnd;
+      pageBytes += turnBytes;
+      afterTaken += 1;
+    }
+  };
+
+  takeBefore(halfBudget);
+  takeAfter(byteBudget);
+  takeBefore(byteBudget);
+
+  return { start, endExclusive, pageBytes };
+}
+
+type TurnPageCut = {
+  page: FetchHistoryResult;
+  hasOlder: boolean;
+  hasNewer: boolean;
+};
+
+/**
+ * Cuts one Turn-aligned page out of a normalized transcript.
+ *
+ * An opaque cursor names a `rowSeq` boundary in the read it was cut from, so
+ * later pages survive appends and still address the same rows. Rewrites and
+ * truncations are rejected with `STALE_HISTORY_CURSOR`; the lineage, prefix
+ * hash and row count are what tell them apart from an append.
+ */
+function cutTurnPage({
   sessionId,
   history,
   byteBudget,
   cursor,
   seek,
-}: PaginateHistoryByTurnInput): FetchHistoryResult {
-  const decoded = cursor ? decodeCursor(cursor, sessionId) : null;
-  const snapshotTotal = decoded?.snapshotTotal ?? history.messages.length;
-  if (history.messages.length < snapshotTotal) {
+}: PaginateHistoryByTurnInput): TurnPageCut {
+  // Pages carry `rowSeq` on every row so the client can address them later;
+  // readers that never fold are numbered here, folding readers numbered first.
+  const rows = ensureRowSequence(history.messages);
+  const rowCount = historyRowCount(rows);
+  const lineage = createHistoryLineage(rows);
+  // Changes on every append — that is what lets the client ask for a newer page.
+  const headVersion = createHistoryHeadVersion(rows);
+  const decoded = cursor ? decodeHistoryCursor(cursor, sessionId) : null;
+
+  // A cursor names a rowSeq boundary, so it survives appends. It does not
+  // survive the rows it pins being rewritten or removed: the lineage catches a
+  // rewrite from the head, the prefix hash catches one anywhere before the
+  // boundary, and the row count catches truncation.
+  if (
+    decoded
+    && (
+      rowCount < decoded.n
+      || decoded.lineage !== lineage
+      || decoded.prefixHash !== createHistoryPrefixHash(rows, decoded.rowSeq)
+    )
+  ) {
     throw new AppError('History changed while this page sequence was being read.', {
       code: 'STALE_HISTORY_CURSOR',
       statusCode: 409,
     });
   }
 
-  const snapshotMessages = history.messages.slice(0, snapshotTotal);
-  const snapshotVersion = createSnapshotVersion(snapshotMessages);
-  if (decoded && decoded.snapshotVersion !== snapshotVersion) {
-    throw new AppError('History changed while this page sequence was being read.', {
-      code: 'STALE_HISTORY_CURSOR',
-      statusCode: 409,
-    });
-  }
+  // A cursor pins the read it was issued against: rows appended since then are
+  // outside every page it pages through, including the `total` it reports.
+  const snapshotTotal = decoded ? indexAtRowSeq(rows, decoded.n) : rows.length;
+  const snapshotMessages = rows.slice(0, snapshotTotal);
+  const snapshotVersion = decoded ? createHistoryHeadVersion(snapshotMessages) : headVersion;
+  const boundaryIndex = decoded ? indexAtRowSeq(snapshotMessages, decoded.rowSeq) : null;
 
   const seekIndex = !decoded && seek ? findSeekIndex(snapshotMessages, seek) : null;
   let start: number;
@@ -260,8 +319,17 @@ export function paginateHistoryByTurn({
 
   if (oversizedSeekWindow) {
     ({ start, endExclusive, pageBytes } = oversizedSeekWindow);
-  } else if (decoded?.direction === 'newer') {
-    start = decoded.boundary;
+  } else if (seekIndex !== null && seekTurnStart !== null && seekTurnEnd !== null) {
+    ({ start, endExclusive, pageBytes } = createSeekTurnWindow(
+      snapshotMessages,
+      seekTurnStart,
+      seekTurnEnd,
+      seek?.beforeTurns ?? 0,
+      seek?.afterTurns ?? 0,
+      byteBudget,
+    ));
+  } else if (decoded?.direction === 'newer' && boundaryIndex !== null) {
+    start = boundaryIndex;
     endExclusive = start;
     while (endExclusive < snapshotTotal) {
       const turnEnd = findTurnEndAfter(snapshotMessages, endExclusive);
@@ -285,7 +353,7 @@ export function paginateHistoryByTurn({
       if (endExclusive === snapshotTotal || pageBytes >= byteBudget) break;
     }
   } else {
-    endExclusive = decoded?.boundary
+    endExclusive = boundaryIndex
       ?? (seekIndex === null ? snapshotTotal : findTurnEndAfter(snapshotMessages, seekIndex));
     start = endExclusive;
     while (start > 0) {
@@ -312,44 +380,102 @@ export function paginateHistoryByTurn({
   }
 
   const hasMore = start > 0;
+  const startSeq = rowSeqAt(snapshotMessages, start);
+  const endSeq = rowSeqAt(snapshotMessages, endExclusive);
+  // Continuation cursors pin the same snapshot they were issued from, so they
+  // keep the original reader count rather than the grown one.
+  const snapshotRowCount = historyRowCount(snapshotMessages);
   const nextCursor = hasMore
-    ? encodeCursor({
-        version: 1,
+    ? encodeHistoryCursor({
+        v: 2,
         sessionId,
-        snapshotTotal,
-        snapshotVersion,
         direction: 'older',
-        boundary: start,
+        rowSeq: startSeq,
+        n: snapshotRowCount,
+        lineage,
+        prefixHash: createHistoryPrefixHash(snapshotMessages, startSeq),
       })
     : null;
   const newerCursor = endExclusive < snapshotTotal
-    ? encodeCursor({
-        version: 1,
+    ? encodeHistoryCursor({
+        v: 2,
         sessionId,
-        snapshotTotal,
-        snapshotVersion,
         direction: 'newer',
-        boundary: endExclusive,
+        rowSeq: endSeq,
+        n: snapshotRowCount,
+        lineage,
+        prefixHash: createHistoryPrefixHash(snapshotMessages, endSeq),
       })
     : null;
 
   return {
-    ...history,
-    messages: snapshotMessages.slice(start, endExclusive),
-    total: snapshotTotal,
-    hasMore,
-    offset: snapshotTotal - endExclusive,
-    limit: null,
-    pageInfo: {
-      mode: 'turns',
-      snapshotVersion,
-      nextCursor,
-      newerCursor,
-      partial: {
-        older: start > 0 && !isVisibleUserTurnStart(snapshotMessages[start]),
-        newer: endExclusive < snapshotTotal
-          && !isVisibleUserTurnStart(snapshotMessages[endExclusive]),
+    page: {
+      ...history,
+      messages: snapshotMessages.slice(start, endExclusive),
+      total: snapshotTotal,
+      hasMore,
+      offset: snapshotTotal - endExclusive,
+      limit: null,
+      pageInfo: {
+        mode: 'turns',
+        // The pinned snapshot's fingerprint: continuation pages from one cursor
+        // report the same value even after the transcript gained rows.
+        snapshotVersion,
+        headVersion,
+        lineage,
+        startSeq,
+        endSeq,
+        ...(seekIndex === null ? {} : { targetSeq: rowSeqAt(snapshotMessages, seekIndex) }),
+        nextCursor,
+        newerCursor,
+        partial: {
+          older: start > 0 && !isVisibleUserTurnStart(snapshotMessages[start]),
+          newer: endExclusive < snapshotTotal
+            && !isVisibleUserTurnStart(snapshotMessages[endExclusive]),
+        },
       },
+    },
+    hasOlder: start > 0,
+    // Appends land after the pinned snapshot, so "newer exists" is measured
+    // against the current read, not the snapshot the page was cut from.
+    hasNewer: rowSeqAt(rows, endExclusive) < rowCount,
+  };
+}
+
+/** Used by sessionsService for `pageMode=turns`: the page plus the Turn paging metadata. */
+export function paginateHistoryByTurn(input: PaginateHistoryByTurnInput): FetchHistoryResult {
+  return cutTurnPage(input).page;
+}
+
+/**
+ * Used by sessionsService for `pageMode=cursor`.
+ *
+ * Same Turn-aligned windows as `paginateHistoryByTurn`, but a stale cursor is
+ * a normal state rather than an error: the client is handed a fresh tail page
+ * with `reset: true` and must replace what it holds instead of retrying.
+ * Invalid cursors still surface as 400.
+ */
+export function paginateHistoryByCursor(input: PaginateHistoryByTurnInput): FetchHistoryResult {
+  let cut: TurnPageCut;
+  let reset = false;
+  try {
+    cut = cutTurnPage(input);
+  } catch (error) {
+    if ((error as { code?: string }).code !== 'STALE_HISTORY_CURSOR') {
+      throw error;
+    }
+    reset = true;
+    cut = cutTurnPage({ ...input, cursor: undefined });
+  }
+
+  return {
+    ...cut.page,
+    pageInfo: {
+      ...cut.page.pageInfo!,
+      mode: 'cursor',
+      hasOlder: cut.hasOlder,
+      hasNewer: cut.hasNewer,
+      ...(reset ? { reset: true } : {}),
     },
   };
 }

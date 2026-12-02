@@ -19,6 +19,7 @@ import {
 import {
   buildTailAnchoredMessageKeys,
   getIntrinsicMessageKey,
+  getTranscriptMessageKey,
 } from '@/modules/chat/utils/messageKeys';
 import { getTurnDuration } from '@/modules/chat/utils/turnDurationRegistry';
 import {
@@ -47,6 +48,7 @@ import ScrollToBottomAffordance from '@/modules/chat/ScrollToBottomAffordance';
 import ExecutionProcessSummary from '@/modules/chat/transcript/ExecutionProcessSummary';
 import UserMessageStickyHeader from '@/modules/chat/transcript/UserMessageStickyHeader';
 import { deriveUserMessageAnchors } from '@/modules/chat/utils/userMessageAnchors';
+import type { TranscriptJumpClaim } from '@/modules/chat/utils/transcriptJump';
 import { BackgroundTasksStrip } from '@/modules/chat/transcript/BackgroundTasksStrip';
 
 /**
@@ -178,8 +180,8 @@ type ChatMessagesPaneProps = {
   onScrollToBottom: () => void;
   /** Asks the chat-owned scroll writer to follow an automatic reasoning collapse. */
   onReasoningAutoCollapseStart?: () => void;
-  /** Search hit that must be visible before the scroll/highlight step runs. */
-  searchRevealRequest?: TranscriptRevealRequest | null;
+  /** Row to disclose (search hit or in-session reveal) before it can be scrolled to. */
+  revealRequest?: TranscriptRevealRequest | null;
   /** True while ChatComposer's floating activity/stop tab is rendered above the input. */
   hasActivityIndicator?: boolean;
   chatMessages: ChatMessage[];
@@ -202,13 +204,14 @@ type ChatMessagesPaneProps = {
   hasMoreMessages: boolean;
   totalMessages: number;
   sessionMessagesCount: number;
-  visibleMessageCount: number;
   /** Rows the last "load earlier" prepended; the transcript mounts them on the
    *  commit that inserts them so the scroll restore measures real geometry. */
   prependedRowCount?: number;
   visibleMessages: ChatMessage[];
   loadEarlierMessages: () => void;
   revealMessage: (message: ChatMessage) => void;
+  /** Claims the transcript viewport for a scripted landing; the sticky band uses it. */
+  claimTranscriptJump: () => TranscriptJumpClaim;
   /** The session's running background tasks from the activity map, for the strip to list ones whose rows are not loaded. */
   backgroundTasks?: BackgroundTaskSummary[];
   /** The chat websocket's send, which the background-tasks strip stops a task over. */
@@ -267,7 +270,7 @@ function ChatMessagesPane({
   showTailAffordance = false,
   onScrollToBottom,
   onReasoningAutoCollapseStart,
-  searchRevealRequest,
+  revealRequest,
   hasActivityIndicator = false,
   chatMessages,
   selectedSession,
@@ -288,11 +291,11 @@ function ChatMessagesPane({
   hasMoreMessages,
   totalMessages,
   sessionMessagesCount,
-  visibleMessageCount,
   prependedRowCount = 0,
   visibleMessages,
   loadEarlierMessages,
   revealMessage,
+  claimTranscriptJump,
   backgroundTasks,
   sendMessage,
   loadAllMessages,
@@ -457,12 +460,15 @@ function ChatMessagesPane({
     [visibleMessages, showThinking],
   );
   const revealedMessageKey = useMemo(() => {
-    if (!searchRevealRequest || searchRevealRequest.sessionId !== sessionId) return undefined;
+    if (!revealRequest || revealRequest.sessionId !== sessionId) return undefined;
+    // Match on the row's stable key: a timestamp can name several rows (tool
+    // use and its result are often stamped alike), and picking the first one
+    // discloses the wrong group.
     const target = visibleMessages.find(
-      (message) => String(message.timestamp) === String(searchRevealRequest.timestamp),
+      (message) => getTranscriptMessageKey(message) === revealRequest.messageKey,
     );
     return target ? getMessageKey(target) : undefined;
-  }, [getMessageKey, searchRevealRequest, sessionId, visibleMessages]);
+  }, [getMessageKey, revealRequest, sessionId, visibleMessages]);
   const resolveExecutionDisclosure = useCallback(
     (group: { disclosureKey: string; disclosureAliases: string[] }) =>
       executionDisclosure[group.disclosureKey] ??
@@ -495,7 +501,7 @@ function ChatMessagesPane({
   const hasTopChrome =
     (isLoadingMoreMessages && !isLoadingAllMessages && !allMessagesLoaded) ||
     (hasMoreMessages && !isLoadingMoreMessages && !allMessagesLoaded && totalMessages > 0) ||
-    (!hasMoreMessages && chatMessages.length > visibleMessageCount);
+    (!hasMoreMessages && chatMessages.length > visibleMessages.length);
 
   const toggleExecutionProcess = useCallback(
     (disclosureKey: string, currentlyCollapsed: boolean) => {
@@ -601,7 +607,7 @@ function ChatMessagesPane({
                       </span>
                     </div>
                   )
-                ) : !hasMoreMessages && chatMessages.length > visibleMessageCount ? (
+                ) : !hasMoreMessages && chatMessages.length > visibleMessages.length ? (
                   <div className="flex items-center justify-center gap-2">
                     {/* Everything with text here shrinks rather than wraps. The
                     sentence gives up its room first; the button labels are the
@@ -609,7 +615,7 @@ function ChatMessagesPane({
                     than a phone can give. */}
                     <span className="hidden min-w-0 truncate md:inline-block">
                       {t('session.messages.showingLast', {
-                        count: visibleMessageCount,
+                        count: visibleMessages.length,
                         total: chatMessages.length,
                       })}
                     </span>
@@ -619,13 +625,20 @@ function ChatMessagesPane({
                     >
                       {t('session.messages.loadEarlier')}
                     </button>
-                    <span className="shrink-0">|</span>
-                    <button
-                      className="min-w-0 truncate text-blue-600 underline hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
-                      onClick={loadAllMessages}
-                    >
-                      {t('session.messages.loadAll')}
-                    </button>
+                    {/* "Load all" has already fetched every row into the store;
+                    the remaining history is the window's, not the server's, so
+                    offering the request again would only repeat it. */}
+                    {!allMessagesLoaded && (
+                      <>
+                        <span className="shrink-0">|</span>
+                        <button
+                          className="min-w-0 truncate text-blue-600 underline hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+                          onClick={loadAllMessages}
+                        >
+                          {t('session.messages.loadAll')}
+                        </button>
+                      </>
+                    )}
                   </div>
                 ) : null}
               </div>
@@ -642,7 +655,11 @@ function ChatMessagesPane({
               totalMessages={totalMessages}
               onLoadAllMessages={loadAllMessages}
             />
-            <UserMessageStickyHeader anchorTexts={userMessageAnchors} />
+            <UserMessageStickyHeader
+              anchorTexts={userMessageAnchors}
+              claimJump={claimTranscriptJump}
+              programmaticScrollTopRef={programmaticScrollTopRef}
+            />
 
             {(() => {
               let prevMessage: ChatMessage | null = null;
@@ -741,7 +758,7 @@ function ChatMessagesPane({
                             provider={provider}
                             revealRequestId={
                               revealedMessageKey && itemMessageKeys.includes(revealedMessageKey)
-                                ? searchRevealRequest?.requestId
+                                ? revealRequest?.requestId
                                 : undefined
                             }
                           />

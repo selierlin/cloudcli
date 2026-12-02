@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import type { MutableRefObject, RefObject } from 'react';
 
 import { noteScrollWrite } from '@/shared/debug/scrollDiagnostics';
+import { writeTranscriptScroll } from '@/modules/chat/utils/transcriptScrollWrite';
 
 /**
  * Used by the chat transcript pane to keep the transcript glued to the scroll
@@ -48,7 +49,7 @@ export function useBottomEdgeResizeCompensation(
         // back up symmetrically. The browser clamps the write to the
         // scrollable range, which is exact except at scrollTop 0 (short
         // transcripts cannot scroll at all).
-        container.scrollTop -= delta;
+        writeTranscriptScroll(container, { source: 'bottomEdge', target: container.scrollTop - delta });
         noteScrollWrite('bottomEdge', container);
         programmaticScrollTopRef.current = container.scrollTop;
       }

@@ -70,7 +70,7 @@ function QuickSettingsPanelView({ selectedProject, onInsertCommand }: QuickSetti
     // for a second request while the Commands tab is actually showing.
     enabled: isOpen && activeTab === 'commands',
   });
-  const { selectedSession, handleSessionSelect } = useProjectMainState();
+  const { selectedSession, handleSessionSelect, setActiveTab } = useProjectMainState();
   const [exportExpanded, setExportExpanded] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<HTMLDivElement>(null);
@@ -177,12 +177,22 @@ function QuickSettingsPanelView({ selectedProject, onInsertCommand }: QuickSetti
 
   const handleJumpToMessage = useCallback((timestamp: string, snippet: string) => {
     if (!selectedSession) return;
+    // A jump is a request to read that message, so the chat has to be the
+    // visible surface: from the Terminal (or Files) tab the transcript effect
+    // waits for a chat tab it is not on, and the click looks like a no-op until
+    // the user switches back.
+    setActiveTab('chat');
     handleSessionSelect({
       ...selectedSession,
       __searchTargetTimestamp: timestamp,
       __searchTargetSnippet: snippet,
     });
-  }, [handleSessionSelect, selectedSession]);
+    // On a phone the panel covers most of the transcript, so the row it just
+    // scrolled to is hidden behind it. A desktop overlay is at most half the
+    // viewport (see QUICK_SETTINGS_PANEL_WIDTH_MAX_VIEWPORT_RATIO) and leaves
+    // the centred row visible, so it stays open for browsing the outline.
+    if (isMobile) close();
+  }, [close, handleSessionSelect, isMobile, selectedSession, setActiveTab]);
 
   const panelBody = (
     <div className="flex h-full flex-col">

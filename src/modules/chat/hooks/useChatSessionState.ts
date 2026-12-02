@@ -4,12 +4,36 @@ import { useTranslation } from 'react-i18next';
 
 import { api } from '@/shared/api';
 import type { MarkSessionIdle, SessionActivityMap,Project,ProjectSession,LLMProvider,NormalizedMessage,ChatMessage,DiffCalculator,TranscriptRevealRequest } from '@/shared/types';
-import type { SessionSlot, SessionStore } from '@/modules/chat/hooks/useSessionStore';
+import { readLoadedRange } from '@/modules/chat/hooks/useSessionStore';
+import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessagePagination';
 import { createMessageHistoryRefreshCoordinator } from '@/modules/chat/utils/messageHistoryRefreshCoordinator';
 import { createCachedDiffCalculator } from '@/modules/chat/utils/messageTransforms';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { findSearchTargetIndex, resolveSearchWindowSize } from '@/modules/chat/utils/searchTargetLocator';
+import { getTranscriptMessageKey } from '@/modules/chat/utils/messageKeys';
+import { writeTranscriptScroll } from '@/modules/chat/utils/transcriptScrollWrite';
+import { alignWindowStartToTurn, tailWindowStart } from '@/modules/chat/utils/transcriptWindow';
+import {
+  runTranscriptJump,
+  TRANSCRIPT_JUMP_ROW_WAIT_FRAMES,
+} from '@/modules/chat/utils/transcriptJump';
+import type { TranscriptJumpClaim } from '@/modules/chat/utils/transcriptJump';
+import {
+  canFollowTranscript,
+  canRestoreTranscriptPosition,
+} from '@/modules/chat/utils/transcriptScrollState';
+import type { TranscriptViewportSignals } from '@/modules/chat/utils/transcriptScrollState';
+import {
+  canStartHistoryStartPage,
+  failHistoryStartPage,
+  finishHistoryStartPage,
+  historyStartProgressKey,
+  rearmHistoryStartPage,
+  resetHistoryStartPage,
+  startHistoryStartPage,
+} from '@/modules/chat/utils/historyStartPagination';
+import type { HistoryStartPageState } from '@/modules/chat/utils/historyStartPagination';
 import { readSelectedProvider } from '@/shared/selectedProvider';
 import { noteScrollWrite, noteTranscriptEvent } from '@/shared/debug/scrollDiagnostics';
 import type { SearchTarget } from '@/modules/chat/utils/searchTargetLocator';
@@ -17,18 +41,10 @@ import { useSideQuestions } from '@/modules/chat/hooks/useSideQuestions';
 import { mergeSideQuestions } from '@/modules/chat/utils/sideQuestions';
 
 const INITIAL_VISIBLE_MESSAGES = 100;
-
-/**
- * Whether rows after the loaded window still wait to be fetched.
- *
- * A transcript can be partial in two independent directions: opening on the
- * latest page leaves older rows behind (`hasMore`), and a search jump opens a
- * window in the middle whose continuation cursor points forward. Anything that
- * claims "this is the whole transcript" has to check both.
- */
-const hasNewerPageLeft = (slot: Pick<SessionSlot, 'turnPageInfo'>): boolean => (
-  Boolean(slot.turnPageInfo?.newerCursor)
-);
+/** Rows one local window growth adds; the same batch the "load earlier" button uses. */
+const VISIBLE_WINDOW_GROWTH_ROWS = 100;
+/** Screens from the top within which loaded-but-unrendered rows are grown in. */
+const WINDOW_AUTO_EXPAND_SCREENS = 1.5;
 
 /**
  * Whether a reported budget accounts for no tokens at all.
@@ -67,16 +83,19 @@ const isZeroTokenUsage = (usage: Record<string, unknown> | null | undefined): bo
  */
 const TOP_LOAD_LOCK_MIN_PROGRESS_PX = 20;
 
+/** How close to the start reading counts as "reaching for the next page". */
+const HISTORY_START_TRIGGER_PX = 96;
+
 /** Messages kept below a search hit so it lands mid-viewport rather than at the edge. */
 const SEARCH_TARGET_CONTEXT_MESSAGES = 20;
 
 /**
- * Widening the window can commit thousands of rows on an old hit, each running
- * the markdown pipeline, so the scroll waits about three seconds for that render
- * — the same budget the previous DOM scan used.
+ * Whole Turns requested on each side of a search hit. The seek page must carry
+ * content above and below the row, or the landing loop can only park it at the
+ * page's edge — the page edge is what the viewport clamps against.
  */
-const SEARCH_SCROLL_RETRIES = 20;
-const SEARCH_SCROLL_RETRY_DELAY_MS = 150;
+const SEARCH_SEEK_BEFORE_TURNS = 2;
+const SEARCH_SEEK_AFTER_TURNS = 1;
 
 /**
  * How far `scrollTop` must fall between two `scroll` samples before the move
@@ -529,17 +548,29 @@ export function useChatSessionState({
   // State rather than a ref because resolving it widens the render window,
   // and it is cleared once the row is on screen or the retries run out.
   const [searchTarget, setSearchTarget] = useState<SearchTarget | null>(null);
-  // Identifies the search hit the pane must reveal (expand its process run
-  // and tool group) before the scroll/highlight step runs; the rising
-  // requestId lets the pane distinguish a new hit from a repeated one.
-  const [searchRevealRequest, setSearchRevealRequest] = useState<TranscriptRevealRequest | null>(null);
-  const searchRevealRequestIdRef = useRef(0);
-  const searchScrollActiveRef = useRef(false);
+  // Identifies the row the pane must disclose (expand its process run and tool
+  // group) before a landing or highlight step runs; the rising requestId lets
+  // the pane distinguish a new request from a repeated one. Sidebar search and
+  // in-session reveals share it, so both expand the same way.
+  const [revealRequest, setRevealRequest] = useState<TranscriptRevealRequest | null>(null);
+  const revealRequestIdRef = useRef(0);
+  const requestTranscriptReveal = useCallback((sessionId: string | null | undefined, message: ChatMessage) => {
+    if (!sessionId) return;
+    revealRequestIdRef.current += 1;
+    setRevealRequest({
+      sessionId,
+      messageKey: getTranscriptMessageKey(message),
+      requestId: revealRequestIdRef.current,
+    });
+  }, []);
   /**
-   * The pending step of the search-jump retry chain, so a session change can
-   * cancel a jump that belongs to the transcript the user just left.
+   * Whether a scripted landing (search hit, reveal, sticky-band click) holds the
+   * viewport. The state machine reads it as `jumping`, and `handleScroll` waits
+   * before it pages or offers "load all" under a moving landing.
    */
-  const searchScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const jumpActiveRef = useRef(false);
+  /** Bumped by every claim; a landing loop only runs while its generation is current. */
+  const jumpGenerationRef = useRef(0);
   /** Latest user scroll ownership, read synchronously by queued animation frames. */
   const isUserScrolledUpRef = useRef(false);
   /**
@@ -604,6 +635,19 @@ export function useChatSessionState({
   const isLoadingMoreRef = useRef(false);
   const allMessagesLoadedRef = useRef(false);
   const topLoadLockRef = useRef(false);
+  /**
+   * One grown window per gesture. A growth whose rows measure zero height leaves
+   * the reader at the top, and the restore's own scroll event would otherwise
+   * grow again and eventually mount every loaded row (the same chain the pager
+   * latch prevents).
+   */
+  const windowGrowthLockRef = useRef(false);
+  /** Whether the store holds rows above the render window (see the growth block in `handleScroll`). */
+  const unrenderedRowsRef = useRef(false);
+  /** Whether the viewed session has any row to follow; part of the viewport signals (P5). */
+  const hasMessagesRef = useRef(false);
+  /** Older-history request lifecycle; see `historyStartPagination`. */
+  const historyStartPageRef = useRef<HistoryStartPageState>({ status: 'ready', requestKey: null });
   const pendingScrollRestoreRef = useRef<ScrollRestoreState | null>(null);
   /** The queued frame of the restore's pinned-row settle loop. */
   const anchorSettleFrameRef = useRef<number | null>(null);
@@ -664,8 +708,31 @@ export function useChatSessionState({
     }
     anchorSettleRef.current = null;
   }, []);
+  /**
+   * Claims the viewport for one scripted landing. A newer claim (the next hit,
+   * a different jump) or a cancel stands the older loop down on its next frame,
+   * so only one landing ever writes.
+   */
+  const claimTranscriptJump = useCallback((): TranscriptJumpClaim => {
+    jumpGenerationRef.current += 1;
+    const generation = jumpGenerationRef.current;
+    jumpActiveRef.current = true;
+    return {
+      canContinue: () => jumpGenerationRef.current === generation,
+      release: () => {
+        if (jumpGenerationRef.current === generation) jumpActiveRef.current = false;
+      },
+    };
+  }, []);
+  /**
+   * Drops a jump's claim on the viewport. Called when the reader asks for the
+   * tail, when the session changes, and when the jump itself has landed.
+   */
+  const cancelTranscriptJump = useCallback(() => {
+    jumpGenerationRef.current += 1;
+    jumpActiveRef.current = false;
+  }, []);
   const pendingInitialScrollRef = useRef(true);
-  const messagesOffsetRef = useRef(0);
   const scrollPositionRef = useRef({ height: 0, top: 0 });
   const loadAllFinishedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadAllOverlayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -710,7 +777,6 @@ export function useChatSessionState({
 
     setCurrentSessionId(null);
     setPendingUserMessage(null);
-    messagesOffsetRef.current = 0;
     setHasMoreMessages(false);
     setHasNewerMessages(false);
     setTotalMessages(0);
@@ -725,8 +791,10 @@ export function useChatSessionState({
     setShowLoadAllOverlay(false);
     setSearchTarget(null);
     wasNearTopRef.current = false;
-    searchScrollActiveRef.current = false;
+    windowGrowthLockRef.current = false;
+    cancelTranscriptJump();
     topLoadLockRef.current = false;
+    historyStartPageRef.current = resetHistoryStartPage();
     pendingScrollRestoreRef.current = null;
     cancelAnchorSettle();
     pendingInitialScrollRef.current = true;
@@ -740,7 +808,7 @@ export function useChatSessionState({
       clearTimeout(loadAllFinishedTimerRef.current);
       loadAllFinishedTimerRef.current = null;
     }
-  }, [newSessionTrigger, onSessionIdle, cancelAnchorSettle]);
+  }, [newSessionTrigger, onSessionIdle, cancelAnchorSettle, cancelTranscriptJump]);
 
   /* ---------------------------------------------------------------- */
   /*  Derive processing state for the viewed session                  */
@@ -780,10 +848,10 @@ export function useChatSessionState({
     });
     const slot = result.slot;
     if (slot && activeSessionIdRef.current === sessionId) {
-      setHasMoreMessages(slot.hasMore);
-      setHasNewerMessages(hasNewerPageLeft(slot));
+      const range = readLoadedRange(slot);
+      setHasMoreMessages(range.hasOlder);
+      setHasNewerMessages(range.hasNewer);
       setTotalMessages(slot.total);
-      messagesOffsetRef.current = slot.offset;
       if (slot.tokenUsage !== undefined) {
         applyTokenBudget((slot.tokenUsage as Record<string, unknown> | null) ?? null);
       }
@@ -880,16 +948,46 @@ export function useChatSessionState({
   const scrollToBottom = useCallback(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
-    container.scrollTop = container.scrollHeight;
+    writeTranscriptScroll(container, { source: 'follow', target: container.scrollHeight });
     noteScrollWrite('follow', container);
     // Read back instead of trusting the request: the browser clamps the write to
     // the scrollable range, and the sample has to match what it actually holds.
     programmaticScrollTopRef.current = container.scrollTop;
   }, []);
 
+  /**
+   * The single answer to "who owns the viewport right now", read from the refs
+   * the gesture and restore paths write (see `transcriptScrollState`). Automatic
+   * writes happen only when it comes back `following`.
+   */
+  const readViewportSignals = useCallback((): TranscriptViewportSignals => {
+    const container = scrollContainerRef.current;
+    return {
+      active: isActiveRef.current,
+      hasSession: Boolean(activeSessionIdRef.current),
+      hasContainer: Boolean(container),
+      hasMessages: hasMessagesRef.current,
+      loadingPage: isLoadingMoreRef.current,
+      restorePending: pendingScrollRestoreRef.current !== null,
+      jumpActive: jumpActiveRef.current,
+      readerOwnsViewport: isUserScrolledUpRef.current,
+      // A finger on the glass owns the viewport for as long as it is there, in
+      // either direction. `isUserScrolledUp` cannot cover the down direction
+      // (there is nothing to scroll up to), and the rubber band produces exactly
+      // the position our own write would, so nothing else can tell this drag
+      // apart from a flush that just landed.
+      gestureActive: touchActiveRef.current,
+      // The restore's settle loop owns the viewport while it pins a row; a
+      // follow write here would race it between frames.
+      settlePending: anchorSettleRef.current !== null,
+      upwardIntent: upwardIntentRef.current,
+      outOfRange: (container?.scrollTop ?? 0) < 0,
+    };
+  }, []);
+
   const followTranscriptLayout = useCallback((durationMs = 0) => {
     const scheduledSessionId = activeSessionIdRef.current;
-    // The gesture term keeps this writer out of the reader's way. A wheel notch
+    // The gesture terms keep this writer out of the reader's way. A wheel notch
     // or a drag is applied to `scrollTop` before the browser dispatches the
     // `scroll` event, and the event is dispatched after this commit — so a write
     // here puts the reader back at the bottom first, and `handleScroll` then
@@ -897,26 +995,7 @@ export function useChatSessionState({
     // must therefore survive until it can be measured: standing down leaves the
     // gap in place, and the ordinary rule latches on it once it passes 50 px.
     // Only the input's own direction arms this, so growth on its own never can.
-    const cannotFollow = (
-      !isActiveRef.current
-      || !scheduledSessionId
-      || !scrollContainerRef.current
-      || isLoadingMoreRef.current
-      || pendingScrollRestoreRef.current !== null
-      || searchScrollActiveRef.current
-      || isUserScrolledUpRef.current
-      // A finger on the glass owns the viewport for as long as it is there, in
-      // either direction. `isUserScrolledUp` cannot cover the down direction
-      // (there is nothing to scroll up to), and the rubber band produces exactly
-      // the position our own write would, so nothing else can tell this drag
-      // apart from a flush that just landed.
-      || touchActiveRef.current
-      // The restore's settle loop owns the viewport while it pins a row; a
-      // follow write here would race it between frames.
-      || anchorSettleRef.current !== null
-      || upwardIntentRef.current
-    );
-    if (cannotFollow) return;
+    if (!canFollowTranscript(readViewportSignals())) return;
 
     followUntilRef.current = Math.max(
       followUntilRef.current,
@@ -932,15 +1011,8 @@ export function useChatSessionState({
     const tick = () => {
       followFrameRef.current = null;
       if (
-        !isActiveRef.current
-        || activeSessionIdRef.current !== scheduledSessionId
-        || isUserScrolledUpRef.current
-        || touchActiveRef.current
-        || isLoadingMoreRef.current
-        || pendingScrollRestoreRef.current
-        || searchScrollActiveRef.current
-        || anchorSettleRef.current !== null
-        || upwardIntentRef.current
+        activeSessionIdRef.current !== scheduledSessionId
+        || !canFollowTranscript(readViewportSignals())
       ) {
         followUntilRef.current = 0;
         followGeometryRef.current = null;
@@ -977,7 +1049,7 @@ export function useChatSessionState({
     };
 
     followFrameRef.current = window.requestAnimationFrame(tick);
-  }, [scrollToBottom]);
+  }, [readViewportSignals, scrollToBottom]);
 
   /**
    * Holds the restore's pinned row at the offset the reader was reading at
@@ -1241,7 +1313,7 @@ export function useChatSessionState({
         }
         settle.unreachable = 0;
         const before = currentContainer.scrollTop;
-        currentContainer.scrollTop = target;
+        writeTranscriptScroll(currentContainer, { source: 'anchorSettle', target });
         // Read the offset back instead of trusting the float that was written:
         // WebKit quantises it to the device's layout grid, and the next frame
         // compares against whatever it actually stored. A read-back that is
@@ -1288,52 +1360,6 @@ export function useChatSessionState({
 
     anchorSettleFrameRef.current = window.requestAnimationFrame(tick);
   }, [cancelAnchorSettle]);
-
-  /**
-   * The reader asked for the tail with the affordance above the composer.
-   *
-   * Both latches are dropped before the write, exactly as a send does: leaving
-   * `isUserScrolledUp` to the scroll handler cannot work, because the jump lands
-   * precisely on the offset this writer recorded and `handleScroll` excludes a
-   * landing on our own write from the evidence that the reader moved down — the
-   * latch would survive and the affordance would stay on screen. Clearing it also
-   * hands the position to `followTranscriptLayout`, which keeps the tail pinned
-   * while the rows above it settle.
-   */
-  const scrollToBottomAndReset = useCallback(() => {
-    setIsUserScrolledUp(false);
-    upwardIntentRef.current = false;
-    scrollToBottom();
-    if (allMessagesLoaded) {
-      setVisibleMessageCount(INITIAL_VISIBLE_MESSAGES);
-      setAllMessagesLoaded(false);
-      allMessagesLoadedRef.current = false;
-    }
-  }, [allMessagesLoaded, scrollToBottom, setIsUserScrolledUp]);
-
-  /**
-   * Answers a tail press that arrived while the transcript was coasting.
-   *
-   * iOS stops dispatching touches to the foreground page once its own
-   * deceleration starts, so such a press reaches no DOM listener at all: the
-   * only native reaction is the brake that stops the coast, which is why the
-   * affordance stayed inert until the pane came to rest. The app's native side
-   * (see `TailTapPlugin.swift`) forwards the point of every tap it sees, and the
-   * hit test below decides whether the finger landed on the affordance — a press
-   * anywhere else is the reader stopping the scroll, not asking for the tail.
-   */
-  useEffect(() => {
-    const host = window as Window & { __cloudcliTailTap?: (x: number, y: number) => void };
-    const handleTap = (x: number, y: number): void => {
-      const target = document.elementFromPoint(x, y);
-      if (!target?.closest('[data-transcript-tail-affordance]')) return;
-      scrollToBottomAndReset();
-    };
-    host.__cloudcliTailTap = handleTap;
-    return () => {
-      if (host.__cloudcliTailTap === handleTap) delete host.__cloudcliTailTap;
-    };
-  }, [scrollToBottomAndReset]);
 
   /**
    * Takes the viewport back to the tail because the reader asked for it in the
@@ -1386,12 +1412,34 @@ export function useChatSessionState({
     setScrollRestoreEpoch((previous) => previous + 1);
   }, []);
 
+  /**
+   * Grows the render window by `rows` and keeps the reader on the row they were
+   * reading. Every row the growth inserts sits above them, so this arms the
+   * same one-shot restore a prepended page uses.
+   */
+  const growVisibleWindow = useCallback((rows: number) => {
+    const container = scrollContainerRef.current;
+    armScrollRestore(container ? captureScrollRestoreState(container) : null);
+    setVisibleMessageCount((previous) => previous + rows);
+  }, [armScrollRestore]);
+
   const loadOlderMessages = useCallback(
     async (container: HTMLDivElement) => {
       if (!isActive) return;
       if (!container || isLoadingMoreRef.current || isLoadingMoreMessages) return;
       if (allMessagesLoadedRef.current) return;
       if (!hasMoreMessages || !selectedSession || !selectedProject) return;
+
+      const slotBeforeRequest = sessionStore.getSessionSlot(selectedSession.id);
+      // No slot means the transcript has not been hydrated yet, so there is no
+      // range to compare a page against.
+      if (!slotBeforeRequest) return;
+      if (!canStartHistoryStartPage(historyStartPageRef.current, hasMoreMessages)) return;
+      const requestKey = historyStartProgressKey(selectedSession.id, slotBeforeRequest);
+      historyStartPageRef.current = startHistoryStartPage(
+        historyStartPageRef.current,
+        requestKey,
+      );
 
       isLoadingMoreRef.current = true;
       setIsLoadingMoreMessages(true);
@@ -1413,12 +1461,18 @@ export function useChatSessionState({
         // started; folding them into the new one shows the wrong "showing
         // N / M" and keeps offering pages that do not exist.
         if (!isActiveRef.current || activeSessionIdRef.current !== selectedSession.id) {
+          historyStartPageRef.current = resetHistoryStartPage();
           return;
         }
-        setHasMoreMessages(slot.hasMore);
-        setHasNewerMessages(hasNewerPageLeft(slot));
+        const range = readLoadedRange(slot);
+        historyStartPageRef.current = finishHistoryStartPage(historyStartPageRef.current, {
+          requestedKey: requestKey,
+          progressKey: historyStartProgressKey(selectedSession.id, slot),
+          hasOlderHistory: range.hasOlder,
+        }).state;
+        setHasMoreMessages(range.hasOlder);
+        setHasNewerMessages(range.hasNewer);
         setTotalMessages(slot.total);
-        messagesOffsetRef.current = slot.offset;
         if (slot.tokenUsage !== undefined) {
           applyTokenBudget((slot.tokenUsage as Record<string, unknown> | null) ?? null);
         }
@@ -1464,6 +1518,9 @@ export function useChatSessionState({
           }
           setShowLoadAllOverlay(false);
         }
+      } catch (error) {
+        historyStartPageRef.current = failHistoryStartPage(historyStartPageRef.current);
+        throw error;
       } finally {
         isLoadingMoreRef.current = false;
         setIsLoadingMoreMessages(false);
@@ -1492,10 +1549,10 @@ export function useChatSessionState({
       if (!isActiveRef.current || activeSessionIdRef.current !== selectedSession.id) {
         return;
       }
-      setHasMoreMessages(slot.hasMore);
-      setHasNewerMessages(hasNewerPageLeft(slot));
+      const range = readLoadedRange(slot);
+      setHasMoreMessages(range.hasOlder);
+      setHasNewerMessages(range.hasNewer);
       setTotalMessages(slot.total);
-      messagesOffsetRef.current = slot.offset;
       if (slot.tokenUsage !== undefined) {
         applyTokenBudget((slot.tokenUsage as Record<string, unknown> | null) ?? null);
       }
@@ -1511,6 +1568,120 @@ export function useChatSessionState({
       setIsLoadingMoreMessages(false);
     }
   }, [applyTokenBudget, isActive, isLoadingMoreMessages, selectedProject, selectedSession, sessionStore]);
+
+  /**
+   * Drops a search jump's claim on the viewport.
+   *
+   * The tail affordance is the opposite request: the reader asked for the
+   * newest row. If a jump is still landing, its loop would otherwise keep
+   * writing toward the target after the tail request. The highlight flash is
+   * left to expire on its own so it does not disappear mid-fade.
+   */
+  const releaseSearchScrollOwnership = useCallback(() => {
+    cancelTranscriptJump();
+  }, [cancelTranscriptJump]);
+
+  /**
+   * The reader asked for the tail with the affordance above the composer.
+   *
+   * The loaded window is not always the tail. A search or outline jump replaces
+   * it with a window around the hit and leaves everything after the hit behind
+   * a `newerCursor`, so scrolling to the end of that window lands on the newest
+   * *loaded* row — usually the middle of the conversation. A tail request
+   * therefore swaps the window for a fresh tail page, exactly as opening the
+   * session does. That is one request rather than a walk through every newer
+   * page: the fresh page carries its own older cursor, so scrolling back up
+   * re-serves the rows the swap dropped.
+   *
+   * Both latches are dropped before the work, exactly as a send does: leaving
+   * `isUserScrolledUp` to the scroll handler cannot work, because the jump lands
+   * precisely on the offset this writer recorded and `handleScroll` excludes a
+   * landing on our own write from the evidence that the reader moved down — the
+   * latch would survive and the affordance would stay on screen. Clearing it also
+   * hands the position to `followTranscriptLayout`, which keeps the tail pinned
+   * while the rows above it settle.
+   */
+  const scrollToBottomAndReset = useCallback(() => {
+    setIsUserScrolledUp(false);
+    upwardIntentRef.current = false;
+    releaseSearchScrollOwnership();
+
+    const finish = () => {
+      scrollToBottom();
+      followTranscriptLayout();
+      if (allMessagesLoaded) {
+        setVisibleMessageCount(INITIAL_VISIBLE_MESSAGES);
+        setAllMessagesLoaded(false);
+        allMessagesLoadedRef.current = false;
+        windowGrowthLockRef.current = false;
+      }
+    };
+
+    const sessionId = selectedSession?.id;
+    const needsTailPage = Boolean(
+      sessionId
+      && !allMessagesLoadedRef.current
+      && sessionStore.getSessionSlot(sessionId)?.turnPageInfo?.newerCursor,
+    );
+    if (!sessionId || !needsTailPage) {
+      finish();
+      return;
+    }
+
+    void (async () => {
+      const slot = await sessionStore.fetchFromServer(sessionId, {
+        pageMode: 'turns',
+        canRequest: () => (
+          isActiveRef.current
+          && activeSessionIdRef.current === sessionId
+        ),
+      });
+      // The reader may have switched sessions or pulled the transcript while the
+      // page was in flight; landing at the bottom then would override them.
+      if (!slot || !isActiveRef.current || activeSessionIdRef.current !== sessionId) return;
+      if (upwardIntentRef.current || isUserScrolledUpRef.current) return;
+      const range = readLoadedRange(slot);
+      setHasMoreMessages(range.hasOlder);
+      setHasNewerMessages(range.hasNewer);
+      setTotalMessages(slot.total);
+      const loadedEveryDirection = !slot.hasMore && !slot.turnPageInfo?.newerCursor;
+      allMessagesLoadedRef.current = loadedEveryDirection;
+      setAllMessagesLoaded(loadedEveryDirection);
+      finish();
+    })();
+  }, [
+    allMessagesLoaded,
+    followTranscriptLayout,
+    releaseSearchScrollOwnership,
+    scrollToBottom,
+    selectedSession,
+    sessionStore,
+    setIsUserScrolledUp,
+  ]);
+
+  /**
+   * Answers a tail press that arrived while the transcript was coasting.
+   *
+   * iOS stops dispatching touches to the foreground page once its own
+   * deceleration starts, so such a press reaches no DOM listener at all: the
+   * only native reaction is the brake that stops the coast, which is why the
+   * affordance stayed inert until the pane came to rest. The app's native side
+   * (see `TailTapPlugin.swift`) forwards the point of every tap it sees, and the
+   * hit test below decides whether the finger landed on the affordance — a press
+   * anywhere else is the reader stopping the scroll, not asking for the tail.
+   */
+  useEffect(() => {
+    const host = window as Window & { __cloudcliTailTap?: (x: number, y: number) => void };
+    const handleTap = (x: number, y: number): void => {
+      const target = document.elementFromPoint(x, y);
+      if (!target?.closest('[data-transcript-tail-affordance]')) return;
+      scrollToBottomAndReset();
+    };
+    host.__cloudcliTailTap = handleTap;
+    return () => {
+      if (host.__cloudcliTailTap === handleTap) delete host.__cloudcliTailTap;
+    };
+  }, [scrollToBottomAndReset]);
 
   const handleScroll = useCallback(async () => {
     if (!isActive) return;
@@ -1601,7 +1772,7 @@ export function useChatSessionState({
       top: container.scrollTop,
     };
 
-    const scrolledNearTop = container.scrollTop < 100;
+    const scrolledNearTop = container.scrollTop < HISTORY_START_TRIGGER_PX;
     // "Near the top" only means something while the transcript is taller than
     // the pane. Below that the viewport has nowhere to be but 0, so every sample
     // — including the ones a session switch emits before its rows have mounted —
@@ -1609,6 +1780,15 @@ export function useChatSessionState({
     // the reader cannot even scroll. The page then lands on an empty pane, no
     // anchor survives, and the restore gives up reporting `detached`.
     const transcriptScrollable = container.scrollHeight > container.clientHeight + 1;
+
+    // A jump moves the viewport without the reader asking to go further back.
+    // Its landing loop can pass the top edge, and a page inserted there fights
+    // the landing, so the pager and the "load all" prompt wait until the jump
+    // has released the viewport.
+    if (jumpActiveRef.current) {
+      wasNearTopRef.current = false;
+      return;
+    }
 
     // "Load all" prompt: appear (with fade-in) when the user reaches the top
     if (scrolledNearTop && hasMoreMessages && !allMessagesLoadedRef.current) {
@@ -1624,6 +1804,36 @@ export function useChatSessionState({
       }
     } else if (!scrolledNearTop) {
       wasNearTopRef.current = false;
+      // Leaving the start band is the reader's new gesture; a pager that gave
+      // up after a page made no progress gets one more try when they return.
+      historyStartPageRef.current = rearmHistoryStartPage(historyStartPageRef.current);
+    }
+
+    // Loaded rows that the window is not rendering are cheaper than a request:
+    // grow locally and keep the reader on the row they were reading. This is
+    // what makes a bounded "load all" reachable without a click; the pager
+    // below stays reserved for rows that are not in the store at all.
+    if (unrenderedRowsRef.current && !isLoadingMoreRef.current) {
+      if (windowGrowthLockRef.current) {
+        // Same release rule as the pager latch: only content the reader moved
+        // down through counts, never the landing on the restore's own write.
+        const landingOnRestore = (
+          programmaticScrollTopRef.current !== null
+          && Math.abs(container.scrollTop - programmaticScrollTopRef.current) <= SCROLL_UP_EPSILON_PX
+        );
+        if (container.scrollTop > TOP_LOAD_LOCK_MIN_PROGRESS_PX && !landingOnRestore) {
+          windowGrowthLockRef.current = false;
+        }
+      }
+      if (
+        !windowGrowthLockRef.current
+        && container.scrollTop >= 0
+        && container.scrollTop < container.clientHeight * WINDOW_AUTO_EXPAND_SCREENS
+      ) {
+        windowGrowthLockRef.current = true;
+        growVisibleWindow(VISIBLE_WINDOW_GROWTH_ROWS);
+        return;
+      }
     }
 
     if (!allMessagesLoadedRef.current) {
@@ -1656,7 +1866,7 @@ export function useChatSessionState({
       }
       await loadOlderMessages(container);
     }
-  }, [hasMoreMessages, isActive, isNearBottom, loadOlderMessages, setIsUserScrolledUp]);
+  }, [growVisibleWindow, hasMoreMessages, isActive, isNearBottom, loadOlderMessages, setIsUserScrolledUp]);
 
   const wasChatActiveRef = useRef(isActive);
 
@@ -1691,7 +1901,7 @@ export function useChatSessionState({
       const target = container.scrollTop + drift;
       // Not reachable yet: rows below the reader are still estimates, and the settle loop retries.
       if (target > container.scrollHeight - container.clientHeight) return;
-      container.scrollTop = target;
+      writeTranscriptScroll(container, { source: 'restoreCommit', target });
       noteScrollWrite('restoreCommit', container);
       programmaticScrollTopRef.current = container.scrollTop;
       // The loop's first frame must read this write as its own, not as the restore's
@@ -1742,7 +1952,10 @@ export function useChatSessionState({
         // offset alone and let the settle loop land the compensation once the
         // spring releases.
         if (container.scrollTop >= 0) {
-          container.scrollTop += insertedAbove;
+          writeTranscriptScroll(container, {
+            source: 'restoreAnchor',
+            target: container.scrollTop + insertedAbove,
+          });
           noteScrollWrite('restoreAnchor', container);
           // Recorded so the pager's guard can tell a landing on this write from
           // the reader moving down again (see the guard in `handleScroll`).
@@ -1781,7 +1994,10 @@ export function useChatSessionState({
             - tailAnchorOffset + readerShift,
           0,
         );
-        container.scrollTop += insertedAbove;
+        writeTranscriptScroll(container, {
+          source: 'restoreTail',
+          target: container.scrollTop + insertedAbove,
+        });
         noteScrollWrite('restoreTail', container);
         programmaticScrollTopRef.current = container.scrollTop;
         noteTranscriptEvent('RS', container, 'tail', Math.round(insertedAbove), top);
@@ -1789,7 +2005,10 @@ export function useChatSessionState({
         // `scrollHeight` growth is the insertion plus whatever lazy rows above
         // measured, and no part of it is the reader's own travel.
         insertedAbove = Math.max(container.scrollHeight - height, 0);
-        container.scrollTop += insertedAbove;
+        writeTranscriptScroll(container, {
+          source: 'restoreHeight',
+          target: container.scrollTop + insertedAbove,
+        });
         noteScrollWrite('restoreHeight', container);
         programmaticScrollTopRef.current = container.scrollTop;
         noteTranscriptEvent('RS', container, 'height', Math.round(insertedAbove), top);
@@ -1802,12 +2021,19 @@ export function useChatSessionState({
       return;
     }
 
-    if (becameActive) {
-      container.scrollTop = isUserScrolledUp
-        ? scrollPositionRef.current.top
-        : container.scrollHeight;
+    // A jump or an armed settle loop owns the offset across the tab switch too:
+    // the jump's retry chain keeps running while the tab is hidden and the
+    // settle loop's frames resume on the first visible one, so writing a saved
+    // position here would fight whichever lands next.
+    if (becameActive && canRestoreTranscriptPosition(readViewportSignals())) {
+      writeTranscriptScroll(container, {
+        source: 'tabReactivate',
+        target: isUserScrolledUp
+          ? scrollPositionRef.current.top
+          : container.scrollHeight,
+      });
     }
-  }, [isActive, isUserScrolledUp, payRestoreCommitDrift, scrollRestoreEpoch, startAnchorSettle]);
+  }, [isActive, isUserScrolledUp, payRestoreCommitDrift, readViewportSignals, scrollRestoreEpoch, startAnchorSettle]);
 
   // Reset scroll/pagination state on session change
   useEffect(() => {
@@ -1821,17 +2047,14 @@ export function useChatSessionState({
     // Clearing it here is safe for the jump itself: the effect that reads
     // `__searchTargetSnippet` off the newly selected session runs after this
     // one, so a session opened *from* a search result re-arms immediately.
-    if (searchScrollTimerRef.current) {
-      clearTimeout(searchScrollTimerRef.current);
-      searchScrollTimerRef.current = null;
-    }
-    searchScrollActiveRef.current = false;
+    cancelTranscriptJump();
     setSearchTarget(null);
 
     pendingInitialScrollRef.current = true;
     setVisibleMessageCount(INITIAL_VISIBLE_MESSAGES);
     setPrependedRowCount(0);
     topLoadLockRef.current = false;
+    windowGrowthLockRef.current = false;
     pendingScrollRestoreRef.current = null;
     cancelAnchorSettle();
     wasNearTopRef.current = false;
@@ -1841,7 +2064,7 @@ export function useChatSessionState({
     touchOriginYRef.current = null;
     touchActiveRef.current = false;
     setIsUserScrolledUp(false);
-  }, [selectedProject?.projectId, selectedSession?.id, setIsUserScrolledUp, cancelAnchorSettle]);
+  }, [selectedProject?.projectId, selectedSession?.id, setIsUserScrolledUp, cancelAnchorSettle, cancelTranscriptJump]);
 
   // Initial scroll to bottom — robust to lazy content reflow.
   // The previous implementation fired one scrollToBottom() at +200ms and
@@ -1857,7 +2080,7 @@ export function useChatSessionState({
     if (!isActive) return;
     if (!pendingInitialScrollRef.current || !scrollContainerRef.current || isLoadingSessionMessages) return;
     if (chatMessages.length === 0) { pendingInitialScrollRef.current = false; return; }
-    if (searchScrollActiveRef.current) { pendingInitialScrollRef.current = false; return; }
+    if (jumpActiveRef.current) { pendingInitialScrollRef.current = false; return; }
 
     const container = scrollContainerRef.current;
     let frame = 0;
@@ -1880,7 +2103,7 @@ export function useChatSessionState({
         pendingInitialScrollRef.current = false;
         return;
       }
-      container.scrollTop = container.scrollHeight;
+      writeTranscriptScroll(container, { source: 'initialScroll', target: container.scrollHeight });
       noteScrollWrite('initialScroll', container);
       if (container.scrollHeight === lastHeight) {
         stableCount++;
@@ -1928,7 +2151,6 @@ export function useChatSessionState({
    * page request on the old cursor, showing "正在加载更早的消息".
    */
   const resetPaginationState = useCallback(() => {
-    messagesOffsetRef.current = 0;
     setHasMoreMessages(false);
     setHasNewerMessages(false);
     setTotalMessages(0);
@@ -1944,6 +2166,8 @@ export function useChatSessionState({
     // The lock is a promise about the page that was just inserted above the
     // reader; a different transcript has no such page.
     topLoadLockRef.current = false;
+    windowGrowthLockRef.current = false;
+    historyStartPageRef.current = resetHistoryStartPage();
     if (loadAllOverlayTimerRef.current) {
       clearTimeout(loadAllOverlayTimerRef.current);
       loadAllOverlayTimerRef.current = null;
@@ -1985,7 +2209,6 @@ export function useChatSessionState({
       }
 
       setCurrentSessionId(null);
-      messagesOffsetRef.current = 0;
       setHasMoreMessages(false);
       setHasNewerMessages(false);
       setTotalMessages(0);
@@ -2043,10 +2266,10 @@ export function useChatSessionState({
       // A slower first page can land after the reader moved on; its totals
       // belong to the session that asked for them.
       if (slot && isActiveRef.current && activeSessionIdRef.current === selectedSessionId) {
-        setHasMoreMessages(slot.hasMore);
-        setHasNewerMessages(hasNewerPageLeft(slot));
+        const range = readLoadedRange(slot);
+        setHasMoreMessages(range.hasOlder);
+        setHasNewerMessages(range.hasNewer);
         setTotalMessages(slot.total);
-        messagesOffsetRef.current = slot.offset;
         if (slot.tokenUsage !== undefined) {
           applyTokenBudget((slot.tokenUsage as Record<string, unknown> | null) ?? null);
         }
@@ -2125,7 +2348,9 @@ export function useChatSessionState({
     const targetTimestamp = session?.__searchTargetTimestamp;
     const targetAnchorId = session?.__searchTargetAnchorId;
     if (typeof targetSnippet === 'string' && targetSnippet) {
-      searchScrollActiveRef.current = true;
+      // Claim the viewport as soon as the hit is known: the session's tail pin
+      // and the pager must keep out of the way while the window is fetched.
+      claimTranscriptJump();
       setSearchTarget({
         snippet: targetSnippet,
         timestamp: typeof targetTimestamp === 'string' ? targetTimestamp : undefined,
@@ -2134,7 +2359,7 @@ export function useChatSessionState({
           : {}),
       });
     }
-  }, [selectedSession]);
+  }, [claimTranscriptJump, selectedSession]);
 
   // Scroll to search target
   useEffect(() => {
@@ -2151,7 +2376,11 @@ export function useChatSessionState({
             // the entire transcript into the browser.
             const slot = await sessionStore.fetchFromServer(selectedSession.id, {
               pageMode: 'turns',
-              seek: target,
+              seek: {
+                ...target,
+                beforeTurns: SEARCH_SEEK_BEFORE_TURNS,
+                afterTurns: SEARCH_SEEK_AFTER_TURNS,
+              },
               canRequest: () => (
                 isActiveRef.current
                 && activeSessionIdRef.current === selectedSession.id
@@ -2159,10 +2388,10 @@ export function useChatSessionState({
             });
             if (slot) {
               const loadedEveryDirection = !slot.hasMore && !slot.turnPageInfo?.newerCursor;
-              setHasMoreMessages(slot.hasMore);
-              setHasNewerMessages(hasNewerPageLeft(slot));
+              const range = readLoadedRange(slot);
+              setHasMoreMessages(range.hasOlder);
+              setHasNewerMessages(range.hasNewer);
               setTotalMessages(slot.total);
-              messagesOffsetRef.current = slot.offset;
               setAllMessagesLoaded(loadedEveryDirection);
               allMessagesLoadedRef.current = loadedEveryDirection;
             } else if (!isActiveRef.current) {
@@ -2183,7 +2412,7 @@ export function useChatSessionState({
       if (targetIndex < 0) {
         // The target is not in the transcript at all. Scrolling somewhere
         // plausible would claim a hit that does not exist.
-        searchScrollActiveRef.current = false;
+        cancelTranscriptJump();
         return;
       }
 
@@ -2196,54 +2425,57 @@ export function useChatSessionState({
       );
       setVisibleMessageCount((previous) => Math.max(previous, requiredVisibleCount));
 
-      const targetTimestamp = messagesForSearch[targetIndex].timestamp;
-      if (selectedSession) {
-        searchRevealRequestIdRef.current += 1;
-        setSearchRevealRequest({
-          sessionId: selectedSession.id,
-          timestamp: targetTimestamp,
-          requestId: searchRevealRequestIdRef.current,
-        });
-      }
+      const targetMessage = messagesForSearch[targetIndex];
+      const targetTimestamp = targetMessage.timestamp;
+      // Disclose the row's process run and tool group before the loop lands, so
+      // it measures the expanded row instead of the folded summary.
+      requestTranscriptReveal(selectedSession?.id, targetMessage);
 
-      const scrollToRenderedTarget = (retriesLeft: number) => {
-        const container = scrollContainerRef.current;
-        if (!container) return;
+      const jumpSessionId = selectedSession?.id ?? activeSessionIdRef.current;
+      const inputSeqAtStart = readerInputSeqRef.current;
+      const jump = claimTranscriptJump();
 
-        // The target is inside the window by construction, so this only waits
-        // for React to commit the widened list. A target collapsed inside a
-        // tool group resolves to that group, which carries the same timestamp.
-        const targetElement = findRenderedMessageElement(
-          container,
-          targetTimestamp,
-          retriesLeft === 0,
-        );
-
-        if (targetElement) {
-          targetElement.scrollIntoView({ block: 'center', behavior: 'smooth' });
-          targetElement.classList.add('search-highlight-flash');
-          setTimeout(() => targetElement.classList.remove('search-highlight-flash'), 4000);
-          searchScrollTimerRef.current = null;
-          searchScrollActiveRef.current = false;
-          return;
-        }
-
-        if (retriesLeft > 0) {
-          searchScrollTimerRef.current = setTimeout(
-            () => scrollToRenderedTarget(retriesLeft - 1),
-            SEARCH_SCROLL_RETRY_DELAY_MS,
+      // Opening a session pins the tail while the transcript settles; this jump
+      // is an explicit position request, so that loop must stand down before it
+      // drags the viewport back to the newest row.
+      pendingInitialScrollRef.current = false;
+      runTranscriptJump({
+        source: 'jumpLanding',
+        getContainer: () => scrollContainerRef.current,
+        // The target is inside the window by construction, so the loop only
+        // waits for React to commit the widened list. On the last attempt a hit
+        // inside a collapsed tool group resolves to the nearest row: the group
+        // carries the run's FIRST timestamp, not the hit's.
+        resolveTarget: (attempt) => {
+          const container = scrollContainerRef.current;
+          if (!container) return null;
+          return findRenderedMessageElement(
+            container,
+            targetTimestamp,
+            attempt >= TRANSCRIPT_JUMP_ROW_WAIT_FRAMES,
           );
-          return;
-        }
-
-        searchScrollTimerRef.current = null;
-        searchScrollActiveRef.current = false;
-      };
-
-      searchScrollTimerRef.current = setTimeout(
-        () => scrollToRenderedTarget(SEARCH_SCROLL_RETRIES),
-        150,
-      );
+        },
+        // A jump belongs to the transcript it was requested against, and reader
+        // input hands the viewport back immediately: they want the scroll, not
+        // the hit.
+        canContinue: () => (
+          jump.canContinue()
+          && isActiveRef.current
+          // A session id that has not landed yet is not a switch away from this
+          // one; a real switch is already caught by the reset's cancel.
+          && (activeSessionIdRef.current === null || activeSessionIdRef.current === jumpSessionId)
+          && readerInputSeqRef.current === inputSeqAtStart
+        ),
+        waitFrames: TRANSCRIPT_JUMP_ROW_WAIT_FRAMES,
+        onTargetFound: (row) => {
+          row.classList.add('search-highlight-flash');
+          setTimeout(() => row.classList.remove('search-highlight-flash'), 4000);
+        },
+        onWrite: (container) => {
+          programmaticScrollTopRef.current = container.scrollTop;
+        },
+        onDone: jump.release,
+      });
     };
 
     scrollToTarget();
@@ -2285,8 +2517,24 @@ export function useChatSessionState({
 
   const visibleMessages = useMemo(() => {
     if (chatMessages.length <= visibleMessageCount) return chatMessages;
-    return chatMessages.slice(-visibleMessageCount);
+    // A tail slice lands wherever the row count falls, which is often in the
+    // middle of a turn: the top row would then be an assistant or tool row
+    // whose prompt is just outside the window. Walk the start back to the turn
+    // that owns it (bounded, see `TRANSCRIPT_TURN_ALIGN_LIMIT`).
+    const start = alignWindowStartToTurn(
+      chatMessages,
+      tailWindowStart(chatMessages.length, visibleMessageCount),
+    );
+    return chatMessages.slice(start);
   }, [chatMessages, visibleMessageCount]);
+
+  // `handleScroll`'s closure is created above this memo, so the "store holds
+  // rows above the window" answer reaches it through a ref, refreshed on the
+  // commit that changes either side.
+  useLayoutEffect(() => {
+    unrenderedRowsRef.current = chatMessages.length > visibleMessages.length;
+    hasMessagesRef.current = chatMessages.length > 0;
+  }, [chatMessages.length, visibleMessages.length]);
 
   useEffect(() => {
     if (!isActive) return;
@@ -2296,22 +2544,11 @@ export function useChatSessionState({
   });
 
   useLayoutEffect(() => {
-    const cannotFollow = (
-      !isActive
-      || !activeSessionId
-      || !scrollContainerRef.current
-      || chatMessages.length === 0
-      || isLoadingMoreRef.current
-      || isLoadingMoreMessages
-      || pendingScrollRestoreRef.current !== null
-      || searchScrollActiveRef.current
-      || isUserScrolledUpRef.current
-      // The gesture is already known to be a pull, even if the `scroll` event
-      // that latches it has not been dispatched yet. Writing here would put the
-      // viewport back at the bottom before that event can measure the gap.
-      || upwardIntentRef.current
-    );
-    if (cannotFollow) {
+    // A pull is already known to be coming, even if the `scroll` event that
+    // latches it has not been dispatched yet; the signals carry that as
+    // `upwardIntent`, so this commit does not write the bottom back before the
+    // event can measure the gap.
+    if (!canFollowTranscript(readViewportSignals())) {
       if (followFrameRef.current !== null) {
         window.cancelAnimationFrame(followFrameRef.current);
         followFrameRef.current = null;
@@ -2334,7 +2571,7 @@ export function useChatSessionState({
         followFrameRef.current = null;
       }
     };
-  }, [activeSessionId, chatMessages, followTranscriptLayout, isActive, isLoadingMoreMessages, isUserScrolledUp]);
+  }, [activeSessionId, chatMessages, followTranscriptLayout, isActive, isLoadingMoreMessages, isUserScrolledUp, readViewportSignals]);
 
   useEffect(() => () => {
     if (followFrameRef.current !== null) {
@@ -2495,7 +2732,7 @@ export function useChatSessionState({
         ),
       });
 
-      if (currentSessionId !== requestSessionId) return;
+      if (activeSessionIdRef.current !== requestSessionId) return;
 
       if (slot) {
         armScrollRestore(scrollRestoreState);
@@ -2503,8 +2740,10 @@ export function useChatSessionState({
         setHasMoreMessages(false);
         setHasNewerMessages(false);
         setTotalMessages(slot.total);
-        messagesOffsetRef.current = slot.offset;
-        setVisibleMessageCount(Infinity);
+        // Every row is now in the store, but the DOM stays bounded (D1): the
+        // window keeps the rows the reader already had, and the history above
+        // it is grown in on demand. Mounting the full set here is what turns a
+        // 100 MB transcript into a multi-second commit on a phone.
         setAllMessagesLoaded(true);
 
         setLoadAllJustFinished(true);
@@ -2526,47 +2765,61 @@ export function useChatSessionState({
       isLoadingMoreRef.current = false;
       setIsLoadingAllMessages(false);
     }
-  }, [armScrollRestore, isActive, selectedSession, selectedProject, isLoadingAllMessages, currentSessionId, sessionStore, setIsUserScrolledUp]);
+  }, [armScrollRestore, isActive, selectedSession, selectedProject, isLoadingAllMessages, sessionStore, setIsUserScrolledUp]);
 
   const loadEarlierMessages = useCallback(() => {
     // Pure render-window growth: the store already holds every message, so this
-    // only inserts rows above the viewport. Without a captured baseline the
-    // widened commit leaves the reader looking at a row they never chose — the
-    // browser's own scroll anchoring is the only thing covering WebKit, and it
-    // does not exist there.
-    const container = scrollContainerRef.current;
-    armScrollRestore(container ? captureScrollRestoreState(container) : null);
-    setVisibleMessageCount((prev) => prev + 100);
-  }, [armScrollRestore]);
+    // only inserts rows above the viewport. `growVisibleWindow` arms the restore
+    // that keeps the reader on the row they chose.
+    growVisibleWindow(VISIBLE_WINDOW_GROWTH_ROWS);
+  }, [growVisibleWindow]);
 
   // Brings one row into view even when it is outside the visible window or
   // sits in a lazy row that has not mounted: widen the window to include it,
-  // then scroll to the row's wrapper, which is in the DOM as soon as the row
-  // is inside the window, mounted or not.
+  // disclose its process run/tool group, then land on the row's wrapper, which
+  // is in the DOM as soon as the row is inside the window, mounted or not.
+  // Background-task chips and in-session "go to this row" entry points use it.
   const revealMessage = useCallback((message: ChatMessage) => {
     const index = chatMessages.indexOf(message);
     if (index >= 0) {
       setVisibleMessageCount((prev) => visibleCountToReveal(chatMessages.length, index, prev));
     }
 
-    const attempt = (remaining: number) => {
-      const container = scrollContainerRef.current;
+    const jump = claimTranscriptJump();
+    const jumpSessionId = selectedSession?.id ?? activeSessionIdRef.current;
+    // Same disclosure the sidebar search asks for: a row folded inside a tool
+    // group only exists in the DOM once the group is open.
+    requestTranscriptReveal(jumpSessionId, message);
+    const inputSeqAtStart = readerInputSeqRef.current;
+    runTranscriptJump({
+      source: 'revealLanding',
+      getContainer: () => scrollContainerRef.current,
       // The widened window commits after this frame, so the row can be absent
       // on the first attempts; only the last one may settle for the nearest
-      // row (a hit collapsed inside a tool group carries the group's
-      // timestamp), or the first attempt scrolls to an unrelated row and the
-      // retries never run.
-      const element = container ? findRenderedMessageElement(container, message.timestamp, remaining === 0) : null;
-      if (element) {
-        element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        return;
-      }
-      if (remaining > 0) {
-        requestAnimationFrame(() => attempt(remaining - 1));
-      }
-    };
-    requestAnimationFrame(() => attempt(10));
-  }, [chatMessages]);
+      // row (a row collapsed inside a tool group carries the group's
+      // timestamp), or the first attempt lands on an unrelated row.
+      resolveTarget: (attempt) => {
+        const container = scrollContainerRef.current;
+        if (!container) return null;
+        return findRenderedMessageElement(
+          container,
+          message.timestamp,
+          attempt >= TRANSCRIPT_JUMP_ROW_WAIT_FRAMES,
+        );
+      },
+      canContinue: () => (
+        jump.canContinue()
+        && isActiveRef.current
+        && (activeSessionIdRef.current === null || activeSessionIdRef.current === jumpSessionId)
+        && readerInputSeqRef.current === inputSeqAtStart
+      ),
+      waitFrames: TRANSCRIPT_JUMP_ROW_WAIT_FRAMES,
+      onWrite: (container) => {
+        programmaticScrollTopRef.current = container.scrollTop;
+      },
+      onDone: jump.release,
+    });
+  }, [chatMessages, claimTranscriptJump, requestTranscriptReveal, selectedSession?.id]);
 
   return {
     chatMessages,
@@ -2592,6 +2845,7 @@ export function useChatSessionState({
     visibleMessages,
     loadEarlierMessages,
     revealMessage,
+    claimTranscriptJump,
     loadAllMessages,
     allMessagesLoaded,
     isLoadingAllMessages,
@@ -2605,6 +2859,6 @@ export function useChatSessionState({
     followTranscriptLayout,
     handleScroll,
     requestLatestMessages,
-    searchRevealRequest,
+    revealRequest,
   };
 }

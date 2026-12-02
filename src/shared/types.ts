@@ -552,10 +552,19 @@ export type TranscriptTurnProjection = {
   turns: TranscriptTurn[];
 };
 
-/** One search navigation request that may need to disclose its containing process/tool group. */
+/**
+ * One transcript navigation request (a sidebar search hit or an in-session
+ * reveal) that may need to disclose its containing process run or tool group
+ * before the row can be seen.
+ */
 export type TranscriptRevealRequest = {
   sessionId: string;
-  timestamp: ChatMessage['timestamp'];
+  /**
+   * Stable key of the row to disclose, as produced by
+   * `getTranscriptMessageKey`. A timestamp cannot name one row: providers stamp
+   * several rows with the same instant.
+   */
+  messageKey: string;
   requestId: number;
 };
 
@@ -691,7 +700,7 @@ export type SideQuestionEvent = {
 export type SessionMessagesRequestOptions = {
   limit?: number | null;
   offset?: number;
-  pageMode?: 'rows' | 'turns';
+  pageMode?: 'rows' | 'turns' | 'cursor';
   byteBudget?: number;
   cursor?: string;
   seek?: SessionHistorySeekTarget;
@@ -699,15 +708,38 @@ export type SessionMessagesRequestOptions = {
 
 /** Stable facts from a search result used to request a bounded history window around it. */
 export type SessionHistorySeekTarget = {
+  /** `rowSeq` of the target row, when the client already holds a row-level position. */
+  seq?: number;
   transcriptAnchorId?: string;
   timestamp?: string;
   snippet?: string;
+  /** Whole Turns to load before the target Turn, so the hit can be centred. */
+  beforeTurns?: number;
+  /** Whole Turns to load after the target Turn, so the hit can be centred. */
+  afterTurns?: number;
 };
 
-/** Snapshot continuation metadata returned by the server for one byte-budgeted Turn page. */
+/**
+ * Snapshot continuation metadata returned by the server for one byte-budgeted
+ * history page.
+ *
+ * `mode` says which contract produced the page: `turns` rejects a stale cursor
+ * with 409, while `cursor` answers a stale cursor with a fresh tail marked
+ * `reset`. The `*Seq` fields address rows in the reader's `rowSeq` coordinate.
+ */
 export type TurnHistoryPageInfo = {
-  mode: 'turns';
+  mode: 'turns' | 'cursor';
   snapshotVersion: string;
+  /** Fingerprint of the whole read; changes on every append. */
+  headVersion?: string;
+  /** Fingerprint of the transcript's first row; a rewrite changes it, an append does not. */
+  lineage?: string;
+  /** `rowSeq` of the page's first row. */
+  startSeq?: number;
+  /** `rowSeq` of the first row after the page. */
+  endSeq?: number;
+  /** `rowSeq` of the row a seek window opened on. */
+  targetSeq?: number;
   nextCursor: string | null;
   /** Opaque continuation toward newer Turns from a middle history window. */
   newerCursor: string | null;
@@ -715,6 +747,12 @@ export type TurnHistoryPageInfo = {
     older: boolean;
     newer: boolean;
   };
+  /** `cursor` mode only: an older page exists before this one. */
+  hasOlder?: boolean;
+  /** `cursor` mode only: rows exist after this page's end, measured against the current read. */
+  hasNewer?: boolean;
+  /** `cursor` mode only: the cursor no longer matched the transcript and this page is a fresh tail. */
+  reset?: boolean;
 };
 
 /** A provider-agnostic transcript event as normalized by the backend adapters, with all kind-specific fields kept flat; it is the shape the session store holds and that chat converts into ChatMessage for rendering, so treat it as the wire contract rather than a view model. */
@@ -837,6 +875,12 @@ export type NormalizedMessage = {
   // Cursor-specific ordering
   sequence?: number;
   rowid?: number;
+  /**
+   * Position in the provider reader's output, assigned before foldable rows are
+   * dropped, so holes are expected. Paged history rows always carry it; it is
+   * the coordinate page boundaries are named in.
+   */
+  rowSeq?: number;
   /**
    * `task_status` fields: one live lifecycle event of a background task.
    * `toolUseId` names the call that launched it and is absent on `updated`,
@@ -2310,6 +2354,15 @@ export type ProjectSortOrder = 'name' | 'date';
 
 /** Which list the sidebar is currently showing: projects, conversation search results, running sessions or archived items. */
 export type SidebarSearchMode = 'projects' | 'conversations' | 'running' | 'archived' | 'scheduledTasks';
+
+/**
+ * Which paged-history contract the chat store speaks. `turns` is the legacy
+ * contract, where a stale cursor rejects with 409; `cursor` treats staleness as
+ * a normal `reset` page. The cursor path is opted into per browser from the
+ * quick settings drawer's experimental switch, so it can be tested without
+ * changing the default for everyone.
+ */
+export type SessionStoreMode = 'turns' | 'cursor';
 
 /** A Project narrowed to the archived state so archived entries can be listed and restored without being mistaken for active projects. */
 export type ArchivedProjectListItem = Project & { isArchived: true };

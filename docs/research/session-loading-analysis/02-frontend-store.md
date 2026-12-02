@@ -144,7 +144,7 @@ type LoadedRange = {
 
 type SessionSlot = {
   // ── 数据（两条路径保持分离，不 eager merge）──
-  serverMessages: Array<NormalizedMessage & { seq: number }>; // 已加载范围的有序投影（可含多段，seq 可空洞）
+  serverMessages: Array<NormalizedMessage & { rowSeq: number }>; // 已加载范围的有序投影（可含多段，rowSeq 可空洞）
   realtimeMessages: NormalizedMessage[];
   merged: NormalizedMessage[];
   _lastServerRef / _lastRealtimeRef;
@@ -391,8 +391,8 @@ type SessionSlot = {
 
 双轨开关落点建议：
 
-- 单点：`useSessionStore.ts` 导出 `resolveSessionStoreMode()`（读 localStorage，诊断页可切），
-  `useSessionStore({ mode? })` 接收覆盖值；`useChatSessionState` 只透传，不各自判断。
+- 单点：`resolveSessionStoreMode()` 收敛到 `@/shared/utils`（读 localStorage，快速设置抽屉的
+  实验开关可切），`useSessionStore({ mode? })` 接收覆盖值；`useChatSessionState` 只透传，不各自判断。
 - 调试：`window.__cloudcliSessionStoreMode = 'cursor' | 'rows'` 仅诊断构建可用。
 - 验收后删除开关，避免长期双轨（两套语义并存正是本次要消灭的病灶）。
 

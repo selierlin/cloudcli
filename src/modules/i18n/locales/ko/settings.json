@@ -72,7 +72,8 @@
     "sections": {
       "appearance": "외관",
       "toolDisplay": "도구 표시",
-      "inputSettings": "입력 설정"
+      "inputSettings": "입력 설정",
+      "experimental": "실험적"
     },
     "tabs": {
       "settings": "빠른 설정",
@@ -118,6 +119,12 @@
         "custom": "사용자 정의"
       },
       "insertTitle": "{{command}}을(를) 채팅에 삽입"
+    },
+    "experimental": {
+      "cursorPaging": {
+        "label": "커서 페이지네이션(실험적)",
+        "description": "새 페이지네이션 프로토콜로 긴 대화를 불러옵니다. 켜거나 끄면 페이지가 다시 로드됩니다."
+      }
     }
   },
   "terminalShortcuts": {

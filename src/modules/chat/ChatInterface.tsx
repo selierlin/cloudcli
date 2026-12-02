@@ -200,11 +200,11 @@ function ChatInterface({
     tokenBudget,
     setTokenBudget,
     applyTokenBudget,
-    visibleMessageCount,
     prependedRowCount,
     visibleMessages,
     loadEarlierMessages,
     revealMessage,
+    claimTranscriptJump,
     loadAllMessages,
     allMessagesLoaded,
     isLoadingAllMessages,
@@ -218,7 +218,7 @@ function ChatInterface({
     followTranscriptLayout,
     handleScroll,
     requestLatestMessages,
-    searchRevealRequest,
+    revealRequest,
   } = useChatSessionState({
     isActive,
     selectedProject,
@@ -1125,7 +1125,7 @@ function ChatInterface({
               showTailAffordance={showTailAffordance}
               onScrollToBottom={scrollToBottomAndReset}
               onReasoningAutoCollapseStart={handleReasoningAutoCollapseStart}
-              searchRevealRequest={searchRevealRequest}
+              revealRequest={revealRequest}
               hasActivityIndicator={hasActivityIndicator}
               chatMessages={chatMessages}
               selectedSession={selectedSession}
@@ -1146,11 +1146,11 @@ function ChatInterface({
               hasMoreMessages={hasMoreMessages}
               totalMessages={totalMessages}
               sessionMessagesCount={chatMessages.length}
-              visibleMessageCount={visibleMessageCount}
               prependedRowCount={prependedRowCount}
               visibleMessages={visibleMessages}
               loadEarlierMessages={loadEarlierMessages}
               revealMessage={revealMessage}
+              claimTranscriptJump={claimTranscriptJump}
               backgroundTasks={sessionActivity?.tasks}
               sendMessage={sendMessage}
               loadAllMessages={loadAllMessages}

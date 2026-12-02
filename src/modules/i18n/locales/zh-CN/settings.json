@@ -74,7 +74,8 @@
     "sections": {
       "appearance": "外观",
       "toolDisplay": "工具显示",
-      "inputSettings": "输入设置"
+      "inputSettings": "输入设置",
+      "experimental": "实验性"
     },
     "tabs": {
       "settings": "快捷设置",
@@ -127,7 +128,13 @@
       },
       "insertTitle": "将 {{command}} 插入聊天"
     },
-    "darkMode": "深色模式"
+    "darkMode": "深色模式",
+    "experimental": {
+      "cursorPaging": {
+        "label": "游标分页（实验性）",
+        "description": "使用新的分页协议加载长会话，切换后会重新加载页面。"
+      }
+    }
   },
   "terminalShortcuts": {
     "title": "终端快捷键",

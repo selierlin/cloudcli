@@ -4,6 +4,7 @@ import type { MutableRefObject, ReactNode } from 'react';
 import type { ChatMessage } from '@/shared/types';
 import type { LazyRowObserver } from '@/modules/chat/hooks/useLazyRowObserver';
 import { noteScrollWrite } from '@/shared/debug/scrollDiagnostics';
+import { writeTranscriptScroll } from '@/modules/chat/utils/transcriptScrollWrite';
 
 /**
  * Mounts a transcript row's real content only while the row is near the
@@ -290,7 +291,10 @@ export default function LazyMessageRow({
       }
     }
     const before = container.scrollTop;
-    container.scrollTop += layoutShift;
+    writeTranscriptScroll(container, {
+      source: requireSettledGeometry ? 'lazyRowAnchor' : 'lazyRowCommit',
+      target: before + layoutShift,
+    });
     writtenTravelByPane.set(
       container,
       (writtenTravelByPane.get(container) ?? 0) + (container.scrollTop - before),

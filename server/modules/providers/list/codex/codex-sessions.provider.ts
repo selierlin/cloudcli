@@ -7,7 +7,7 @@ import { sessionsDb } from '@/modules/database/index.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { parseFilesInputTag, toImageAttachments } from '@/shared/image-attachments.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
-import { prepareTranscriptMessages } from '@/shared/message-unification.js';
+import { assignRowSequence, prepareTranscriptMessages } from '@/shared/message-unification.js';
 import type {
   AnyRecord,
   FetchHistoryOptions,
@@ -2710,9 +2710,11 @@ export class CodexSessionsProvider implements IProviderSessions {
       }
     }
 
+    // Numbered while the array is still whole: `prepare` folds rows away, so
+    // numbering afterwards would renumber every row that follows a fold.
     // Everything the transcript draws, and nothing else — so a page of N rows
     // is N rows the user sees, and `total` counts the same thing.
-    const transcript = prepareTranscriptMessages(normalized);
+    const transcript = prepareTranscriptMessages(assignRowSequence(normalized));
     const total = transcript.length;
     const normalizedOffset = Math.max(0, offset);
     const normalizedLimit = limit === null ? null : Math.max(0, limit);

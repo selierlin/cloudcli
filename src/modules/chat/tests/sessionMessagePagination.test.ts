@@ -52,6 +52,24 @@ test('turn-history URL carries its byte budget and opaque continuation cursor', 
   );
 });
 
+test('cursor-history URL carries its snapshot cursor and row-level seek target', () => {
+  assert.equal(
+    buildSessionMessagesUrl('session/1', {
+      pageMode: 'cursor',
+      byteBudget: 262_144,
+      cursor: 'opaque+/=',
+    }),
+    '/api/providers/sessions/session%2F1/messages?pageMode=cursor&byteBudget=262144&cursor=opaque%2B%2F%3D',
+  );
+  assert.equal(
+    buildSessionMessagesUrl('session/1', {
+      pageMode: 'cursor',
+      seek: { seq: 0 },
+    }),
+    '/api/providers/sessions/session%2F1/messages?pageMode=cursor&seekSeq=0',
+  );
+});
+
 test('turn-history URL carries a bounded seek target without requesting the full transcript', () => {
   assert.equal(
     buildSessionMessagesUrl('session/1', {
@@ -61,9 +79,11 @@ test('turn-history URL carries a bounded seek target without requesting the full
         timestamp: '2026-09-16T10:00:02.000Z',
         snippet: 'target text',
         transcriptAnchorId: 'uuid/1',
+        beforeTurns: 2,
+        afterTurns: 1,
       },
     }),
-    '/api/providers/sessions/session%2F1/messages?pageMode=turns&byteBudget=262144&seekTimestamp=2026-09-16T10%3A00%3A02.000Z&seekSnippet=target+text&seekAnchorId=uuid%2F1',
+    '/api/providers/sessions/session%2F1/messages?pageMode=turns&byteBudget=262144&seekTimestamp=2026-09-16T10%3A00%3A02.000Z&seekSnippet=target+text&seekAnchorId=uuid%2F1&seekBeforeTurns=2&seekAfterTurns=1',
   );
 });
 

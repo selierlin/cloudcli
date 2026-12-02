@@ -55,7 +55,8 @@
     "sections": {
       "appearance": "外觀",
       "toolDisplay": "工具顯示",
-      "inputSettings": "輸入設定"
+      "inputSettings": "輸入設定",
+      "experimental": "實驗性"
     },
     "tabs": {
       "settings": "快速設定",
@@ -100,6 +101,12 @@
         "custom": "自訂"
       },
       "insertTitle": "將 {{command}} 插入聊天"
+    },
+    "experimental": {
+      "cursorPaging": {
+        "label": "游標分頁（實驗性）",
+        "description": "使用新的分頁協定載入長會話，切換後會重新載入頁面。"
+      }
     }
   },
   "terminalShortcuts": {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { prepareTranscriptMessages } from '@/shared/message-unification.js';
+import { assignRowSequence, prepareTranscriptMessages } from '@/shared/message-unification.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
 let nextId = 0;
@@ -215,4 +215,20 @@ test('a search result keeps every file it found', () => {
   const result = unified.toolResult?.toolUseResult as { filenames: string[]; numFiles: number };
   assert.equal(result.numFiles, 900);
   assert.deepEqual(result.filenames, filenames);
+});
+
+test('history rows are numbered by their position in the reader output', () => {
+  const rows = assignRowSequence([prose(), prose(), prose()]);
+  assert.deepEqual(rows.map((row) => row.rowSeq), [0, 1, 2]);
+});
+
+test('a fold leaves a hole instead of renumbering the rows after it', () => {
+  const rows = prepareTranscriptMessages(assignRowSequence([
+    prose(),
+    // Standalone result rows are folded into their call, so this one disappears.
+    message({ kind: 'tool_result', toolId: 't1', content: 'done' }),
+    prose(),
+  ]));
+
+  assert.deepEqual(rows.map((row) => row.rowSeq), [0, 2]);
 });

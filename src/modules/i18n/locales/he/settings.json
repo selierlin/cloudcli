@@ -72,7 +72,8 @@
     "sections": {
       "appearance": "מראה",
       "toolDisplay": "תצוגת כלים",
-      "inputSettings": "הגדרות קלט"
+      "inputSettings": "הגדרות קלט",
+      "experimental": "ניסיוני"
     },
     "darkMode": "מצב כהה",
     "showRawParameters": "הצגת פרמטרים גולמיים",
@@ -110,6 +111,12 @@
         "custom": "מותאמות אישית"
       },
       "insertTitle": "הוספת {{command}} לצ'אט"
+    },
+    "experimental": {
+      "cursorPaging": {
+        "label": "עימוד עם סמן (ניסיוני)",
+        "description": "טעינת שיחות ארוכות בפרוטוקול העימוד החדש. הפעלה או כיבוי יטענו מחדש את הדף."
+      }
     }
   },
   "terminalShortcuts": {

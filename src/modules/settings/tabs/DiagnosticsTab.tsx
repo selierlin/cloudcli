@@ -8,7 +8,7 @@ import {
   subscribeDiagnosticsEnabled,
 } from '@/shared/debug/diagnosticsPreference';
 import SettingsRow from '@/modules/settings/SettingsRow';
-import SettingsToggle from '@/modules/settings/SettingsToggle';
+import { SettingsToggle } from '@/shared/ui';
 
 /**
  * Rendered by Settings for the "diagnostics" tab: the switch for the on-device

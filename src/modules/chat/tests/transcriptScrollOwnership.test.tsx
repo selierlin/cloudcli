@@ -189,6 +189,26 @@ function createGeometryAwareRow(
 }
 
 /**
+ * A row whose rect follows the offset the way a real row inside the transcript
+ * does. The jump's landing loop measures the row's centre every frame, so a
+ * rect that ignored `scrollTop` would never converge in jsdom.
+ */
+function createScrollAwareRow(
+  container: ReturnType<typeof createContainer>,
+  contentTop: number,
+  height: number,
+  timestamp: string,
+): HTMLDivElement {
+  const row = document.createElement('div');
+  row.setAttribute('data-message-timestamp', timestamp);
+  row.getBoundingClientRect = () => {
+    const top = contentTop - container.element.scrollTop;
+    return { top, bottom: top + height, height } as DOMRect;
+  };
+  return row;
+}
+
+/**
  * jsdom has no hit testing at all — `document.elementFromPoint` is not even
  * defined — so the native bridge's landing check has to be scripted. The
  * returned restore runs whether or not the case threw.
@@ -470,6 +490,40 @@ describe('deferred scroll-to-bottom', () => {
       runAnimationFrame();
     });
     assert.equal(container.writes.at(-1), 5400, 'the follow loop keeps the tail pinned');
+  });
+
+  it('swaps a jump window for the real tail before scrolling', async () => {
+    // An outline jump leaves a window around the hit; the rows after it are
+    // behind `newerCursor`. Scrolling to the end of that window would land on
+    // the newest loaded row (the middle of the conversation), not the tail.
+    const messages = new Map<string, NormalizedMessage[]>([
+      [SESSION_A, buildMessages(3)],
+    ]);
+    const store = createStore(messages, { newerCursor: 'newer-1', hasMore: true });
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+      result.current.setIsUserScrolledUp(true);
+      runAnimationFrame();
+    });
+    container.writes.length = 0;
+
+    await act(async () => {
+      result.current.scrollToBottomAndReset();
+    });
+
+    expect(store.fetchFromServer).toHaveBeenCalledWith(
+      SESSION_A,
+      expect.objectContaining({ pageMode: 'turns' }),
+    );
+    assert.equal(container.writes.at(-1), 5000, 'the real tail is written after the swap');
   });
 
   it('answers a native tail press that landed on the affordance', async () => {
@@ -826,8 +880,64 @@ describe('search jump ownership', () => {
       snippet: 'message 0 target',
       timestamp: '2026-01-01T00:00:00.000Z',
       transcriptAnchorId: 'uuid-1',
+      // Whole Turns on each side, so the landing loop can centre the hit.
+      beforeTurns: 2,
+      afterTurns: 1,
     });
     assert.equal('limit' in options, false);
+  });
+
+  /**
+   * The jump's landing loop can brush the top edge on its way to the row. The
+   * pager used to read that as the reader reaching for older history, and its
+   * prepended page plus anchor restore moved the viewport under the landing —
+   * the target ended at the edge instead of centred. The jump owns the viewport
+   * until the loop has measured the row centred.
+   */
+  it('keeps the top pager quiet until the jump lands', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(30)]]);
+    const store = createStore(messages, { hasMore: true, total: 500 });
+    const searchSession = {
+      id: SESSION_A,
+      __searchTargetSnippet: 'message 12',
+      __searchTargetTimestamp: '2026-01-01T00:00:12.000Z',
+    } as unknown as ProjectSession;
+
+    const { result } = await renderChatSessionState({ session: searchSession, store });
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+
+    // 1000px into the content, so centring it in a 500px pane means 775.
+    const targetRow = createScrollAwareRow(
+      container, 1000, 50, '2026-01-01T00:00:12.000Z',
+    );
+    container.element.appendChild(targetRow);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // The jump passes the top edge before it lands.
+    container.element.scrollTop = 0;
+    await act(async () => {
+      container.element.dispatchEvent(new Event('scroll'));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchMore.mock.calls.length, 0, 'the jump must not page in older rows');
+
+    container.element.scrollTop = 4500;
+    drainSettleLoop();
+    assert.equal(container.element.scrollTop, 775, 'the row ends centred');
+    expect(targetRow.classList.contains('search-highlight-flash')).toBe(true);
+    assert.equal(frameCallbacks.size, 0, 'and the loop releases the viewport');
+
+    // Once the jump releases the viewport, reaching the top pages again.
+    container.element.scrollTop = 0;
+    await act(async () => {
+      container.element.dispatchEvent(new Event('scroll'));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchMore.mock.calls.length, 1);
   });
 
   it('does not follow the user into the next session', { timeout: 20_000 }, async () => {
@@ -845,42 +955,37 @@ describe('search jump ownership', () => {
     const { result, rerender } = await renderChatSessionState({ session: searchSession, store });
 
     const container = createContainer(5000, 500);
-    // The row session B renders. The jump requested against session A resolves
-    // by timestamp, and on its last retry it accepts the nearest row it can
-    // find — which, after the switch, is this one.
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    // The row session B renders. A jump requested against session A looks its
+    // hit up by timestamp and, on its last wait frame, accepts the nearest row
+    // it can find — which, after the switch, is this one.
     const sessionBRow = document.createElement('div');
     sessionBRow.setAttribute('data-message-timestamp', '2026-01-01T00:00:05.000Z');
     container.element.appendChild(sessionBRow);
 
-    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
-    const scrollIntoView = vi.fn();
-    Element.prototype.scrollIntoView = scrollIntoView;
-
-    // Let the jump arm and start retrying.
+    // Let the jump arm: its first frames are spent waiting for the row.
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(300);
+      await Promise.resolve();
     });
+    act(() => runAnimationFrame());
 
     // The user gives up waiting and opens a different session.
     await act(async () => {
       rerender({ session: { id: SESSION_B } as ProjectSession, isActive: true });
     });
 
-    // Let the whole retry budget elapse (20 retries, 150ms apart).
+    // Let every queued frame and timer run out.
+    drainSettleLoop();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(3400);
+      await vi.advanceTimersByTimeAsync(3000);
     });
 
     assert.equal(
-      scrollIntoView.mock.calls.length,
-      0,
-      'a jump requested in the previous session must not scroll the new one',
+      sessionBRow.classList.contains('search-highlight-flash'),
+      false,
+      'a jump requested in the previous session must not land on one of its rows',
     );
-    assert.equal(
-      container.element.querySelectorAll('.search-highlight-flash').length,
-      0,
-      'and must not flash the search highlight on one of its rows',
-    );
+    assert.equal(frameCallbacks.size, 0, 'and must not leave a landing loop armed');
   });
 });
 
@@ -1014,6 +1119,61 @@ describe('paging at the top of the loaded window', () => {
       store.fetchMore.mock.calls.length,
       2,
       'a page that inserted nothing the reader can scroll through must not lock the pager',
+    );
+  });
+
+  it('stops retrying a page that left the loaded range where it was', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(20)]]);
+    const store = createStore(messages, { hasMore: true, total: 1941 });
+
+    const { result } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    await act(async () => undefined);
+
+    // The server answers without moving the range: same offset, same cursor,
+    // nothing prepended. (A truncated execution-row page can look like this.)
+    store.fetchMore.mockImplementation(async (sessionId: string) => ({
+      slot: store.getSessionSlot(sessionId),
+      prependedCount: 0,
+    }));
+
+    container.element.scrollTop = 0;
+    await act(async () => {
+      container.element.dispatchEvent(new Event('scroll'));
+    });
+    assert.equal(store.fetchMore.mock.calls.length, 1, 'the first reach must request a page');
+
+    // The reader is still in the start band, so this is the same reach repeated.
+    // A pager that only tracked "is a request running" would ask for the same
+    // page again on every sample of the same gesture.
+    await act(async () => {
+      container.element.dispatchEvent(new Event('scroll'));
+    });
+    assert.equal(
+      store.fetchMore.mock.calls.length,
+      1,
+      'a page that did not move the range must not be retried in place',
+    );
+
+    // Leaving the band and coming back is a new gesture, so the pager is armed
+    // once more — the transcript stays reachable after a bad answer.
+    container.element.scrollTop = 200;
+    await act(async () => {
+      container.element.dispatchEvent(new Event('scroll'));
+    });
+    container.element.scrollTop = 0;
+    await act(async () => {
+      container.element.dispatchEvent(new Event('scroll'));
+    });
+    assert.equal(
+      store.fetchMore.mock.calls.length,
+      2,
+      'returning to the start band must offer the pager a new attempt',
     );
   });
 
@@ -1462,7 +1622,13 @@ describe('render-window growth restore', () => {
     assert.deepEqual(
       container.writes,
       [8500],
-      'the restore must complete in the commit that mounts the full window',
+      'the restore must complete in the commit that lands the full store',
+    );
+    assert.equal(result.current.allMessagesLoaded, true);
+    assert.equal(
+      result.current.visibleMessages.length,
+      100,
+      'load all must land the rows in the store without mounting all of them',
     );
 
     // A row streams in afterwards. The restore is spent, so nothing may move.
@@ -1479,6 +1645,150 @@ describe('render-window growth restore', () => {
       [8500],
       'an armed restore must not outlive its own commit and fire on a later one',
     );
+  });
+});
+
+describe('render window alignment', () => {
+  it('starts the tail window at the turn that owns its first row', async () => {
+    const tail = buildMessages(300);
+    // The 100-row tail slice starts at index 200, which is normally a user row.
+    // Make that turn start one row earlier, so the slice would open on
+    // assistant rows whose prompt sits just above the window.
+    tail[199] = { ...tail[199]!, role: 'user' };
+    for (let index = 200; index < tail.length; index += 1) {
+      tail[index] = { ...tail[index]!, role: 'assistant' };
+    }
+
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, tail]]);
+    const store = createStore(messages);
+    const { result } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+
+    assert.equal(
+      result.current.visibleMessageCount,
+      100,
+      'alignment must not change the window the growth paths maintain',
+    );
+    assert.equal(
+      result.current.visibleMessages.length,
+      101,
+      'the window must include the turn start the slice would have cut off',
+    );
+    assert.equal(
+      result.current.visibleMessages[0]?.type,
+      'user',
+      'the top row of the transcript must be the prompt, not a reply',
+    );
+    assert.equal(
+      result.current.visibleMessages.at(-1)?.content,
+      tail.at(-1)?.content,
+      'alignment only moves the start; the tail stays pinned',
+    );
+  });
+});
+
+describe('bounded render window growth', () => {
+  it('keeps the DOM bounded after "load all" and grows the history back on demand', async () => {
+    const all = buildMessages(300);
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, all.slice(0, 100)]]);
+    const store = createStore(messages);
+    const { result } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+    });
+
+    // The reader asked for everything: the store gains the older rows, the
+    // window keeps the rows that were already on screen.
+    store.fetchFromServer.mockImplementationOnce(async () => {
+      messages.set(SESSION_A, all);
+      return store.getSessionSlot(SESSION_A);
+    });
+    await act(async () => {
+      await result.current.loadAllMessages();
+    });
+
+    assert.equal(result.current.allMessagesLoaded, true);
+    assert.equal(
+      result.current.visibleMessages.length,
+      100,
+      'a full store must not become a full DOM',
+    );
+
+    // Scrolling up is now a window question, not a server one.
+    container.element.scrollTop = 0;
+    await act(async () => {
+      await result.current.handleScroll();
+    });
+    assert.equal(result.current.visibleMessageCount, 200);
+    assert.equal(
+      store.fetchMore.mock.calls.length,
+      0,
+      'the rows were already fetched by "load all"',
+    );
+  });
+
+  it('grows loaded-but-unrendered rows in place instead of requesting a page', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(300)]]);
+    const store = createStore(messages);
+    const { result } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    await act(async () => undefined);
+
+    // Reading up is the state that makes the top reach belong to the reader.
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+    });
+    container.element.scrollTop = 0;
+
+    await act(async () => {
+      await result.current.handleScroll();
+    });
+    assert.equal(
+      result.current.visibleMessageCount,
+      200,
+      'the rows the store already holds must be shown before asking for more',
+    );
+    assert.equal(
+      store.fetchMore.mock.calls.length,
+      0,
+      'growing the window is not a paging request',
+    );
+
+    // The same position sampled again is the same reach. Letting it grow would
+    // mount the whole store on one gesture, one batch per sample.
+    await act(async () => {
+      await result.current.handleScroll();
+    });
+    assert.equal(result.current.visibleMessageCount, 200);
+
+    // Moving down through the batch the growth inserted is a new reach.
+    container.element.scrollTop = 60;
+    await act(async () => {
+      await result.current.handleScroll();
+    });
+    assert.equal(result.current.visibleMessageCount, 300);
+
+    // Nothing is left above the window, so further reaches must stand down.
+    container.element.scrollTop = 0;
+    await act(async () => {
+      await result.current.handleScroll();
+    });
+    assert.equal(result.current.visibleMessageCount, 300);
+    assert.equal(store.fetchMore.mock.calls.length, 0);
   });
 });
 
@@ -2645,8 +2955,10 @@ describe('pagination ownership across a session switch', () => {
    * 正在加载更早的消息".
    */
   it('drops a page that lands after the reader opened another session', async () => {
+    // Exactly the first render window, so reaching the top is a request for the
+    // server rather than the local growth that pre-empts it.
     const messages = new Map<string, NormalizedMessage[]>([
-      [SESSION_A, buildMessages(300)],
+      [SESSION_A, buildMessages(100)],
       [SESSION_B, [buildMessage(0, '2026-01-02T00:00:00.000Z')]],
     ]);
     const slotFor = (sessionId: string, total: number, hasMore: boolean, offset: number) => ({
@@ -2718,5 +3030,50 @@ describe('pagination ownership across a session switch', () => {
     );
 
     container.element.remove();
+  });
+
+  it('does not widen the render window with a "load all" result from the session that is gone', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([
+      [SESSION_A, buildMessages(300)],
+      [SESSION_B, [buildMessage(0, '2026-01-02T00:00:00.000Z')]],
+    ]);
+    const store = createStore(messages);
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const longSlot = store.getSessionSlot(SESSION_A);
+    let resolveFetch: (() => void) | null = null;
+    store.fetchFromServer.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveFetch = () => resolve(longSlot);
+    }));
+
+    act(() => {
+      void result.current.loadAllMessages();
+    });
+    await act(async () => {
+      rerender({ session: { id: SESSION_B } as ProjectSession, isActive: true });
+    });
+    assert.equal(result.current.totalMessages, 1);
+    assert.equal(result.current.visibleMessageCount, 100);
+    assert.equal(result.current.allMessagesLoaded, false);
+
+    await act(async () => {
+      resolveFetch?.();
+      await Promise.resolve();
+    });
+
+    assert.equal(
+      result.current.visibleMessageCount,
+      100,
+      'the long session\'s "all" window must not become the short session\'s window',
+    );
+    assert.equal(
+      result.current.allMessagesLoaded,
+      false,
+      'nor must it mark the short session as fully loaded',
+    );
+    assert.equal(result.current.totalMessages, 1, 'nor overwrite this session\'s message total');
+    assert.equal(result.current.isLoadingAllMessages, false, 'the request still has to settle');
   });
 });

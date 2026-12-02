@@ -55,7 +55,8 @@
     "sections": {
       "appearance": "外観",
       "toolDisplay": "ツール表示",
-      "inputSettings": "入力設定"
+      "inputSettings": "入力設定",
+      "experimental": "実験的"
     },
     "tabs": {
       "settings": "クイック設定",
@@ -100,6 +101,12 @@
         "custom": "カスタム"
       },
       "insertTitle": "{{command}} をチャットに挿入"
+    },
+    "experimental": {
+      "cursorPaging": {
+        "label": "カーソルページング（実験的）",
+        "description": "新しいページングプロトコルで長い会話を読み込みます。切り替えるとページが再読み込みされます。"
+      }
     }
   },
   "terminalShortcuts": {

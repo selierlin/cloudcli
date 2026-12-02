@@ -1,5 +1,9 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import type { MutableRefObject } from 'react';
 import { CornerDownLeft, CornerDownRight } from 'lucide-react';
+
+import { runTranscriptJump } from '@/modules/chat/utils/transcriptJump';
+import type { TranscriptJumpClaim } from '@/modules/chat/utils/transcriptJump';
 
 /**
  * Extra overlap a row must clear before the band comes back, once it has given
@@ -13,6 +17,10 @@ const BRIDGING_HYSTERESIS_PX = 4;
 type UserMessageStickyHeaderProps = {
   /** Full text of every anchorable user message, keyed by message key. */
   anchorTexts: Map<string, string>;
+  /** Claims the transcript viewport for the band's landing (see `useChatSessionState`). */
+  claimJump: () => TranscriptJumpClaim;
+  /** The offset our own writes left in the pane, so the landing is not read as reader input. */
+  programmaticScrollTopRef: MutableRefObject<number | null>;
 };
 
 /**
@@ -43,6 +51,8 @@ type UserMessageStickyHeaderProps = {
  */
 export default function UserMessageStickyHeader({
   anchorTexts,
+  claimJump,
+  programmaticScrollTopRef,
 }: UserMessageStickyHeaderProps) {
   const headerRef = useRef<HTMLButtonElement | null>(null);
   const [currentKey, setCurrentKey] = useState<string | null>(null);
@@ -119,14 +129,26 @@ export default function UserMessageStickyHeader({
     if (!container || !currentKey) {
       return;
     }
-    const target = container.querySelector<HTMLElement>(
-      `[data-user-anchor="${currentKey.replace(/"/g, '\\"')}"]`,
-    );
-    if (!target) return;
-    target.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    target.classList.add('search-highlight-flash');
-    window.setTimeout(() => target.classList.remove('search-highlight-flash'), 4000);
-  }, [currentKey]);
+    const selector = `[data-user-anchor="${currentKey.replace(/"/g, '\\"')}"]`;
+    // Same landing loop as a search hit: the band's jump moves the viewport
+    // without the reader scrolling, so it must hold off the pager and release
+    // the viewport on a measurement rather than on an animation duration.
+    const jump = claimJump();
+    runTranscriptJump({
+      source: 'headerLanding',
+      getContainer: () => (container.isConnected ? container : null),
+      resolveTarget: () => container.querySelector<HTMLElement>(selector),
+      canContinue: jump.canContinue,
+      onTargetFound: (target) => {
+        target.classList.add('search-highlight-flash');
+        window.setTimeout(() => target.classList.remove('search-highlight-flash'), 4000);
+      },
+      onWrite: (pane) => {
+        programmaticScrollTopRef.current = pane.scrollTop;
+      },
+      onDone: jump.release,
+    });
+  }, [claimJump, currentKey, programmaticScrollTopRef]);
 
   const text = currentKey ? anchorTexts.get(currentKey) : undefined;
   const isVisible = Boolean(text) && !isBridging;

@@ -72,7 +72,8 @@
     "sections": {
       "appearance": "Tampilan",
       "toolDisplay": "Tampilan Tool",
-      "inputSettings": "Pengaturan Input"
+      "inputSettings": "Pengaturan Input",
+      "experimental": "Eksperimental"
     },
     "darkMode": "Mode Gelap",
     "showRawParameters": "Tampilkan parameter mentah",
@@ -110,6 +111,12 @@
         "custom": "Kustom"
       },
       "insertTitle": "Sisipkan {{command}} ke chat"
+    },
+    "experimental": {
+      "cursorPaging": {
+        "label": "Penomoran halaman kursor (eksperimental)",
+        "description": "Muat percakapan panjang dengan protokol penomoran halaman baru. Mengaktifkan atau menonaktifkannya akan memuat ulang halaman."
+      }
     }
   },
   "terminalShortcuts": {

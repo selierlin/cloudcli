@@ -55,7 +55,8 @@
     "sections": {
       "appearance": "Apparence",
       "toolDisplay": "Affichage des outils",
-      "inputSettings": "Paramètres de saisie"
+      "inputSettings": "Paramètres de saisie",
+      "experimental": "Expérimental"
     },
     "tabs": {
       "settings": "Réglages rapides",
@@ -100,6 +101,12 @@
         "custom": "Personnalisées"
       },
       "insertTitle": "Insérer {{command}} dans le chat"
+    },
+    "experimental": {
+      "cursorPaging": {
+        "label": "Pagination par curseur (expérimental)",
+        "description": "Charger les longues conversations avec le nouveau protocole de pagination. L'activation ou la désactivation recharge la page."
+      }
     }
   },
   "terminalShortcuts": {

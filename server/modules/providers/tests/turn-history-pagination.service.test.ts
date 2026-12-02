@@ -1,0 +1,501 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  createHistoryHeadVersion,
+  createHistoryLineage,
+  decodeHistoryCursor,
+} from '@/modules/providers/services/history-cursor.service.js';
+import {
+  paginateHistoryByCursor,
+  paginateHistoryByTurn,
+} from '@/modules/providers/services/turn-history-pagination.service.js';
+import type { FetchHistoryResult, HistoryRow, NormalizedMessage } from '@/shared/types.js';
+
+const row = (
+  id: string,
+  role: 'user' | 'assistant',
+  label: string,
+  rowSeq?: number,
+): HistoryRow => ({
+  id,
+  sessionId: 'session',
+  timestamp: `2026-09-16T10:00:0${id.length}.000Z`,
+  provider: 'claude',
+  kind: 'text',
+  role,
+  content: `${label}:${'x'.repeat(2_000)}`,
+  ...(rowSeq === undefined ? {} : { rowSeq }),
+} as HistoryRow);
+
+const historyOf = (messages: NormalizedMessage[]): FetchHistoryResult => ({
+  messages,
+  total: messages.length,
+  hasMore: false,
+  offset: 0,
+  limit: null,
+});
+
+// Two turns, one row per turn, with a hole where `prepareTranscriptMessages`
+// dropped a tool result (rowSeq 2 is missing).
+const rowsWithHole = (): HistoryRow[] => [
+  row('u1', 'user', 'first question', 0),
+  row('a1', 'assistant', 'first answer', 1),
+  row('u2', 'user', 'second question', 3),
+  row('a2', 'assistant', 'second answer', 4),
+];
+
+test('turn pages report rowSeq bounds and keep a fold hole visible', () => {
+  const page = paginateHistoryByTurn({
+    sessionId: 'session',
+    history: historyOf(rowsWithHole()),
+    byteBudget: 100_000,
+  });
+
+  assert.deepEqual(page.pageInfo && {
+    startSeq: page.pageInfo.startSeq,
+    endSeq: page.pageInfo.endSeq,
+  }, { startSeq: 0, endSeq: 5 });
+});
+
+test('a cursor survives an append and keeps reporting the pinned total', () => {
+  const rows = rowsWithHole();
+  const first = paginateHistoryByTurn({
+    sessionId: 'session',
+    history: historyOf(rows),
+    byteBudget: 4_500,
+  });
+  assert.ok(first.pageInfo?.nextCursor);
+
+  rows.push(row('u3', 'user', 'third question', 5), row('a3', 'assistant', 'third answer', 6));
+  const second = paginateHistoryByTurn({
+    sessionId: 'session',
+    history: historyOf(rows),
+    byteBudget: 4_500,
+    cursor: first.pageInfo!.nextCursor!,
+  });
+
+  assert.deepEqual(second.messages.map((message) => message.id), ['u1', 'a1']);
+  assert.equal(second.total, 4, 'the pinned read is what a continuation page reports');
+  assert.equal(second.pageInfo?.snapshotVersion, first.pageInfo?.snapshotVersion);
+  assert.notEqual(second.pageInfo?.headVersion, first.pageInfo?.headVersion);
+});
+
+test('a cursor stops working when a row before its boundary is rewritten', () => {
+  const rows = rowsWithHole();
+  const first = paginateHistoryByTurn({
+    sessionId: 'session',
+    history: historyOf(rows),
+    byteBudget: 4_500,
+  });
+  assert.ok(first.pageInfo?.nextCursor);
+
+  rows[1] = { ...rows[1]!, content: 'first answer replaced' };
+
+  assert.throws(
+    () => paginateHistoryByTurn({
+      sessionId: 'session',
+      history: historyOf(rows),
+      byteBudget: 4_500,
+      cursor: first.pageInfo!.nextCursor!,
+    }),
+    (error: unknown) => (error as { code?: string }).code === 'STALE_HISTORY_CURSOR',
+  );
+});
+
+test('the cursor is opaque but decodes to the rowSeq coordinate it was cut at', () => {
+  const first = paginateHistoryByTurn({
+    sessionId: 'session',
+    history: historyOf(rowsWithHole()),
+    byteBudget: 4_500,
+  });
+
+  const decoded = decodeHistoryCursor(first.pageInfo!.nextCursor!, 'session');
+  assert.equal(decoded.v, 2);
+  // The tail page holds the second turn (rowSeq 3 and 4); the cursor points at
+  // the first row of the next older page, which is rowSeq 3.
+  assert.equal(decoded.rowSeq, 3);
+  assert.equal(decoded.n, 5);
+  assert.equal(decoded.direction, 'older');
+});
+
+test('readers that do not number their output still carry rowSeq on every page', () => {
+  const unnumbered = [
+    row('u1', 'user', 'first question'),
+    row('a1', 'assistant', 'first answer'),
+    row('u2', 'user', 'second question'),
+    row('a2', 'assistant', 'second answer'),
+  ];
+
+  const page = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(unnumbered),
+    byteBudget: 4_500,
+  });
+
+  assert.deepEqual(
+    page.messages.map((message) => (message as HistoryRow).rowSeq),
+    [2, 3],
+  );
+  assert.equal(page.pageInfo?.startSeq, 2);
+  assert.equal(page.pageInfo?.endSeq, 4);
+});
+
+test('a seek by rowSeq opens the window around that row and reports the target', () => {
+  const page = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(rowsWithHole()),
+    byteBudget: 4_500,
+    seek: { seq: 1 },
+  });
+
+  assert.deepEqual(page.messages.map((message) => message.id), ['u1', 'a1']);
+  assert.equal(page.pageInfo?.targetSeq, 1);
+  assert.equal(page.pageInfo?.startSeq, 0);
+  // The fold hole at rowSeq 2 means the first row after this page is rowSeq 3.
+  assert.equal(page.pageInfo?.endSeq, 3);
+  assert.ok(page.pageInfo?.newerCursor);
+});
+
+test('a seek into a fold hole lands on the nearest surviving row', () => {
+  const page = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(rowsWithHole()),
+    byteBudget: 4_500,
+    seek: { seq: 2 },
+  });
+
+  assert.deepEqual(page.messages.map((message) => message.id), ['u2', 'a2']);
+  assert.equal(page.pageInfo?.targetSeq, 3);
+});
+
+test('a seek by rowSeq wins over a locator that points elsewhere', () => {
+  const page = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(rowsWithHole()),
+    byteBudget: 4_500,
+    seek: { seq: 0, transcriptAnchorId: 'a2', snippet: 'second answer' },
+  });
+
+  assert.deepEqual(page.messages.map((message) => message.id), ['u1', 'a1']);
+  assert.equal(page.pageInfo?.targetSeq, 0);
+});
+
+// Five turns, two rows each, so a window can be checked against Turn
+// boundaries on both sides of its target.
+const fiveTurns = (): HistoryRow[] => Array.from({ length: 5 }, (_, turn) => [
+  row(`u${turn + 1}`, 'user', `question ${turn + 1}`, turn * 2),
+  row(`a${turn + 1}`, 'assistant', `answer ${turn + 1}`, turn * 2 + 1),
+]).flat();
+
+test('a seek includes the requested Turns above and below the hit', () => {
+  const page = paginateHistoryByTurn({
+    sessionId: 'session',
+    history: historyOf(fiveTurns()),
+    byteBudget: 100_000,
+    // rowSeq 5 is a3, inside the third Turn.
+    seek: { seq: 5, beforeTurns: 1, afterTurns: 1 },
+  });
+
+  assert.deepEqual(
+    page.messages.map((message) => message.id),
+    ['u2', 'a2', 'u3', 'a3', 'u4', 'a4'],
+  );
+  assert.equal(page.pageInfo?.targetSeq, 5);
+  assert.equal(page.pageInfo?.startSeq, 2);
+  assert.equal(page.pageInfo?.endSeq, 8);
+  assert.ok(page.pageInfo?.nextCursor, 'older continuation should be available');
+  assert.ok(page.pageInfo?.newerCursor, 'newer continuation should be available');
+});
+
+test('a seek keeps the target Turn when the budget cannot fit its neighbours', () => {
+  const page = paginateHistoryByTurn({
+    sessionId: 'session',
+    history: historyOf(fiveTurns()),
+    byteBudget: 4_500,
+    seek: { seq: 5, beforeTurns: 1, afterTurns: 1 },
+  });
+
+  assert.deepEqual(page.messages.map((message) => message.id), ['u3', 'a3']);
+  assert.equal(page.pageInfo?.startSeq, 4);
+  assert.equal(page.pageInfo?.endSeq, 6);
+});
+
+test('an oversized seek leaves rows on both sides of the hit', () => {
+  // One Turn that cannot fit: the page has to cut inside it, and the cut must
+  // not spend everything after the hit (or before it) or the row can never be
+  // centred.
+  const messages = Array.from({ length: 21 }, (_, index) => row(
+    `m${index}`,
+    index === 0 ? 'user' : 'assistant',
+    `line ${index}`,
+    index,
+  ));
+
+  const page = paginateHistoryByTurn({
+    sessionId: 'session',
+    history: historyOf(messages),
+    byteBudget: 12_000,
+    seek: { seq: 10 },
+  });
+
+  assert.deepEqual(page.messages.map((message) => message.id), ['m8', 'm9', 'm10', 'm11', 'm12']);
+  assert.ok(page.pageInfo?.partial.older, 'the cut start is inside the Turn');
+  assert.ok(page.pageInfo?.partial.newer, 'the cut end is inside the Turn');
+});
+
+test('a seek past the last row is not found', () => {
+  assert.throws(
+    () => paginateHistoryByCursor({
+      sessionId: 'session',
+      history: historyOf(rowsWithHole()),
+      byteBudget: 4_500,
+      seek: { seq: 99 },
+    }),
+    (error: unknown) => (error as { code?: string }).code === 'HISTORY_SEEK_TARGET_NOT_FOUND',
+  );
+});
+
+test('cursor mode opens on the tail and says which directions have more', () => {
+  const page = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(rowsWithHole()),
+    byteBudget: 4_500,
+  });
+
+  assert.equal(page.pageInfo?.mode, 'cursor');
+  assert.equal(page.pageInfo?.hasOlder, true);
+  assert.equal(page.pageInfo?.hasNewer, false);
+  assert.equal(page.pageInfo?.reset, undefined);
+  assert.ok(page.pageInfo?.nextCursor);
+  assert.deepEqual(page.messages.map((message) => message.id), ['u2', 'a2']);
+});
+
+test('cursor mode flags newer rows on an older page without leaving the snapshot', () => {
+  const first = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(rowsWithHole()),
+    byteBudget: 4_500,
+  });
+  const older = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(rowsWithHole()),
+    byteBudget: 4_500,
+    cursor: first.pageInfo!.nextCursor!,
+  });
+
+  assert.deepEqual(older.messages.map((message) => message.id), ['u1', 'a1']);
+  assert.equal(older.pageInfo?.hasOlder, false);
+  assert.equal(older.pageInfo?.hasNewer, true);
+  assert.ok(older.pageInfo?.newerCursor);
+});
+
+test('cursor mode turns a stale cursor into a fresh tail instead of an error', () => {
+  const rows = rowsWithHole();
+  const first = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(rows),
+    byteBudget: 4_500,
+  });
+
+  rows[1] = { ...rows[1]!, content: 'first answer replaced' };
+
+  // Same input that throws STALE_HISTORY_CURSOR in turn mode.
+  assert.throws(
+    () => paginateHistoryByTurn({
+      sessionId: 'session',
+      history: historyOf(rows),
+      byteBudget: 4_500,
+      cursor: first.pageInfo!.nextCursor!,
+    }),
+    (error: unknown) => (error as { code?: string }).code === 'STALE_HISTORY_CURSOR',
+  );
+
+  const reset = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(rows),
+    byteBudget: 4_500,
+    cursor: first.pageInfo!.nextCursor!,
+  });
+
+  assert.equal(reset.pageInfo?.reset, true);
+  assert.equal(reset.pageInfo?.mode, 'cursor');
+  assert.deepEqual(reset.messages.map((message) => message.id), ['u2', 'a2']);
+});
+
+test('cursor mode still rejects a cursor that is malformed or from another session', () => {
+  const first = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(rowsWithHole()),
+    byteBudget: 4_500,
+  });
+
+  assert.throws(
+    () => paginateHistoryByCursor({
+      sessionId: 'session',
+      history: historyOf(rowsWithHole()),
+      byteBudget: 4_500,
+      cursor: 'not-a-cursor',
+    }),
+    (error: unknown) => (error as { code?: string }).code === 'INVALID_HISTORY_CURSOR',
+  );
+
+  assert.throws(
+    () => paginateHistoryByCursor({
+      sessionId: 'other-session',
+      history: historyOf(rowsWithHole()),
+      byteBudget: 4_500,
+      cursor: first.pageInfo!.nextCursor!,
+    }),
+    (error: unknown) => (error as { code?: string }).code === 'INVALID_HISTORY_CURSOR',
+  );
+});
+
+test('lineage ignores appends but follows a rewrite of the first row', () => {
+  const rows = rowsWithHole();
+  const lineage = createHistoryLineage(rows);
+  const head = createHistoryHeadVersion(rows);
+
+  rows.push(row('u3', 'user', 'third question', 5));
+  assert.equal(createHistoryLineage(rows), lineage, 'appends keep the lineage');
+  assert.notEqual(createHistoryHeadVersion(rows), head, 'appends move the head version');
+
+  rows[0] = { ...rows[0]!, content: 'rewritten opening' };
+  assert.notEqual(createHistoryLineage(rows), lineage, 'a rewritten head is a different lineage');
+});
+
+// Ten two-row Turns, sized so each page holds exactly one Turn.
+const tenTurns = (): HistoryRow[] => Array.from({ length: 10 }, (_, turn) => [
+  row(`u${turn}`, 'user', `question ${turn}`, turn * 2),
+  row(`a${turn}`, 'assistant', `answer ${turn}`, turn * 2 + 1),
+]).flat();
+
+test('turns and cursor modes cut identical windows out of the same transcript', () => {
+  const turns = paginateHistoryByTurn({
+    sessionId: 'session',
+    history: historyOf(tenTurns()),
+    byteBudget: 7_000,
+  });
+  const cursor = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(tenTurns()),
+    byteBudget: 7_000,
+  });
+
+  assert.deepEqual(cursor.messages, turns.messages);
+  assert.deepEqual(
+    {
+      total: cursor.total,
+      hasMore: cursor.hasMore,
+      offset: cursor.offset,
+      startSeq: cursor.pageInfo?.startSeq,
+      endSeq: cursor.pageInfo?.endSeq,
+      nextCursor: cursor.pageInfo?.nextCursor,
+      newerCursor: cursor.pageInfo?.newerCursor,
+    },
+    {
+      total: turns.total,
+      hasMore: turns.hasMore,
+      offset: turns.offset,
+      startSeq: turns.pageInfo?.startSeq,
+      endSeq: turns.pageInfo?.endSeq,
+      nextCursor: turns.pageInfo?.nextCursor,
+      newerCursor: turns.pageInfo?.newerCursor,
+    },
+  );
+});
+
+test('paging older to exhaustion returns every row once, in order', () => {
+  const rows = tenTurns();
+  const seen: Array<string | undefined> = [];
+  let cursor: string | undefined;
+  // A guard keeps a broken chain from looping forever instead of failing.
+  for (let page = 0; page < 20; page += 1) {
+    const result = paginateHistoryByCursor({
+      sessionId: 'session',
+      history: historyOf(rows),
+      byteBudget: 7_000,
+      cursor,
+    });
+    seen.unshift(...result.messages.map((message) => message.id));
+    cursor = result.pageInfo?.nextCursor ?? undefined;
+    if (!cursor) break;
+  }
+
+  assert.deepEqual(seen, rows.map((entry) => entry.id));
+});
+
+test('paging newer from an older page returns the same rows the older walk skipped', () => {
+  const rows = tenTurns();
+  const tail = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(rows),
+    byteBudget: 7_000,
+  });
+  const older = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(rows),
+    byteBudget: 7_000,
+    cursor: tail.pageInfo!.nextCursor!,
+  });
+
+  const back = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(rows),
+    byteBudget: 7_000,
+    cursor: older.pageInfo!.newerCursor!,
+  });
+
+  assert.deepEqual(back.messages.map((message) => message.id), tail.messages.map((message) => message.id));
+  assert.equal(back.pageInfo?.hasNewer, false);
+});
+
+test('regenerated ids, timestamps and tool results do not stale a cursor', () => {
+  const rows = rowsWithHole();
+  const tail = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(rows),
+    byteBudget: 4_500,
+  });
+
+  // Some adapters rebuild these on every read: Cursor derives timestamps from
+  // Date.now(), and tool results are backfilled after the rows exist.
+  for (const [index, entry] of rows.entries()) {
+    entry.id = `regenerated-${index}`;
+    entry.timestamp = new Date(Date.UTC(2026, 8, 17, 0, 0, index)).toISOString();
+    entry.toolResult = { content: `backfilled ${index}` };
+  }
+
+  const older = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(rows),
+    byteBudget: 4_500,
+    cursor: tail.pageInfo!.nextCursor!,
+  });
+
+  assert.deepEqual(
+    older.messages.map((message) => (message as HistoryRow).rowSeq),
+    [0, 1],
+  );
+  assert.equal(older.pageInfo?.reset, undefined);
+});
+
+test('a truncated transcript resets the cursor instead of returning a stitched page', () => {
+  const rows = tenTurns();
+  const tail = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(rows),
+    byteBudget: 7_000,
+  });
+
+  const truncated = rows.slice(0, 6);
+  const reset = paginateHistoryByCursor({
+    sessionId: 'session',
+    history: historyOf(truncated),
+    byteBudget: 7_000,
+    cursor: tail.pageInfo!.nextCursor!,
+  });
+
+  assert.equal(reset.pageInfo?.reset, true);
+  assert.deepEqual(reset.messages.map((message) => message.id), ['u2', 'a2']);
+});

@@ -104,7 +104,6 @@ function paneProps(chatMessages: ChatMessage[]) {
     hasMoreMessages: false,
     totalMessages: chatMessages.length,
     sessionMessagesCount: chatMessages.length,
-    visibleMessageCount: 1000,
     visibleMessages: chatMessages,
     loadEarlierMessages: noop,
     revealMessage: noop,

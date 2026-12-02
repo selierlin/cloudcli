@@ -2,8 +2,8 @@ import { Preferences } from '@capacitor/preferences';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
-import type { CodeFontFamilyId, FontFamilyId, Project, ProjectSession, QuickSettingsTab, SavedServer, SlashCommand, TerminalFontFamilyId, ThemeManifest } from '@/shared/types';
-import { CLOUDCLI_SERVER_NAME_KEY } from '@/shared/constants';
+import type { CodeFontFamilyId, FontFamilyId, Project, ProjectSession, QuickSettingsTab, SavedServer, SessionStoreMode, SlashCommand, TerminalFontFamilyId, ThemeManifest } from '@/shared/types';
+import { CLOUDCLI_SERVER_NAME_KEY, SESSION_STORE_MODE_STORAGE_KEY } from '@/shared/constants';
 import { applyFavicon } from '@/shared/favicon';
 
 //----------------- DEPLOYMENT MODE ------------
@@ -760,3 +760,23 @@ export const switchToSavedServer = async (server: SavedServer): Promise<boolean>
     return false;
   }
 };
+
+// ---------------------------
+
+//----------------- SESSION LOADING MODE ------------
+
+/**
+ * The paged-history contract new session requests should use. Shared because
+ * the chat store reads it to build requests and the quick settings drawer reads
+ * it to show its experimental switch, and both must agree on the fallback when
+ * localStorage is unavailable.
+ */
+export function resolveSessionStoreMode(): SessionStoreMode {
+  try {
+    return window.localStorage.getItem(SESSION_STORE_MODE_STORAGE_KEY) === 'cursor'
+      ? 'cursor'
+      : 'turns';
+  } catch {
+    return 'turns';
+  }
+}

@@ -72,7 +72,8 @@
     "sections": {
       "appearance": "Appearance",
       "toolDisplay": "Tool Display",
-      "inputSettings": "Input Settings"
+      "inputSettings": "Input Settings",
+      "experimental": "Experimental"
     },
     "tabs": {
       "settings": "Quick Settings",
@@ -123,6 +124,12 @@
         "custom": "Custom"
       },
       "insertTitle": "Insert {{command}} into the chat"
+    },
+    "experimental": {
+      "cursorPaging": {
+        "label": "Cursor paging (experimental)",
+        "description": "Load long conversations with the new paging protocol. Turning this on or off reloads the page."
+      }
     }
   },
   "terminalShortcuts": {

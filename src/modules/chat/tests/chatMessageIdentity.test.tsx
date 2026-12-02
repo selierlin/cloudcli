@@ -13,6 +13,7 @@ import type {
   ToolGroupItem,
 } from '@/shared/types';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
+import { getTranscriptMessageKey } from '@/modules/chat/utils/messageKeys';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
 import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
 import type * as SharedUiModule from '@/shared/ui';
@@ -97,6 +98,7 @@ const paneProps = (
   chatMessages: visibleMessages,
   selectedSession: { id: 'session-1' } as ProjectSession,
   revealMessage: vi.fn(),
+  claimTranscriptJump: () => ({ canContinue: () => true, release: vi.fn() }),
   sendMessage: vi.fn(),
   provider: 'claude',
   setProvider: vi.fn(),
@@ -113,7 +115,6 @@ const paneProps = (
   hasMoreMessages: false,
   totalMessages: visibleMessages.length,
   sessionMessagesCount: visibleMessages.length,
-  visibleMessageCount: visibleMessages.length,
   visibleMessages,
   loadEarlierMessages: vi.fn(),
   loadAllMessages: vi.fn(),
@@ -429,9 +430,48 @@ test('search opens only the targeted reasoning inside its process run', () => {
         {...paneProps([user, firstReasoning, secondReasoning, answer])}
         isProcessing={false}
         showThinking
-        searchRevealRequest={{
+        revealRequest={{
           sessionId: 'session-1',
-          timestamp: secondReasoning.timestamp,
+          messageKey: getTranscriptMessageKey(secondReasoning),
+          requestId: 1,
+        }}
+      />
+    </UiPreferencesProvider>,
+  );
+
+  const reasoningToggles = view.getAllByRole('button', { name: /Thought for/ });
+  assert.equal(reasoningToggles.length, 2);
+  assert.equal(reasoningToggles[0]?.getAttribute('aria-expanded'), 'false');
+  assert.equal(reasoningToggles[1]?.getAttribute('aria-expanded'), 'true');
+  assert.doesNotMatch(view.container.textContent ?? '', /first private detail/);
+  assert.match(view.container.textContent ?? '', /target private detail/);
+});
+
+test('a reveal names its row by key when two rows share a timestamp', () => {
+  const user: ChatMessage = {
+    id: 'user', type: 'user', content: 'Inspect the code', timestamp: '2026-09-16T10:10:00.000Z',
+  };
+  const firstReasoning: ChatMessage = {
+    id: 'reasoning-1', type: 'assistant', content: 'first private detail',
+    timestamp: '2026-09-16T10:10:01.000Z', isThinking: true,
+  };
+  // Several providers stamp a tool use and its result with one instant, so a
+  // timestamp cannot name the row a request means.
+  const secondReasoning: ChatMessage = {
+    ...firstReasoning, id: 'reasoning-2', content: 'target private detail',
+  };
+  const answer: ChatMessage = {
+    id: 'answer', type: 'assistant', content: 'Finished.', timestamp: '2026-09-16T10:10:02.000Z',
+  };
+  const view = render(
+    <UiPreferencesProvider>
+      <ChatMessagesPane
+        {...paneProps([user, firstReasoning, secondReasoning, answer])}
+        isProcessing={false}
+        showThinking
+        revealRequest={{
+          sessionId: 'session-1',
+          messageKey: getTranscriptMessageKey(secondReasoning),
           requestId: 1,
         }}
       />
@@ -635,9 +675,9 @@ test('search opens the turn\'s single process run containing the target', () => 
       <ChatMessagesPane
         {...paneProps([user, firstTool, firstAnswer, secondTool, finalAnswer])}
         isProcessing={false}
-        searchRevealRequest={{
+        revealRequest={{
           sessionId: 'session-1',
-          timestamp: secondTool.timestamp,
+          messageKey: getTranscriptMessageKey(secondTool),
           requestId: 1,
         }}
       />

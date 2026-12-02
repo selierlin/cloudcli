@@ -112,7 +112,7 @@ Cursor = {
   lineage: string,         // 会话谱系：追加不变，重写/截断/分叉时变化
   seq: number,             // 指向 prepareTranscriptMessages 之前 reader 输出数组的行号；0-based
   n: number,               // 签发该游标时的 reader 行总数
-  prefixHash: string       // hash(rows[0..n))；用于前缀校验与截断检测
+  prefixHash: string       // hash(rows[0..seq))；用于前缀校验（截断由 n 与行数比较负责）
 }
 ```
 
@@ -124,7 +124,9 @@ Cursor = {
 - 只有在这个位置编号，后续 `prepareTranscriptMessages` 的折叠（`message-unification.ts:410-449` 会删除 checklist supersede 行与带 toolId 的 `tool_result`）才不会让后续行的 `seq` 左移；
 - 不依赖 provider 的 id，Codex 重新生成 id 也不影响。
 
-**`prepareTranscriptMessages` 只过滤/改写、不重排，并给每条存活行保留 `seq`。** 被删行留下空洞，响应中的 `startSeq/endSeq` 是存活行的 seq 范围，可能不连续；客户端邻接判断必须用行级 `seq` 数组，不能假设 `endSeq === startSeq - 1`。这与现有 `findTurnStartBefore/After` 基于数组下标的实现不同，窗口函数需要前移到 prepare 之前或维护双映射。
+**行上的字段名是 `rowSeq`**，因为 `NormalizedMessage.seq` 已被 websocket 实时事件序号占用；游标里的 `seq` 与 `startSeq/endSeq` 仍指这个 rowSeq 坐标系。
+
+**`prepareTranscriptMessages` 只过滤/改写、不重排，并给每条存活行保留 `rowSeq`。** 被删行留下空洞，响应中的 `startSeq/endSeq` 是存活行的 rowSeq 范围，可能不连续；客户端邻接判断必须用行级 `rowSeq` 数组，不能假设 `endSeq === startSeq - 1`。这与现有 `findTurnStartBefore/After` 基于数组下标的实现不同，窗口函数需要前移到 prepare 之前或维护双映射。
 
 `seq` 的稳定性前提仍是**追加只发生在尾部**；但 provision 现在只承诺到「物理/reader 追加」，不承诺「归一化数组下标不变」。rewind/fork 会换文件或改写尾部；遇到这种情况返回 `reset`，不返回拼接页。
 

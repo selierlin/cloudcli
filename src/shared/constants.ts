@@ -267,6 +267,19 @@ export const SETTING_ROW_CLASS =
 
 // ---------------------------
 
+//----------------- SESSION LOADING MODE ------------
+
+/**
+ * Browser-local key selecting the paged-history contract (`turns` unless it
+ * reads `cursor`). It stays per device rather than in the synced preference
+ * store: the cursor protocol is an experiment a user turns on for one browser,
+ * not a setting that should follow the account. The chat store reads it, and
+ * the quick settings drawer writes it from the experimental switch.
+ */
+export const SESSION_STORE_MODE_STORAGE_KEY = 'cloudcli.sessionStoreMode';
+
+// ---------------------------
+
 //----------------- TERMINAL TIMING ------------
 
 /**

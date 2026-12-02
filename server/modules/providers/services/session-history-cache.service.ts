@@ -34,8 +34,10 @@ import type { FetchHistoryResult } from '@/shared/types.js';
 type CacheEntry = {
   transcriptPath: string;
   mtimeMs: number;
-  /** File size in bytes; doubles as the entry's cost against the byte budget. */
+  /** File size in bytes; used only to validate the stat, never as the entry's cost. */
   size: number;
+  /** Estimated bytes this entry keeps alive on the heap; this is its eviction cost. */
+  retainedBytes: number;
   full: FetchHistoryResult;
 };
 
@@ -48,17 +50,59 @@ type GetFullHistoryArgs = {
 };
 
 /**
- * A transcript entry's heap cost is roughly the file it was parsed from, so
- * the budget is expressed in file bytes. The newest entry is always retained
- * even when it alone exceeds the budget — evicting it would just re-parse the
- * same file on the next request.
+ * One row's object graph, plus a fixed allowance for the row object itself and
+ * the arrays around it.
  */
-const MAX_CACHED_TRANSCRIPT_FILE_BYTES = 256 * 1024 * 1024;
+const ROW_OVERHEAD_BYTES = 256;
+
+/**
+ * Rough upper bound on what one JSON value keeps alive.
+ *
+ * V8 stores a string as one or two bytes per character, so `length * 2` never
+ * under-counts; objects and arrays add their own headers. This is deliberately
+ * an estimate — the alternative is serializing megabytes per row just to weigh
+ * them — but it is measured from the retained payload rather than the source
+ * file, whose size-to-heap ratio ranged from 0.9× to 5.3× across P0 samples.
+ */
+function retainedBytesOf(value: unknown): number {
+  if (typeof value === 'string') return value.length * 2;
+  if (Array.isArray(value)) {
+    let total = 8;
+    for (const item of value) total += retainedBytesOf(item);
+    return total;
+  }
+  if (value && typeof value === 'object') {
+    let total = 16;
+    for (const item of Object.values(value as Record<string, unknown>)) {
+      total += retainedBytesOf(item);
+    }
+    return total;
+  }
+  return 8;
+}
+
+function estimateRetainedBytes(full: FetchHistoryResult): number {
+  let total = 0;
+  for (const message of full.messages) {
+    total += ROW_OVERHEAD_BYTES + retainedBytesOf(message);
+  }
+  return total;
+}
+
+/**
+ * Budgets are estimates of retained heap. The newest entry is always retained
+ * even when it alone exceeds the total budget — evicting it would just re-parse
+ * the same file on the next request — except for an entry over the per-entry
+ * cap, which is not kept at all: one huge session must not pin the heap.
+ */
+const MAX_CACHED_HISTORY_BYTES = 512 * 1024 * 1024;
+const MAX_CACHED_ENTRY_BYTES = 256 * 1024 * 1024;
 const MAX_CACHE_ENTRIES = 8;
 
 export function createSessionHistoryCache(
-  maxTotalFileBytes = MAX_CACHED_TRANSCRIPT_FILE_BYTES,
+  maxTotalRetainedBytes = MAX_CACHED_HISTORY_BYTES,
   maxEntries = MAX_CACHE_ENTRIES,
+  maxEntryRetainedBytes = MAX_CACHED_ENTRY_BYTES,
 ) {
   const entries = new Map<string, CacheEntry>();
   const pendingLoads = new Map<string, Promise<FetchHistoryResult>>();
@@ -66,13 +110,13 @@ export function createSessionHistoryCache(
   function evictOverBudget(): void {
     let totalBytes = 0;
     for (const entry of entries.values()) {
-      totalBytes += entry.size;
+      totalBytes += entry.retainedBytes;
     }
     for (const key of entries.keys()) {
-      if (entries.size <= 1 || (totalBytes <= maxTotalFileBytes && entries.size <= maxEntries)) {
+      if (entries.size <= 1 || (totalBytes <= maxTotalRetainedBytes && entries.size <= maxEntries)) {
         break;
       }
-      totalBytes -= entries.get(key)!.size;
+      totalBytes -= entries.get(key)!.retainedBytes;
       entries.delete(key);
     }
   }
@@ -123,10 +167,17 @@ export function createSessionHistoryCache(
 
       const load = loadFull().then((full) => {
         entries.delete(sessionId);
+        const retainedBytes = estimateRetainedBytes(full);
+        // Over the per-entry cap: serve the read but keep nothing, so the next
+        // request re-parses instead of the process holding this session forever.
+        if (retainedBytes > maxEntryRetainedBytes) {
+          return full;
+        }
         entries.set(sessionId, {
           transcriptPath,
           mtimeMs: stat.mtimeMs,
           size: stat.size,
+          retainedBytes,
           full,
         });
         evictOverBudget();

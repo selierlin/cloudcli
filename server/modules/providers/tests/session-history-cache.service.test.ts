@@ -116,12 +116,13 @@ test('the oldest entries are evicted over budget, but the newest survives alone'
   try {
     const firstPath = path.join(tempDirectory, 'first.jsonl');
     const secondPath = path.join(tempDirectory, 'second.jsonl');
-    // Each file is 100 bytes, so a 150-byte budget holds exactly one entry —
-    // and the newest entry stays cached even though it exceeds nothing alone.
+    // Cost is estimated from the retained rows, not the 100-byte files: one
+    // entry is roughly 370 bytes, so a 500-byte budget holds exactly one, and
+    // the newest entry stays cached even when it is the only one left.
     await writeFile(firstPath, 'x'.repeat(100), 'utf8');
     await writeFile(secondPath, 'y'.repeat(100), 'utf8');
 
-    const cache = createSessionHistoryCache(150);
+    const cache = createSessionHistoryCache(500);
     const loadsBySession = new Map<string, number>();
     const loaderFor = (sessionId: string) => async () => {
       loadsBySession.set(sessionId, (loadsBySession.get(sessionId) ?? 0) + 1);
@@ -140,6 +141,26 @@ test('the oldest entries are evicted over budget, but the newest survives alone'
   } finally {
     await rm(tempDirectory, { recursive: true, force: true });
   }
+});
+
+test('an entry over the per-entry cap is served but never kept', async () => {
+  await withTranscriptFile(async (transcriptPath) => {
+    // A session large enough to blow the heap budget is answered from a fresh
+    // parse every time instead of being pinned resident.
+    const cache = createSessionHistoryCache(1024 * 1024, 8, 100);
+    let loads = 0;
+    const loadFull = async () => {
+      loads += 1;
+      return historyResult(`load-${loads}`);
+    };
+
+    const first = await cache.getFullHistory({ sessionId: 's1', transcriptPath, loadFull });
+    const second = await cache.getFullHistory({ sessionId: 's1', transcriptPath, loadFull });
+
+    assert.equal(loads, 2);
+    assert.equal(first?.messages[0]?.content, 'load-1');
+    assert.equal(second?.messages[0]?.content, 'load-2');
+  });
 });
 
 test('invalidating a session re-parses its unchanged transcript on the next read', async () => {

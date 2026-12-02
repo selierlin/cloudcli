@@ -30,6 +30,7 @@ export { LLMProviderLogo } from '@/shared/ui/LLMProviderLogo';
 export { PillBar, Pill } from '@/shared/ui/PillBar';
 export { ScrollArea } from '@/shared/ui/ScrollArea';
 export { Select } from '@/shared/ui/Select';
+export { default as SettingsToggle } from '@/shared/ui/SettingsToggle';
 export { Shimmer } from '@/shared/ui/Shimmer';
 export { Tooltip } from '@/shared/ui/Tooltip';
 export { default as ThemeModeSelector } from '@/shared/ui/ThemeModeSelector';

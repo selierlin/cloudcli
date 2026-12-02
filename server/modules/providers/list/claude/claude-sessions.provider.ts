@@ -19,7 +19,7 @@ import type {
   WorkflowInfo,
 } from '@/shared/types.js';
 import { parseFilesInputTag } from '@/shared/image-attachments.js';
-import { prepareTranscriptMessages, truncateNestedOutput } from '@/shared/message-unification.js';
+import { assignRowSequence, prepareTranscriptMessages, truncateNestedOutput } from '@/shared/message-unification.js';
 import {
   createNormalizedMessage,
   generateMessageId,
@@ -1895,9 +1895,11 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       }
     }
 
+    // Numbered while the array is still whole: `prepare` folds rows away, so
+    // numbering afterwards would renumber every row that follows a fold.
     // Everything the transcript draws, and nothing else — so a page of N rows
     // is N rows the user sees, and `total` counts the same thing.
-    const transcript = prepareTranscriptMessages(normalized);
+    const transcript = prepareTranscriptMessages(assignRowSequence(normalized));
     const total = transcript.length;
     const normalizedOffset = Math.max(0, offset);
     const normalizedLimit = limit === null ? null : Math.max(0, limit);

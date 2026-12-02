@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import SettingsCard from '@/modules/settings/SettingsCard';
 import SettingsRow from '@/modules/settings/SettingsRow';
 import SettingsSection from '@/modules/settings/SettingsSection';
-import SettingsToggle from '@/modules/settings/SettingsToggle';
+import { SettingsToggle } from '@/shared/ui';
 import { useSetUiPreference, useUiPreferences } from '@/shared/context/UiPreferencesContext';
 
 /** Rendered by Settings for the "chat" tab, covering the message-display and input preferences that the quick settings panel no longer carries. */

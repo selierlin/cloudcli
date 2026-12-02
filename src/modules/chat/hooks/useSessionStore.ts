@@ -15,10 +15,12 @@ import type {
   LLMProvider,
   NormalizedMessage,
   SessionMessagesRequestOptions,
+  SessionStoreMode,
   StreamChannel,
   StreamingChannelUpdate,
   TurnHistoryPageInfo,
 } from '@/shared/types';
+import { resolveSessionStoreMode } from '@/shared/utils';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
 import { removeOptimisticUserEchoes, reportDuplicateServerIds, reportDuplicateUserRows, upsertRealtimeMessages } from '@/modules/chat/utils/sessionMessageReconciliation';
 import {
@@ -39,6 +41,37 @@ import {
 // ─── Per-session slot ────────────────────────────────────────────────────────
 
 export type SessionStatus = 'idle' | 'loading' | 'streaming' | 'error';
+
+/**
+ * Which directions of the loaded window still have rows to fetch, in one shape
+ * for both paging contracts.
+ *
+ * The legacy rows contract only knows whether it stopped at the start of the
+ * transcript; a paged window additionally reports both continuation cursors and
+ * the `rowSeq` bounds of what it holds. `startSeq`/`endSeq` are absent when the
+ * window was not loaded through a page snapshot.
+ */
+export type LoadedRange = {
+  hasOlder: boolean;
+  hasNewer: boolean;
+  startSeq?: number;
+  endSeq?: number;
+};
+
+/** Used by the chat session state and the store itself to read a slot's position in one shape. */
+export function readLoadedRange(
+  slot: Pick<SessionSlot, 'hasMore' | 'turnPageInfo'>,
+): LoadedRange {
+  const pageInfo = slot.turnPageInfo;
+  return {
+    // The store keeps `hasMore` in sync with whatever contract the slot was
+    // loaded through, so it is the one field both contracts share.
+    hasOlder: slot.hasMore,
+    hasNewer: Boolean(pageInfo?.newerCursor),
+    ...(pageInfo?.startSeq === undefined ? {} : { startSeq: pageInfo.startSeq }),
+    ...(pageInfo?.endSeq === undefined ? {} : { endSeq: pageInfo.endSeq }),
+  };
+}
 
 export type SessionSlot = {
   serverMessages: NormalizedMessage[];
@@ -111,13 +144,22 @@ class SessionHistoryRequestError extends Error {
   }
 }
 
-function readTurnHistoryPageInfo(value: unknown): TurnHistoryPageInfo | undefined {
+/**
+ * Reads the paged-history metadata of either page contract.
+ *
+ * `turns` and `cursor` share one shape and differ only in how a stale cursor
+ * is answered, so both are accepted here; the cursor-only flags stay optional
+ * and are simply absent on a `turns` page. A response without usable metadata
+ * yields `undefined`, which tells the store to stay on its row-offset path.
+ */
+function readHistoryPageInfo(value: unknown): TurnHistoryPageInfo | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const pageInfo = value as Record<string, unknown>;
+  const mode = pageInfo.mode;
   const partial = pageInfo.partial;
   const newerCursor = pageInfo.newerCursor;
   if (
-    pageInfo.mode !== 'turns'
+    (mode !== 'turns' && mode !== 'cursor')
     || typeof pageInfo.snapshotVersion !== 'string'
     || (typeof pageInfo.nextCursor !== 'string' && pageInfo.nextCursor !== null)
     || (newerCursor !== undefined && typeof newerCursor !== 'string' && newerCursor !== null)
@@ -131,14 +173,22 @@ function readTurnHistoryPageInfo(value: unknown): TurnHistoryPageInfo | undefine
     return undefined;
   }
   return {
-    mode: 'turns',
+    mode,
     snapshotVersion: pageInfo.snapshotVersion,
+    ...(typeof pageInfo.headVersion === 'string' ? { headVersion: pageInfo.headVersion } : {}),
+    ...(typeof pageInfo.lineage === 'string' ? { lineage: pageInfo.lineage } : {}),
+    ...(typeof pageInfo.startSeq === 'number' ? { startSeq: pageInfo.startSeq } : {}),
+    ...(typeof pageInfo.endSeq === 'number' ? { endSeq: pageInfo.endSeq } : {}),
+    ...(typeof pageInfo.targetSeq === 'number' ? { targetSeq: pageInfo.targetSeq } : {}),
     nextCursor: pageInfo.nextCursor,
     newerCursor: typeof newerCursor === 'string' ? newerCursor : null,
     partial: {
       older: partialRecord.older,
       newer: partialRecord.newer,
     },
+    ...(typeof pageInfo.hasOlder === 'boolean' ? { hasOlder: pageInfo.hasOlder } : {}),
+    ...(typeof pageInfo.hasNewer === 'boolean' ? { hasNewer: pageInfo.hasNewer } : {}),
+    ...(pageInfo.reset === true ? { reset: true } : {}),
   };
 }
 
@@ -175,7 +225,7 @@ async function requestSessionHistoryPage(
   const body = await response.json();
   const data = body?.data ?? body;
   const messages: NormalizedMessage[] = Array.isArray(data.messages) ? data.messages : [];
-  const pageInfo = readTurnHistoryPageInfo(data.pageInfo);
+  const pageInfo = readHistoryPageInfo(data.pageInfo);
 
   // The server sends the session's whole side-question list on every page
   // (not just the page's own rows), so the store is replaced here rather
@@ -728,6 +778,174 @@ async function refreshLatestSlotFromServer(
   return { applied: true, changed: true, deferred: false };
 }
 
+/** How many tail pages a catch-up will walk back before giving up on bridging. */
+const MAX_CURSOR_CATCH_UP_PAGES = 20;
+
+/**
+ * Stitches a caught-up tail onto the held window by coordinate.
+ *
+ * Cursor pages name their boundaries in `rowSeq`, so contiguity is a question
+ * about positions rather than an identity search: the tail must start at or
+ * before the window's `endSeq`. Starting after it means rows are missing, and
+ * the caller keeps its window rather than splicing a hole; legacy rows without
+ * `rowSeq` cannot be placed and are refused the same way.
+ */
+function mergeCaughtUpTail(
+  held: NormalizedMessage[],
+  tailMessages: NormalizedMessage[],
+  windowEndSeq: number | undefined,
+  tailStartSeq: number | undefined,
+): NormalizedMessage[] | null {
+  if (windowEndSeq === undefined || tailStartSeq === undefined) return null;
+  if (tailStartSeq > windowEndSeq) return null;
+  if (held.some((message) => message.rowSeq === undefined)) return null;
+  return [
+    ...held.filter((message) => (message.rowSeq ?? Number.POSITIVE_INFINITY) < tailStartSeq),
+    ...tailMessages,
+  ];
+}
+
+/**
+ * Cursor-mode catch-up for the window that sits at the tail.
+ *
+ * The stored pageInfo pins the read the window was cut from, so rows appended
+ * since then are invisible to a `newer` request; only a cursor-less read sees
+ * them. That fresh tail can start after the window's end when more than one
+ * page landed while the client was away, so the gap is walked back page by
+ * page before merging — a hole is never stitched over.
+ */
+async function refreshCursorSlotFromServer(
+  sessionId: string,
+  slot: SessionSlot,
+  canRequest: CanRequestHistory = () => true,
+): Promise<LatestHistoryRefreshResult> {
+  const pageInfo = slot.turnPageInfo;
+  if (!pageInfo || pageInfo.mode !== 'cursor') {
+    return { applied: false, changed: false, deferred: false };
+  }
+  // A middle window is not the tail. Pulling the tail would leave the rows
+  // between them unloaded, so a middle window catches up forward through
+  // `newer` when the reader asks for it.
+  if (pageInfo.newerCursor) {
+    return { applied: true, changed: false, deferred: false };
+  }
+  if (!canRequest()) {
+    return { applied: false, changed: false, deferred: true };
+  }
+
+  const requestOptions: SessionMessagesRequestOptions = {
+    pageMode: 'cursor',
+    ...(slot.turnPageByteBudget === undefined ? {} : { byteBudget: slot.turnPageByteBudget }),
+  };
+  const tail = await requestSessionHistoryPage(sessionId, requestOptions);
+  let tailInfo = tail.pageInfo;
+  if (!tailInfo || tailInfo.mode !== 'cursor') {
+    return { applied: false, changed: false, deferred: false };
+  }
+
+  const previousServerMessages = slot.serverMessages;
+  let changed = false;
+  if (
+    tail.tokenUsage !== undefined
+    && !hasEquivalentTokenUsage(tail.tokenUsage, slot.tokenUsage)
+  ) {
+    slot.tokenUsage = tail.tokenUsage;
+    changed = true;
+  }
+
+  const replaceWithTail = (messages: NormalizedMessage[], info: TurnHistoryPageInfo, total: number) => {
+    slot.serverMessages = carrySegmentIdentitiesIntoServerMessages(
+      messages,
+      previousServerMessages,
+      slot.realtimeMessages,
+    );
+    slot.turnPageInfo = info;
+    slot.total = total;
+    slot.hasMore = Boolean(info.nextCursor);
+    slot.fetchedAt = Date.now();
+    slot.realtimeMessages = pruneRealtimeSupersededByServer(
+      slot.serverMessages,
+      slot.realtimeMessages,
+    );
+    recomputeMergedIfNeeded(slot);
+    return { applied: true, changed: true, deferred: false };
+  };
+
+  // A different lineage means the transcript was rewritten or forked under the
+  // window; nothing held can be stitched onto it.
+  if (tailInfo.lineage && pageInfo.lineage && tailInfo.lineage !== pageInfo.lineage) {
+    return replaceWithTail(tail.messages, tailInfo, tail.total);
+  }
+
+  if (tailInfo.headVersion && tailInfo.headVersion === pageInfo.headVersion) {
+    return { applied: true, changed, deferred: false };
+  }
+
+  let tailMessages = tail.messages;
+  const windowEndSeq = pageInfo.endSeq;
+  for (
+    let pages = 0;
+    windowEndSeq !== undefined
+    && tailInfo.startSeq !== undefined
+    && tailInfo.startSeq > windowEndSeq;
+    pages += 1
+  ) {
+    if (pages >= MAX_CURSOR_CATCH_UP_PAGES || !tailInfo.nextCursor || !canRequest()) {
+      // The gap is wider than this catch-up will walk, or the reader moved on:
+      // keep the contiguous window instead of splicing missing rows out.
+      return {
+        applied: false,
+        changed,
+        deferred: !canRequest(),
+      };
+    }
+    const older = await requestSessionHistoryPage(sessionId, {
+      ...requestOptions,
+      cursor: tailInfo.nextCursor,
+    });
+    if (!older.pageInfo) {
+      return { applied: false, changed, deferred: false };
+    }
+    if (older.pageInfo.reset) {
+      // The transcript changed mid-walk, so the pages gathered so far describe
+      // a read that no longer exists. The reset page is authoritative.
+      return replaceWithTail(older.messages, older.pageInfo, older.total);
+    }
+    tailMessages = [...older.messages, ...tailMessages];
+    tailInfo = { ...older.pageInfo, newerCursor: tailInfo.newerCursor };
+  }
+
+  const mergedMessages = mergeCaughtUpTail(
+    previousServerMessages,
+    tailMessages,
+    windowEndSeq,
+    tailInfo.startSeq,
+  );
+  if (!mergedMessages) {
+    // The walk stopped without touching the window (a boundary row was folded
+    // away). Refusing to stitch keeps loaded rows contiguous.
+    return { applied: false, changed, deferred: false };
+  }
+
+  slot.serverMessages = carrySegmentIdentitiesIntoServerMessages(
+    mergedMessages,
+    previousServerMessages,
+    slot.realtimeMessages,
+  );
+  slot.turnPageInfo = tailInfo;
+  // The fresh read is authoritative: a truncation shrinks the total, an append
+  // grows it, and the held window has just been reconciled against it.
+  slot.total = tail.total;
+  slot.hasMore = Boolean(tailInfo.nextCursor);
+  slot.fetchedAt = Date.now();
+  slot.realtimeMessages = pruneRealtimeSupersededByServer(
+    slot.serverMessages,
+    slot.realtimeMessages,
+  );
+  recomputeMergedIfNeeded(slot);
+  return { applied: true, changed: true, deferred: false };
+}
+
 // ─── Stale threshold ─────────────────────────────────────────────────────────
 
 const STALE_THRESHOLD_MS = 30_000;
@@ -736,8 +954,18 @@ const MAX_REALTIME_MESSAGES = 500;
 
 // ─── Hook ────────────────────────────────────────────────────────────────────
 
-export function useSessionStore() {
+export function useSessionStore(
+  options: { mode?: SessionStoreMode } = {},
+) {
   const storeRef = useRef(new Map<string, SessionSlot>());
+  // Resolved once per store instance: the mode is a diagnostic switch read at
+  // startup, and re-reading it per render would let one session change contract
+  // in the middle of a page sequence.
+  const pagedModeRef = useRef<SessionStoreMode | null>(null);
+  if (pagedModeRef.current === null) {
+    pagedModeRef.current = options.mode ?? resolveSessionStoreMode();
+  }
+  const pagedMode = pagedModeRef.current;
   // Allocates a new stable projected identity for each streaming cycle in a channel.
   const streamingSegmentSequenceRef = useRef(new Map<string, number>());
   const activeSessionIdRef = useRef<string | null>(null);
@@ -792,8 +1020,15 @@ export function useSessionStore() {
         return null;
       }
 
+      // Callers ask for "a paged history" by naming the legacy contract; which
+      // contract that means is this store's decision, so the switch has one
+      // owner. An explicit `cursor` request is already the new contract.
+      const pageMode = requestOptions.pageMode === 'turns'
+        ? pagedMode
+        : requestOptions.pageMode;
+
       try {
-        const data = await requestSessionHistoryPage(sessionId, requestOptions);
+        const data = await requestSessionHistoryPage(sessionId, { ...requestOptions, pageMode });
         slot.serverMessages = carrySegmentIdentitiesIntoServerMessages(
           data.messages,
           slot.serverMessages,
@@ -801,8 +1036,12 @@ export function useSessionStore() {
         );
         slot.total = data.total;
         slot.hasMore = data.hasMore;
-        slot.offset = (requestOptions.offset ?? 0) + data.messages.length;
-        slot.turnPageInfo = requestOptions.pageMode === 'turns' && data.pageInfo
+        // A cursor page has no row offset, and writing one would mix the two
+        // paging contracts on the same slot.
+        if (pageMode !== 'cursor') {
+          slot.offset = (requestOptions.offset ?? 0) + data.messages.length;
+        }
+        slot.turnPageInfo = (pageMode === 'turns' || pageMode === 'cursor') && data.pageInfo
           ? data.pageInfo
           : null;
         slot.turnPageByteBudget = slot.turnPageInfo ? requestOptions.byteBudget : undefined;
@@ -826,7 +1065,7 @@ export function useSessionStore() {
         return slot;
       }
     });
-  }, [getSlot, notify]);
+  }, [getSlot, notify, pagedMode]);
 
   /**
    * Load older (paginated) messages and prepend to serverMessages.
@@ -846,6 +1085,58 @@ export function useSessionStore() {
       if (!slot.hasMore || !canRequest()) return { slot, prependedCount };
 
       try {
+        const cursorPageInfo = slot.turnPageInfo;
+        if (cursorPageInfo?.mode === 'cursor') {
+          if (!cursorPageInfo.nextCursor) {
+            slot.hasMore = false;
+            return { slot, prependedCount };
+          }
+          const cursorRequestOptions: SessionMessagesRequestOptions = {
+            pageMode: 'cursor',
+            ...(slot.turnPageByteBudget === undefined
+              ? {}
+              : { byteBudget: slot.turnPageByteBudget }),
+          };
+          const data = await requestSessionHistoryPage(sessionId, {
+            ...cursorRequestOptions,
+            cursor: cursorPageInfo.nextCursor,
+          });
+
+          if (data.pageInfo?.reset) {
+            // The cursor named rows the transcript no longer has. The server
+            // already answered with a fresh tail, so the window is replaced
+            // rather than stitched.
+            slot.serverMessages = carrySegmentIdentitiesIntoServerMessages(
+              data.messages,
+              slot.serverMessages,
+              slot.realtimeMessages,
+            );
+            slot.turnPageInfo = data.pageInfo;
+            slot.total = data.total;
+          } else {
+            const olderMerge = mergeOlderServerPage(slot.serverMessages, data.messages);
+            slot.serverMessages = olderMerge.messages;
+            slot.turnPageInfo = data.pageInfo
+              ? { ...data.pageInfo, newerCursor: cursorPageInfo.newerCursor }
+              : null;
+            slot.total = Math.max(slot.total, data.total);
+            prependedCount = olderMerge.prependedCount;
+          }
+
+          slot.hasMore = Boolean(slot.turnPageInfo?.nextCursor);
+          slot.fetchedAt = Date.now();
+          slot.realtimeMessages = pruneRealtimeSupersededByServer(
+            slot.serverMessages,
+            slot.realtimeMessages,
+          );
+          if (data.tokenUsage !== undefined) {
+            slot.tokenUsage = data.tokenUsage;
+          }
+          recomputeMergedIfNeeded(slot);
+          notify(sessionId);
+          return { slot, prependedCount };
+        }
+
         if (slot.turnPageInfo) {
           const cursor = slot.turnPageInfo.nextCursor;
           const newerCursor = slot.turnPageInfo.newerCursor;
@@ -971,6 +1262,59 @@ export function useSessionStore() {
   ) => {
     const slot = getSlot(sessionId);
     return enqueueHistoryMutation(slot, async () => {
+      const cursorPageInfo = slot.turnPageInfo;
+      if (cursorPageInfo?.mode === 'cursor') {
+        const canRequest = opts.canRequest ?? (() => true);
+        if (!cursorPageInfo.newerCursor || !canRequest()) return { slot, appendedCount: 0 };
+
+        const cursorRequestOptions: SessionMessagesRequestOptions = {
+          pageMode: 'cursor',
+          ...(slot.turnPageByteBudget === undefined
+            ? {}
+            : { byteBudget: slot.turnPageByteBudget }),
+        };
+        const data = await requestSessionHistoryPage(sessionId, {
+          ...cursorRequestOptions,
+          cursor: cursorPageInfo.newerCursor,
+        });
+
+        if (data.pageInfo?.reset) {
+          // Same rule as the older direction: a stale cursor is answered with a
+          // fresh tail, which replaces the window instead of being appended to.
+          slot.serverMessages = carrySegmentIdentitiesIntoServerMessages(
+            data.messages,
+            slot.serverMessages,
+            slot.realtimeMessages,
+          );
+          slot.turnPageInfo = data.pageInfo;
+          slot.total = data.total;
+          slot.hasMore = Boolean(data.pageInfo.nextCursor);
+          slot.fetchedAt = Date.now();
+          slot.realtimeMessages = pruneRealtimeSupersededByServer(
+            slot.serverMessages,
+            slot.realtimeMessages,
+          );
+          if (data.tokenUsage !== undefined) slot.tokenUsage = data.tokenUsage;
+          recomputeMergedIfNeeded(slot);
+          notify(sessionId);
+          return { slot, appendedCount: 0 };
+        }
+
+        const overlapLength = findLatestPageOverlapLength(slot.serverMessages, data.messages);
+        const appendedMessages = data.messages.slice(overlapLength);
+        slot.serverMessages = [...slot.serverMessages, ...appendedMessages];
+        slot.turnPageInfo = data.pageInfo
+          ? { ...data.pageInfo, nextCursor: cursorPageInfo.nextCursor }
+          : null;
+        slot.hasMore = Boolean(cursorPageInfo.nextCursor);
+        slot.total = Math.max(slot.total, data.total);
+        slot.fetchedAt = Date.now();
+        if (data.tokenUsage !== undefined) slot.tokenUsage = data.tokenUsage;
+        recomputeMergedIfNeeded(slot);
+        notify(sessionId);
+        return { slot, appendedCount: appendedMessages.length };
+      }
+
       const cursor = slot.turnPageInfo?.newerCursor;
       const canRequest = opts.canRequest ?? (() => true);
       if (!cursor || !canRequest()) return { slot, appendedCount: 0 };
@@ -1136,12 +1480,14 @@ export function useSessionStore() {
 
     return enqueueHistoryMutation(slot, async () => {
       try {
-        const result = await refreshLatestSlotFromServer(
-          sessionId,
-          slot,
-          opts.limit ?? SESSION_MESSAGES_PAGE_SIZE,
-          opts.canRequest,
-        );
+        const result = slot.turnPageInfo?.mode === 'cursor'
+          ? await refreshCursorSlotFromServer(sessionId, slot, opts.canRequest)
+          : await refreshLatestSlotFromServer(
+              sessionId,
+              slot,
+              opts.limit ?? SESSION_MESSAGES_PAGE_SIZE,
+              opts.canRequest,
+            );
         if (result.changed) notify(sessionId);
         return { slot, ...result };
       } catch (error) {

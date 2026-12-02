@@ -55,7 +55,8 @@
     "sections": {
       "appearance": "Darstellung",
       "toolDisplay": "Werkzeuganzeige",
-      "inputSettings": "Eingabeeinstellungen"
+      "inputSettings": "Eingabeeinstellungen",
+      "experimental": "Experimentell"
     },
     "tabs": {
       "settings": "Schnelleinstellungen",
@@ -100,6 +101,12 @@
         "custom": "Benutzerdefiniert"
       },
       "insertTitle": "{{command}} in den Chat einfügen"
+    },
+    "experimental": {
+      "cursorPaging": {
+        "label": "Cursor-Paginierung (experimentell)",
+        "description": "Lange Unterhaltungen mit dem neuen Paginierungsprotokoll laden. Beim Umschalten wird die Seite neu geladen."
+      }
     }
   },
   "terminalShortcuts": {

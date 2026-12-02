@@ -70,7 +70,8 @@
     "sections": {
       "appearance": "Görünüm",
       "toolDisplay": "Araç Gösterimi",
-      "inputSettings": "Girdi Ayarları"
+      "inputSettings": "Girdi Ayarları",
+      "experimental": "Deneysel"
     },
     "tabs": {
       "settings": "Hızlı Ayarlar",
@@ -116,6 +117,12 @@
         "custom": "Özel"
       },
       "insertTitle": "{{command}} komutunu sohbete ekle"
+    },
+    "experimental": {
+      "cursorPaging": {
+        "label": "İmleç tabanlı sayfalama (deneysel)",
+        "description": "Uzun sohbetleri yeni sayfalama protokolüyle yükler. Açıp kapatmak sayfayı yeniden yükler."
+      }
     }
   },
   "terminalShortcuts": {

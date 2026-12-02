@@ -7,7 +7,11 @@ type SettingsToggleProps = {
   disabled?: boolean;
 };
 
-/** Used by the settings module's appearance, chat, browser-use, tasks and voice tabs to render a boolean setting switch. */
+/**
+ * Boolean setting switch. Used by the settings dialog's appearance, chat,
+ * browser-use, tasks and voice tabs, and by the quick settings drawer's
+ * experimental row.
+ */
 export default function SettingsToggle({ checked, onChange, ariaLabel, disabled }: SettingsToggleProps) {
   return (
     <button

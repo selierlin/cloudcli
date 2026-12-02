@@ -8,12 +8,16 @@ import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
-import { paginateHistoryByTurn } from '@/modules/providers/services/turn-history-pagination.service.js';
+import {
+  paginateHistoryByCursor,
+  paginateHistoryByTurn,
+} from '@/modules/providers/services/turn-history-pagination.service.js';
 import type {
   BackgroundTaskSummary,
   ClearedContextSegment,
   FetchHistoryOptions,
   FetchHistoryResult,
+  HistoryRow,
   LLMProvider,
   NormalizedMessage,
   SessionOutlineItem,
@@ -1042,7 +1046,7 @@ export const sessionsService = {
     const projectPath = session.project_path ?? '';
     const requestedLimit = options.limit ?? null;
     const requestedOffset = options.offset ?? 0;
-    const usesTurnPagination = options.pageMode === 'turns';
+    const usesPagedHistory = options.pageMode === 'turns' || options.pageMode === 'cursor';
 
     // A session whose context was cleared reads as one conversation: every
     // earlier part, each closed by its marker, then whatever has run since.
@@ -1050,8 +1054,21 @@ export const sessionsService = {
     let result: FetchHistoryResult;
     if (clearedSegments.length > 0) {
       const messages: NormalizedMessage[] = [];
+      // Each segment is numbered from 0 by its own reader, so shift it past the
+      // segments before it. Copying rather than renumbering in place matters:
+      // the current segment's rows come from the history cache, which other
+      // requests read too.
+      let nextRowSeq = 0;
+      const appendRows = (rows: NormalizedMessage[]) => {
+        for (const [index, row] of rows.entries()) {
+          const ownRowSeq = (row as HistoryRow).rowSeq;
+          const rowSeq = nextRowSeq + (typeof ownRowSeq === 'number' ? ownRowSeq : index);
+          messages.push({ ...row, rowSeq });
+          nextRowSeq = rowSeq + 1;
+        }
+      };
       for (const segment of clearedSegments) {
-        messages.push(...await readClearedContextSegment(sessionId, provider, projectPath, segment));
+        appendRows(await readClearedContextSegment(sessionId, provider, projectPath, segment));
       }
 
       // Nothing has run since the last clear until the next run announces its
@@ -1060,7 +1077,7 @@ export const sessionsService = {
       let tokenUsage: unknown = null;
       if (session.provider_session_id) {
         const current = await readCurrentContextHistory(session, null, 0);
-        messages.push(...current.messages);
+        appendRows(current.messages);
         tokenUsage = current.tokenUsage;
       }
 
@@ -1068,8 +1085,8 @@ export const sessionsService = {
       // whole conversation rather than a slice of it.
       const { page, hasMore } = sliceTailPage(
         messages,
-        usesTurnPagination ? null : requestedLimit,
-        usesTurnPagination ? 0 : Math.max(0, requestedOffset),
+        usesPagedHistory ? null : requestedLimit,
+        usesPagedHistory ? 0 : Math.max(0, requestedOffset),
       );
       result = {
         messages: page,
@@ -1082,13 +1099,14 @@ export const sessionsService = {
     } else {
       result = await readCurrentContextHistory(
         session,
-        usesTurnPagination ? null : requestedLimit,
-        usesTurnPagination ? 0 : requestedOffset,
+        usesPagedHistory ? null : requestedLimit,
+        usesPagedHistory ? 0 : requestedOffset,
       );
     }
 
-    if (usesTurnPagination) {
-      result = paginateHistoryByTurn({
+    if (usesPagedHistory) {
+      const paginate = options.pageMode === 'cursor' ? paginateHistoryByCursor : paginateHistoryByTurn;
+      result = paginate({
         sessionId,
         history: result,
         byteBudget: options.byteBudget ?? 256 * 1024,

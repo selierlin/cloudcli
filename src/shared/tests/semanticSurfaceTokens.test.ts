@@ -34,7 +34,7 @@ const EXPECTED_LIGHT_SURFACE_WHITES: Record<string, number> = {
   // Symbols: white here *is* the meaning — a knob gliding on a coloured track,
   // a crosshair dot, a kbd badge on a dark fill, a control on top of an image.
   // A theme must not tint these, so the frozen extreme is exactly right.
-  'src/modules/settings/SettingsToggle.tsx': 1,
+  'src/shared/ui/SettingsToggle.tsx': 1,
   'src/shared/ui/DarkModeToggle.tsx': 1,
   'src/modules/plugins/PluginSettingsTab.tsx': 1, // the `after:` pseudo-element knob
   'src/modules/browser-use/BrowserUsePanel.tsx': 1,

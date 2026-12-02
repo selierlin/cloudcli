@@ -1,21 +1,24 @@
 import {
   Braces,
   CaseSensitive,
+  FlaskConical,
   Palette,
   SunMoon,
   Type,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { Select, ThemeModeSelector } from '@/shared/ui';
-import { SETTING_ROW_CLASS } from '@/shared/constants';
+import { Select, SettingsToggle, ThemeModeSelector } from '@/shared/ui';
+import { SETTING_ROW_CLASS, SESSION_STORE_MODE_STORAGE_KEY } from '@/shared/constants';
 import { useAutoHideScrollbar } from '@/shared/hooks/useAutoHideScrollbar';
 import { useThemeOptions } from '@/shared/hooks/useThemeOptions';
 import {
   CODE_FONT_FAMILY_OPTIONS,
   CODE_FONT_SIZE_OPTIONS,
   FONT_FAMILY_OPTIONS,
+  resolveSessionStoreMode,
   UI_FONT_SIZE_OPTIONS,
 } from '@/shared/utils';
 import type { ChatMessage, CodeFontFamilyId, FontFamilyId, LLMProvider, Project } from '@/shared/types';
@@ -96,6 +99,21 @@ export default function QuickSettingsContent({
   // plain select here.
   const { options, selectedId, setThemeId } = useThemeOptions();
   const autoHideScrollbarRef = useAutoHideScrollbar();
+  const [cursorPaging, setCursorPaging] = useState(() => resolveSessionStoreMode() === 'cursor');
+
+  // The store resolves the contract once per instance, so the switch cannot take
+  // effect in place: persist the pick, then reload so the session is re-fetched
+  // through it. The same path works on mobile, where there is no console.
+  const handleCursorPagingChange = (enabled: boolean) => {
+    try {
+      window.localStorage.setItem(SESSION_STORE_MODE_STORAGE_KEY, enabled ? 'cursor' : 'turns');
+    } catch {
+      // Storage unavailable: the choice cannot persist, so leave the page as-is.
+      return;
+    }
+    setCursorPaging(enabled);
+    window.location.reload();
+  };
 
   return (
     <div ref={autoHideScrollbarRef} className="flex-1 space-y-6 overflow-y-auto overflow-x-hidden bg-background p-4">
@@ -151,6 +169,25 @@ export default function QuickSettingsContent({
         >
           {CODE_FONT_FAMILY_OPTIONS.map((option) => <option key={option.id} value={option.id}>{t(`appearanceSettings.fontSettings.codeFontFamilyOptions.${option.id}`)}</option>)}
         </SelectRow>
+      </QuickSettingsSection>
+
+      <QuickSettingsSection title={t('quickSettings.sections.experimental')}>
+        <div className={SETTING_ROW_CLASS}>
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5 pr-3">
+            <span className="flex items-center gap-2 text-sm text-foreground">
+              <FlaskConical className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
+              {t('quickSettings.experimental.cursorPaging.label')}
+            </span>
+            <span className="text-xs text-muted-foreground">
+              {t('quickSettings.experimental.cursorPaging.description')}
+            </span>
+          </span>
+          <SettingsToggle
+            checked={cursorPaging}
+            onChange={handleCursorPagingChange}
+            ariaLabel={t('quickSettings.experimental.cursorPaging.label')}
+          />
+        </div>
       </QuickSettingsSection>
 
       <QuickSettingsExportSection

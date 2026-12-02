@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 
-import { Select, ThemeModeSelector } from '@/shared/ui';
+import { Select, SettingsToggle, ThemeModeSelector } from '@/shared/ui';
 import { useUiPreferences, useSetUiPreference } from '@/shared/context/UiPreferencesContext';
 import {
   CODE_FONT_FAMILY_OPTIONS,
@@ -16,7 +16,6 @@ import { useChatFontSettings } from '@/modules/quick-settings-panel';
 import SettingsCard from '@/modules/settings/SettingsCard';
 import SettingsRow from '@/modules/settings/SettingsRow';
 import SettingsSection from '@/modules/settings/SettingsSection';
-import SettingsToggle from '@/modules/settings/SettingsToggle';
 import ThemeSelector from '@/modules/settings/ThemeSelector';
 import TokenPreviewSection from '@/modules/settings/TokenPreviewSection';
 import UserThemesSection from '@/modules/settings/UserThemesSection';

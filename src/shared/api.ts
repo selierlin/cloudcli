@@ -194,14 +194,17 @@ export const sessionMessagesUrl = (
   }: SessionMessagesRequestOptions = {},
 ): string => {
   const base = `/api/providers/sessions/${encodeURIComponent(sessionId)}/messages`;
-  if (pageMode === 'turns') {
+  if (pageMode === 'turns' || pageMode === 'cursor') {
     return `${base}${query({
       pageMode,
       byteBudget,
       cursor,
+      seekSeq: seek?.seq,
       seekTimestamp: seek?.timestamp,
       seekSnippet: seek?.snippet,
       seekAnchorId: seek?.transcriptAnchorId,
+      seekBeforeTurns: seek?.beforeTurns,
+      seekAfterTurns: seek?.afterTurns,
     })}`;
   }
   return limit === null || limit === undefined

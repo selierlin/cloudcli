@@ -5,7 +5,7 @@ import React from 'react';
 import { beforeEach, test, vi } from 'vitest';
 
 import QuickSettingsContent from '@/modules/quick-settings-panel/QuickSettingsContent';
-import { BUILTIN_THEMES } from '@/shared/constants';
+import { BUILTIN_THEMES, SESSION_STORE_MODE_STORAGE_KEY } from '@/shared/constants';
 import { ThemeProvider } from '@/shared/context/ThemeContext';
 import type { LLMProvider } from '@/shared/types';
 import { readUserPreference, resetUserPreferences, writeUserPreference } from '@/shared/userSettings';
@@ -135,4 +135,33 @@ test('choosing the default from the drawer clears the overlay', () => {
 
   assert.equal(readUserPreference('themeId', null), null);
   assert.equal(document.documentElement.dataset.theme, 'cc-light');
+});
+
+/**
+ * The drawer is the only way to reach the cursor paging experiment on a phone,
+ * where there is no console to set the key in. What the test pins is the pair
+ * the chat store later reads: the switch's initial position and the literal it
+ * writes for each side, since the store resolves the contract once per instance
+ * and reloads the page to apply the change.
+ */
+test('the experimental switch reads and writes the session paging contract', () => {
+  // jsdom prints a "Not implemented: navigation" error when the switch reloads;
+  // the reload itself is not what is under test, only the stored literal.
+  const { container, unmount } = renderContent();
+  const off = container.querySelector('[role="switch"]');
+  assert.ok(off, 'the experimental section renders a switch');
+  assert.equal(off.getAttribute('aria-checked'), 'false', 'turns is the default contract');
+
+  fireEvent.click(off);
+  assert.equal(localStorage.getItem(SESSION_STORE_MODE_STORAGE_KEY), 'cursor');
+  unmount();
+
+  // A reload re-mounts the drawer and reads the persisted pick back into the switch.
+  const reloaded = renderContent();
+  const on = reloaded.container.querySelector('[role="switch"]');
+  assert.ok(on);
+  assert.equal(on.getAttribute('aria-checked'), 'true');
+
+  fireEvent.click(on);
+  assert.equal(localStorage.getItem(SESSION_STORE_MODE_STORAGE_KEY), 'turns');
 });

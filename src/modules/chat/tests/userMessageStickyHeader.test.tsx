@@ -1,19 +1,43 @@
 import { fireEvent, render } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import UserMessageStickyHeader from "@/modules/chat/transcript/UserMessageStickyHeader";
 
-const renderHeader = (anchorTexts: Map<string, string>) => {
+/** The band's landings hold the viewport until they measure the row centred. */
+let frames: FrameRequestCallback[] = [];
+
+const flushFrames = (count = 6): void => {
+  for (let frame = 0; frame < count; frame += 1) {
+    const pending = frames;
+    frames = [];
+    pending.forEach((callback) => callback(16));
+  }
+};
+
+const renderHeader = (
+  anchorTexts: Map<string, string>,
+  programmaticScrollTopRef: { current: number | null } = { current: null },
+) => {
   const view = render(
     <div className="chat-messages-pane">
-      <UserMessageStickyHeader anchorTexts={anchorTexts} />
+      <UserMessageStickyHeader
+        anchorTexts={anchorTexts}
+        claimJump={() => ({ canContinue: () => true, release: vi.fn() })}
+        programmaticScrollTopRef={programmaticScrollTopRef}
+      />
       <div data-user-anchor="q1">Q1</div>
       <div data-user-anchor="q2">Q2</div>
     </div>,
   );
   const container = view.container.querySelector<HTMLElement>(".chat-messages-pane")!;
-  return { ...view, container };
+  return { ...view, container, programmaticScrollTopRef };
 };
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  frames = [];
+  vi.restoreAllMocks();
+});
 
 const rect = (top: number, bottom: number) => ({ top, bottom } as DOMRect);
 
@@ -193,15 +217,36 @@ describe("user message sticky header", () => {
     expect(queryByText("第一句提问全文内容")).toBeNull();
   });
 
-  it("scrolls back to the user message when clicked", () => {
-    const scrollIntoView = vi.fn();
-    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { writable: true, value: scrollIntoView });
-    const { container, getByText } = renderHeader(new Map([["q1", "第一句提问全文内容"]]));
+  it("lands on the user message when clicked", () => {
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+
+    const programmaticScrollTopRef = { current: null as number | null };
+    const { container, getByText } = renderHeader(
+      new Map([["q1", "第一句提问全文内容"]]),
+      programmaticScrollTopRef,
+    );
     const q1 = container.querySelector<HTMLElement>('[data-user-anchor="q1"]')!;
     const q2 = container.querySelector<HTMLElement>('[data-user-anchor="q2"]')!;
 
-    vi.spyOn(container, "getBoundingClientRect").mockReturnValue(rect(0, 460));
-    vi.spyOn(q1, "getBoundingClientRect").mockReturnValue(rect(-100, -20));
+    // A scrolled pane: q1's row sits 300px into the content, the viewport is at
+    // 1000. Its rect has to follow the offset, or the landing never converges.
+    let scrollTop = 1000;
+    Object.defineProperty(container, "scrollHeight", { configurable: true, value: 3000 });
+    Object.defineProperty(container, "clientHeight", { configurable: true, value: 600 });
+    Object.defineProperty(container, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (next: number) => { scrollTop = next; },
+    });
+    vi.spyOn(container, "getBoundingClientRect").mockReturnValue(rect(0, 600));
+    vi.spyOn(q1, "getBoundingClientRect").mockImplementation(() => {
+      const top = 300 - scrollTop;
+      return { ...rect(top, top + 80), height: 80 } as DOMRect;
+    });
     // Keep q2 deeply scrolled off so it never wins.
     vi.spyOn(q2, "getBoundingClientRect").mockReturnValue(rect(-900, -800));
 
@@ -210,7 +255,11 @@ describe("user message sticky header", () => {
     const headerButton = getByText("第一句提问全文内容").closest("button")!;
     fireEvent.click(headerButton);
 
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
+    // Frame 1 corrects 960px, frame 2 measures the row centred, frame 3 lands.
+    expect(scrollTop).toBe(1000);
+    flushFrames();
+    expect(scrollTop).toBe(40);
+    expect(programmaticScrollTopRef.current).toBe(40);
     expect(q1.classList.contains("search-highlight-flash")).toBe(true);
   });
 

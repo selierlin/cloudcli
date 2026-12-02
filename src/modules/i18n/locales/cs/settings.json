@@ -72,7 +72,8 @@
     "sections": {
       "appearance": "Vzhled",
       "toolDisplay": "Zobrazení nástrojů",
-      "inputSettings": "Nastavení vstupu"
+      "inputSettings": "Nastavení vstupu",
+      "experimental": "Experimentální"
     },
     "darkMode": "Tmavý režim",
     "showRawParameters": "Zobrazit surové parametry",
@@ -86,6 +87,12 @@
       "openPanel": "Otevřít panel nastavení",
       "draggingStatus": "Přetahování...",
       "toggleAndMove": "Kliknutím přepnete, přetažením přesunete"
+    },
+    "experimental": {
+      "cursorPaging": {
+        "label": "Kurzorové stránkování (experimentální)",
+        "description": "Načítat dlouhé konverzace novým stránkovacím protokolem. Zapnutí nebo vypnutí znovu načte stránku."
+      }
     }
   },
   "terminalShortcuts": {

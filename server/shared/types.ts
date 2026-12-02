@@ -962,7 +962,7 @@ export type FetchHistoryOptions = {
   providerSessionId?: string;
   transcriptPath?: string;
   /** Opts into complete-turn, byte-budget pagination while the legacy row mode remains the default. */
-  pageMode?: 'rows' | 'turns';
+  pageMode?: 'rows' | 'turns' | 'cursor';
   /** Approximate maximum serialized bytes returned by one turn page. */
   byteBudget?: number;
   /** Opaque continuation token returned by the previous turn page. */
@@ -973,15 +973,55 @@ export type FetchHistoryOptions = {
 
 /** Identifies one normalized history row without depending on volatile transport ids. */
 export type HistorySeekTarget = {
+  /**
+   * `rowSeq` of the target row, as handed out by a prompt index or `pageInfo`.
+   * The primary locator: it addresses the row directly instead of scanning.
+   */
+  seq?: number;
   transcriptAnchorId?: string;
   timestamp?: string;
   snippet?: string;
+  /**
+   * Whole Turns to include before the target Turn, so the hit row has content
+   * above it and the client can centre it. Omitted or `0` keeps just the
+   * target Turn.
+   */
+  beforeTurns?: number;
+  /**
+   * Whole Turns to include after the target Turn, so the hit row has content
+   * below it. Omitted or `0` stops the page at the target Turn's end.
+   */
+  afterTurns?: number;
 };
 
-/** Snapshot and continuation metadata returned only for complete-turn history pages. */
+/**
+ * Snapshot and continuation metadata for paged history.
+ *
+ * `mode` says which contract produced the page: `turns` rejects a stale cursor
+ * with 409; `cursor` treats it as a normal state and answers with a fresh tail
+ * marked `reset`.
+ */
 export type TurnHistoryPageInfo = {
-  mode: 'turns';
+  mode: 'turns' | 'cursor';
+  /**
+   * Fingerprint of the whole read. Same value as `headVersion`, kept under its
+   * original name for clients that already read it.
+   */
   snapshotVersion: string;
+  /** Fingerprint of the whole read; changes on every append. */
+  headVersion: string;
+  /** Fingerprint of the transcript's first row; changes on a rewrite, not on an append. */
+  lineage: string;
+  /** `rowSeq` of the first row in this page (the reader position, holes included). */
+  startSeq: number;
+  /** `rowSeq` of the first row after this page, or the reader row count at the tail. */
+  endSeq: number;
+  /**
+   * Set when a page was cut around a seek target: the `rowSeq` of the row the
+   * window opened on. It is the nearest surviving row, so a target that was
+   * folded away still resolves to a real position in this page.
+   */
+  targetSeq?: number;
   nextCursor: string | null;
   /** Opaque continuation toward newer Turns; non-null only for a middle history window. */
   newerCursor: string | null;
@@ -991,6 +1031,23 @@ export type TurnHistoryPageInfo = {
     /** The page ends inside a Turn whose newer suffix is not included. */
     newer: boolean;
   };
+  /** `cursor` mode only: an older page exists before this one. */
+  hasOlder?: boolean;
+  /**
+   * `cursor` mode only: rows exist after this page's end.
+   *
+   * Measured against the current read, so it turns true when the transcript
+   * gained rows after this page's cursor was issued — `newerCursor` still only
+   * covers the pinned read, so `hasNewer && !newerCursor` means "refresh the
+   * tail", not "there is a newer cursor to follow".
+   */
+  hasNewer?: boolean;
+  /**
+   * `cursor` mode only: the cursor no longer matched the transcript. This page
+   * is a fresh tail and the client must replace what it has instead of
+   * stitching.
+   */
+  reset?: boolean;
 };
 
 /**
@@ -1007,6 +1064,21 @@ export type FetchHistoryResult = {
   tokenUsage?: unknown;
   pageInfo?: TurnHistoryPageInfo;
 };
+
+/**
+ * One history row as a provider reader emits it, carrying its position in that
+ * reader's output.
+ *
+ * `rowSeq` is numbered **before** `prepareTranscriptMessages` folds checklist
+ * snapshots and attached tool results away, so a page boundary can name a row
+ * that every later request resolves to the same content. Holes are expected:
+ * where a fold removed a row, its number is simply absent.
+ *
+ * Deliberately not `NormalizedMessage.seq`, which numbers live websocket events
+ * for replay; the two sequences belong to different streams and must not be
+ * merged.
+ */
+export type HistoryRow = NormalizedMessage & { rowSeq: number };
 
 /**
  * One user turn's lightweight summary used by the QuickSettings outline panel.

@@ -72,7 +72,8 @@
     "sections": {
       "appearance": "Aparência",
       "toolDisplay": "Exibição de ferramentas",
-      "inputSettings": "Configurações de entrada"
+      "inputSettings": "Configurações de entrada",
+      "experimental": "Experimental"
     },
     "darkMode": "Modo escuro",
     "showRawParameters": "Mostrar parâmetros brutos",
@@ -110,6 +111,12 @@
         "custom": "Personalizados"
       },
       "insertTitle": "Inserir {{command}} no chat"
+    },
+    "experimental": {
+      "cursorPaging": {
+        "label": "Paginação por cursor (experimental)",
+        "description": "Carrega conversas longas com o novo protocolo de paginação. Ativar ou desativar recarrega a página."
+      }
     }
   },
   "terminalShortcuts": {

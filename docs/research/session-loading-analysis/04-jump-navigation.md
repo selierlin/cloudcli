@@ -314,7 +314,7 @@ slot.serverMessages = carrySegmentIdentitiesIntoServerMessages(
 type TimelineLoadedRange = { startSeq: number; endSeq: number };
 type SessionSlot = {
   // ...
-  serverSeqs: number[];             // 与 serverMessages 平行，或直接给每行带上 seq
+  serverSeqs: number[];             // 与 serverMessages 平行，或直接给每行带上 rowSeq
   retainedRanges?: TimelineLoadedRange[];
   loadedRange?: TimelineLoadedRange; // 主连续段
 };
@@ -484,6 +484,20 @@ CloudCLI 的 viewport 适配：
 - 橡皮筋期间（`touchActiveRef.current` 或 `scrollTop < 0`）不要启动 settle，等回弹结束。
 - `behavior: 'smooth'` 在 WKWebView 上的时长与插值不可控，**settle 控制器应使用直接写 `scrollTop` 的方式**，不要依赖 `scrollIntoView` 的平滑动画；可以先 `scrollIntoView({block:'center'})`（无 smooth）快速置位，再 settle 精修。
 - 隐藏 tab 零尺寸 rect：settle 必须在 `isActive` 时运行；`getBoundingClientRect().height === 0` 时跳过而不是判定"已稳定"。
+
+---
+
+### 5.5 首轮落地（2026-12-02）
+
+完整 settle 控制器尚未实现，本轮先修掉三个已复现的跳转失败原因：
+
+1. **非 chat tab 下点击像无操作**：跳转 effect 只在下方的 chat 面板可见时执行，而快速设置抽屉在终端/文件 tab 同样可打开。`QuickSettingsPanelView.handleJumpToMessage` 现在先 `setActiveTab('chat')`，再投递 `__searchTargetTimestamp`。
+2. **手机端面板挡住落点**：移动抽屉宽 320px（视口 390px），落点行在抽屉后面。跳转后移动端 `close()`；桌面 overlay 最宽为视口一半，居中行仍可见，因此保留以便连续浏览大纲。
+3. **平滑滚动途中触发上翻破坏落点**：`scrollIntoView({behavior:'smooth'})` 的动画会经过 `scrollTop < 100`，`handleScroll` 误判为读者要上翻而调用 `loadOlderMessages`；前插页的锚点恢复会重写滚动位置，落点被挤到边缘甚至移出视口。现在命中目标后 `searchScrollActiveRef` 不立即清除，而是保持 `SEARCH_SCROLL_SETTLE_MS=900ms`（期间收到新的跳转则重新计时），`handleScroll` 在 ref 为真时直接返回，不触发翻页与「加载全部」提示；会话切换/整体重置会清掉这个计时器。
+
+4. **跳转后回到底部**：跳转窗口只覆盖命中附近，命中之后的记录在 `newerCursor` 后面。旧实现里「回到底部」按钮只把 `scrollTop` 写到当前窗口底部，看起来像跳到了会话中段。现在按钮先取消跳转的重试/结算计时器，窗口仍有 `newerCursor` 时用一次无 seek 的 `pageMode=turns` 请求换成新尾部窗口，再滚到底交给 follow 循环；请求期间切会话或上滑则放弃落底。
+
+真机验证（390×844，会话 c4dd）：连续跳转两个大纲项，`scrollTop` 采样从 0 单调增长到 3258（旧行为是 1656→1337→359→99 的震荡），落点行 top 352 对可视区中心 379；桌面从终端 tab 跳转自动切到聊天并高亮目标。尾部按钮在 c4dd 上验证：跳到 12-01 13:13 段的大纲项、上滑露出按钮后点击，只发一次 `pageMode=turns` 请求，窗口首行从 13:13 段换成 00:42 段、末行是点击时刻的实时行。剩余缺口（逐帧 settle、迟到高度变化、`data-message-key` 稳定键）仍按 §5.2 执行。
 
 ---
 

@@ -812,6 +812,148 @@ test('turn pagination cursor keeps the original snapshot when a newer turn is ap
   });
 });
 
+test('cursor pagination answers a stale cursor with a fresh tail and reset', async (t) => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    sessionsDb.createAppSession('cursor-page-session', 'claude', workspacePath);
+    sessionsDb.assignProviderSessionId('cursor-page-session', 'claude-native-cursor-page');
+
+    const transcriptMessage = (
+      id: string,
+      role: 'user' | 'assistant',
+      label: string,
+      ordinal: number,
+    ) => ({
+      id,
+      sessionId: 'claude-native-cursor-page',
+      timestamp: new Date(Date.UTC(2026, 8, 16, 10, 0, ordinal)).toISOString(),
+      provider: 'claude' as const,
+      kind: 'text' as const,
+      role,
+      content: `${label}:${'x'.repeat(10_000)}`,
+    });
+    const history = [
+      transcriptMessage('u1', 'user', 'first question', 0),
+      transcriptMessage('a1', 'assistant', 'first answer', 1),
+      transcriptMessage('u2', 'user', 'second question', 2),
+      transcriptMessage('a2', 'assistant', 'second answer', 3),
+      transcriptMessage('u3', 'user', 'third question', 4),
+      transcriptMessage('a3', 'assistant', 'third answer', 5),
+    ];
+
+    mock.method(providerRegistry, 'resolveProvider', (() => ({
+      sessions: {
+        fetchHistory: async () => ({
+          messages: [...history],
+          total: history.length,
+          hasMore: false,
+          offset: 0,
+          limit: null,
+        }),
+      },
+    })) as unknown as typeof providerRegistry.resolveProvider);
+    t.after(() => mock.reset());
+
+    const firstResponse = await fetch(
+      `${baseUrl}/api/providers/sessions/cursor-page-session/messages?pageMode=cursor&byteBudget=25000`,
+    );
+    const firstPayload = await firstResponse.json() as {
+      data: {
+        messages: Array<{ id: string }>;
+        pageInfo: {
+          mode: string;
+          hasOlder: boolean;
+          hasNewer: boolean;
+          reset?: boolean;
+          nextCursor: string | null;
+        };
+      };
+    };
+    assert.equal(firstResponse.status, 200);
+    assert.equal(firstPayload.data.pageInfo.mode, 'cursor');
+    assert.equal(firstPayload.data.pageInfo.hasOlder, true);
+    assert.equal(firstPayload.data.pageInfo.hasNewer, false);
+    assert.equal(firstPayload.data.pageInfo.reset, undefined);
+    assert.ok(firstPayload.data.pageInfo.nextCursor);
+
+    // Rewriting a row before the cursor boundary replaces the transcript the
+    // cursor was cut from. Turn mode answers 409; cursor mode hands back a tail.
+    history[1] = transcriptMessage('a1', 'assistant', 'first answer replaced', 1);
+
+    const staleResponse = await fetch(
+      `${baseUrl}/api/providers/sessions/cursor-page-session/messages?pageMode=cursor&byteBudget=25000&cursor=${encodeURIComponent(firstPayload.data.pageInfo.nextCursor!)}`,
+    );
+    const stalePayload = await staleResponse.json() as typeof firstPayload;
+
+    assert.equal(staleResponse.status, 200);
+    assert.equal(stalePayload.data.pageInfo.reset, true);
+    assert.deepEqual(stalePayload.data.messages.map((message) => message.id), ['u3', 'a3']);
+
+    const invalidResponse = await fetch(
+      `${baseUrl}/api/providers/sessions/cursor-page-session/messages?pageMode=cursor&cursor=not-a-cursor`,
+    );
+    assert.equal(invalidResponse.status, 400);
+  });
+});
+
+test('cursor pagination seeks by rowSeq without a content locator', async (t) => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    sessionsDb.createAppSession('seek-seq-session', 'claude', workspacePath);
+    sessionsDb.assignProviderSessionId('seek-seq-session', 'claude-native-seek-seq');
+
+    const transcriptMessage = (
+      id: string,
+      role: 'user' | 'assistant',
+      label: string,
+      ordinal: number,
+    ) => ({
+      id,
+      sessionId: 'claude-native-seek-seq',
+      timestamp: new Date(Date.UTC(2026, 8, 16, 10, 0, ordinal)).toISOString(),
+      provider: 'claude' as const,
+      kind: 'text' as const,
+      role,
+      content: `${label}:${'x'.repeat(10_000)}`,
+    });
+    const history = [
+      transcriptMessage('u1', 'user', 'first question', 0),
+      transcriptMessage('a1', 'assistant', 'first answer', 1),
+      transcriptMessage('u2', 'user', 'second question', 2),
+      transcriptMessage('a2', 'assistant', 'second answer', 3),
+      transcriptMessage('u3', 'user', 'third question', 4),
+      transcriptMessage('a3', 'assistant', 'third answer', 5),
+    ];
+
+    mock.method(providerRegistry, 'resolveProvider', (() => ({
+      sessions: {
+        fetchHistory: async () => ({
+          messages: [...history],
+          total: history.length,
+          hasMore: false,
+          offset: 0,
+          limit: null,
+        }),
+      },
+    })) as unknown as typeof providerRegistry.resolveProvider);
+    t.after(() => mock.reset());
+
+    const response = await fetch(
+      `${baseUrl}/api/providers/sessions/seek-seq-session/messages?pageMode=cursor&byteBudget=25000&seekSeq=1`,
+    );
+    const payload = await response.json() as {
+      data: { messages: Array<{ id: string }>; pageInfo: { targetSeq?: number } };
+    };
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(payload.data.messages.map((message) => message.id), ['u1', 'a1']);
+    assert.equal(payload.data.pageInfo.targetSeq, 1);
+
+    const invalid = await fetch(
+      `${baseUrl}/api/providers/sessions/seek-seq-session/messages?pageMode=cursor&seekSeq=-1`,
+    );
+    assert.equal(invalid.status, 400);
+  });
+});
+
 test('the custom-only route restricts a provider catalog to its custom models', async () => {
   await withProviderServer(async (baseUrl) => {
     type Catalog = {
@@ -1044,6 +1186,18 @@ test('turn pagination can seek to one bounded middle turn with continuations on 
     assert.equal(newerResponse.status, 200);
     assert.deepEqual(newerPayload.data.messages.map((message) => message.id), ['u3', 'a3']);
     assert.equal(newerPayload.data.pageInfo.newerCursor, null);
+
+    // Asking for whole Turns on each side widens the same seek to content
+    // above and below the hit, which is what lets the client centre it.
+    const wideResponse = await fetch(
+      `${baseUrl}/api/providers/sessions/turn-seek-session/messages?pageMode=turns&byteBudget=100000&seekSeq=3&seekBeforeTurns=1&seekAfterTurns=1`,
+    );
+    const widePayload = await wideResponse.json() as typeof payload;
+    assert.equal(wideResponse.status, 200);
+    assert.deepEqual(
+      widePayload.data.messages.map((message) => message.id),
+      ['u1', 'a1', 'u2', 'a2', 'u3', 'a3'],
+    );
   });
 });
 
@@ -1267,6 +1421,10 @@ test('turn pagination returns page metadata before a new session has provider hi
         pageInfo: {
           mode: string;
           snapshotVersion: string;
+          headVersion: string;
+          lineage: string;
+          startSeq: number;
+          endSeq: number;
           nextCursor: string | null;
           newerCursor: string | null;
           partial: { older: boolean; newer: boolean };
@@ -1278,7 +1436,12 @@ test('turn pagination returns page metadata before a new session has provider hi
     assert.deepEqual(payload.data.messages, []);
     assert.deepEqual(payload.data.pageInfo, {
       mode: 'turns',
+      // The empty read and an empty first row both hash to the empty digest.
       snapshotVersion: '47DEQpj8HBSa-_TImW-5JC',
+      headVersion: '47DEQpj8HBSa-_TImW-5JC',
+      lineage: '47DEQpj8HBSa-_TImW-5JC',
+      startSeq: 0,
+      endSeq: 0,
       nextCursor: null,
       newerCursor: null,
       partial: { older: false, newer: false },
@@ -1331,7 +1494,7 @@ test('turn pagination rejects a fabricated newer cursor at the snapshot tail', a
     const payload = await response.json() as {
       data: {
         total: number;
-        pageInfo: { snapshotVersion: string };
+        pageInfo: { snapshotVersion: string; lineage: string; endSeq: number };
       };
     };
     assert.equal(response.status, 200);
@@ -1340,12 +1503,13 @@ test('turn pagination rejects a fabricated newer cursor at the snapshot tail', a
     // client that fabricates one at the tail boundary used to crash pagination
     // with an out-of-bounds read; it must be rejected as an invalid cursor.
     const fabricatedCursor = Buffer.from(JSON.stringify({
-      version: 1,
+      v: 2,
       sessionId: 'fabricated-cursor-session',
-      snapshotTotal: payload.data.total,
-      snapshotVersion: payload.data.pageInfo.snapshotVersion,
       direction: 'newer',
-      boundary: payload.data.total,
+      rowSeq: payload.data.pageInfo.endSeq,
+      n: payload.data.pageInfo.endSeq,
+      lineage: payload.data.pageInfo.lineage,
+      prefixHash: 'fabricated',
     }), 'utf8').toString('base64url');
 
     const rejected = await fetch(

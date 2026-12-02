@@ -1,4 +1,4 @@
-import type { AnyRecord, NormalizedMessage } from '@/shared/types.js';
+import type { AnyRecord, HistoryRow, NormalizedMessage } from '@/shared/types.js';
 import { readObjectRecord } from '@/shared/utils.js';
 
 /**
@@ -360,6 +360,27 @@ function capToolResult(message: NormalizedMessage): void {
 //----------------- TRANSCRIPT PASS ------------
 
 /**
+ * Numbers each row with its position in the reader's output.
+ *
+ * History readers call this before `prepareTranscriptMessages`, because that
+ * pass folds rows away and would otherwise shift every row after a fold. The
+ * number therefore survives re-reads: for the same prefix of the transcript,
+ * the same content keeps the same `rowSeq`.
+ *
+ * Used by the Claude and Codex session readers; other providers' readers do not
+ * fold rows yet and are numbered when their cursor support lands.
+ *
+ * Mutates and returns the given array; callers own it.
+ */
+export function assignRowSequence(messages: NormalizedMessage[]): HistoryRow[] {
+  const rows = messages as HistoryRow[];
+  rows.forEach((row, index) => {
+    row.rowSeq = index;
+  });
+  return rows;
+}
+
+/**
  * Turns one loaded history into exactly the rows the transcript draws.
  *
  * Three things happen here:
@@ -380,9 +401,11 @@ function capToolResult(message: NormalizedMessage): void {
  * 4. Tool output is capped, so one `Read` of an image cannot cost the session
  *    a megabyte of memory for content nothing renders.
  *
- * Mutates and returns the given array; callers own it.
+ * Mutates and returns the given array; callers own it. Generic in the row type
+ * so rows that carry extra bookkeeping (a history row's `rowSeq`) keep it
+ * through the fold.
  */
-export function prepareTranscriptMessages(messages: NormalizedMessage[]): NormalizedMessage[] {
+export function prepareTranscriptMessages<T extends NormalizedMessage>(messages: T[]): T[] {
   const checklist = new ChecklistState();
 
   for (const message of messages) {

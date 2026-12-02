@@ -55,7 +55,8 @@
     "sections": {
       "appearance": "Aspetto",
       "toolDisplay": "Visualizzazione strumenti",
-      "inputSettings": "Impostazioni input"
+      "inputSettings": "Impostazioni input",
+      "experimental": "Sperimentale"
     },
     "tabs": {
       "settings": "Impostazioni rapide",
@@ -100,6 +101,12 @@
         "custom": "Personalizzati"
       },
       "insertTitle": "Inserisci {{command}} nella chat"
+    },
+    "experimental": {
+      "cursorPaging": {
+        "label": "Paginazione a cursore (sperimentale)",
+        "description": "Carica le conversazioni lunghe con il nuovo protocollo di paginazione. Attivarlo o disattivarlo ricarica la pagina."
+      }
     }
   },
   "terminalShortcuts": {
