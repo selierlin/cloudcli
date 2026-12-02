@@ -97,10 +97,10 @@ const formatHitPercent = (hitTokens: number, promptTokens: number) => {
 };
 
 /**
- * Rendered by chat's ChatComposer under the input: the session's context
- * occupancy, its cache-hit rate and a way into the full breakdown. It stays a
- * line of quiet text because the number is read in passing; clicking it opens
- * the same details a dedicated button used to hide behind one more click.
+ * Rendered by chat's ChatComposer in the footer's tool cluster: the session's
+ * context occupancy, its cache-hit rate and a way into the full breakdown. It
+ * stays a compact reading because the number is read in passing; clicking it
+ * opens the same details a dedicated button used to hide behind one more click.
  */
 function TokenStatsLine({ usage, provider, onShowDetails }: TokenStatsLineProps) {
   const { t } = useTranslation();
@@ -129,7 +129,7 @@ function TokenStatsLine({ usage, provider, onShowDetails }: TokenStatsLineProps)
       onClick={onShowDetails}
       title={t('chat:misc.tokensUsed', { count: usedTokens })}
       aria-label={t('chat:misc.showTokenUsage')}
-      className="chat-token-stats flex w-full min-w-0 items-center justify-center gap-1.5 rounded-md px-1 py-0.5 text-[11px] leading-tight text-muted-foreground/80 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="chat-token-stats inline-flex h-8 min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-lg border border-border/70 bg-background/70 px-2 text-[11px] leading-none text-muted-foreground shadow-sm transition-colors hover:border-primary/25 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
     >
       <span className="shrink-0 tabular-nums">
         {formatTokenCount(usedTokens)}

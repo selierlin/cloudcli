@@ -16,6 +16,7 @@ import { PaperclipIcon, MessageSquareIcon, Loader2, ArrowUpIcon, PencilIcon, Era
 import { useVoiceInput } from '@/modules/chat/hooks/useVoiceInput';
 import { useVoiceAvailable } from '@/modules/chat/hooks/useVoiceAvailable';
 import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
+import { isCapacitorNativeShell } from '@/shared/utils';
 import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, ComposerAttachmentUpload, PendingSteer, QueuedDraft, QuickReply, ScheduledMessage, SlashCommand,SessionActivity,PendingPermissionRequest,PermissionMode,ProviderModelOption, LLMProvider } from '@/shared/types';
 import {
   PromptInput,
@@ -336,6 +337,10 @@ export default function ChatComposer({
   const hasPendingPermissions = pendingPermissionRequests.length > 0;
   const hasActivityIndicator = Boolean(activity && !hasPendingPermissions);
 
+  // The token reading is a desk-side detail and the iOS app's footer has no
+  // room for it, so the native shell hides the entry point entirely.
+  const hideTokenStats = isCapacitorNativeShell();
+
   const hasQueuedDraft = Boolean(queuedDraft);
   const hasAnyInput = hasInput ?? Boolean(input.trim() || attachedFiles.length > 0);
   const canQueueDraft = isLoading && hasAnyInput;
@@ -437,7 +442,7 @@ export default function ChatComposer({
 
         {/* The question panel replaces the input, but how to answer often depends
             on how much context is left, so the token usage stays reachable below it. */}
-        {hasQuestionPanel && (
+        {!hideTokenStats && hasQuestionPanel && (
           <div className="mx-auto flex max-w-[60.5rem] justify-end">
             <TokenStatsLine usage={tokenBudget} provider={provider} onShowDetails={onShowTokenUsage} />
           </div>
@@ -573,6 +578,14 @@ export default function ChatComposer({
 
               {onVoiceTranscript && canDictate && (
                 <VoiceInputButton state={voiceState} onToggle={voiceToggle} errorMsg={voiceError} />
+              )}
+
+              {!hideTokenStats && (
+                <TokenStatsLine
+                  usage={tokenBudget}
+                  provider={provider}
+                  onShowDetails={onShowTokenUsage}
+                />
               )}
 
               <PromptInputButton
@@ -735,12 +748,6 @@ export default function ChatComposer({
             </div>
           </PromptInputFooter>
         </PromptInput>
-
-          <TokenStatsLine
-            usage={tokenBudget}
-            provider={provider}
-            onShowDetails={onShowTokenUsage}
-          />
         </div>}
       </div>
     </div>
