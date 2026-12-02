@@ -194,6 +194,8 @@
 
 ### 3.3 iOS WKWebView 真机验证清单（L4）
 
+> 可照着执行的逐步版本见 [08-ios-device-verification.md](./08-ios-device-verification.md)（含操作步骤、判据、记录表与失败上报方式）。本节保留门槛与依据。
+
 发布门槛，每条都要在 App 壳（Capacitor + WKWebView）里执行，并记录：
 
 **环境记录**
