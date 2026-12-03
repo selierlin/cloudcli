@@ -557,3 +557,45 @@ test('a fork keeps the permission mode of the session it was branched from', asy
     assert.equal(sessionsDb.getSessionById('fork')?.permission_mode, 'plan');
   });
 });
+
+test('an ai-generated title survives a prompt-only rescan but yields to Claude ai-title', async () => {
+  await withIsolatedDatabase(() => {
+    const project = '/workspace/title-project';
+    const sessionId = 'title-session';
+    sessionsDb.createSession(
+      sessionId, 'claude', project, 'AI draft', undefined, undefined, null, 'ai_generated',
+    );
+
+    // A provider rescan re-derives the opening prompt; that must not replace
+    // the generated title.
+    sessionsDb.createSession(
+      sessionId, 'claude', project, 'Opening prompt', undefined, undefined, null, 'provider_title',
+    );
+    assert.equal(sessionsDb.getSessionById(sessionId)?.custom_name, 'AI draft');
+    assert.equal(sessionsDb.getSessionById(sessionId)?.name_source, 'ai_generated');
+
+    // Claude's own ai-title is the one source allowed to outrank the draft.
+    sessionsDb.createSession(
+      sessionId, 'claude', project, 'Claude title', undefined, undefined, null, 'claude_ai_title',
+    );
+    assert.equal(sessionsDb.getSessionById(sessionId)?.custom_name, 'Claude title');
+    assert.equal(sessionsDb.getSessionById(sessionId)?.name_source, 'claude_ai_title');
+  });
+});
+
+test('an ai-generated title never replaces a manual rename', async () => {
+  await withIsolatedDatabase(() => {
+    const project = '/workspace/title-project';
+    const sessionId = 'manual-title-session';
+    sessionsDb.createSession(
+      sessionId, 'claude', project, 'User title', undefined, undefined, null, 'manual_rename',
+    );
+
+    sessionsDb.createSession(
+      sessionId, 'claude', project, 'AI draft', undefined, undefined, null, 'ai_generated',
+    );
+
+    assert.equal(sessionsDb.getSessionById(sessionId)?.custom_name, 'User title');
+    assert.equal(sessionsDb.getSessionById(sessionId)?.name_source, 'manual_rename');
+  });
+});

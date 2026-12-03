@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Archive, Check, Edit2, GitBranch, MoreHorizontal, Pin, PinOff, Trash2, X } from 'lucide-react';
+import { Archive, Check, Edit2, GitBranch, MoreHorizontal, Pin, PinOff, Sparkles, Trash2, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { ActionMenu } from '@/shared/ui';
@@ -7,6 +7,7 @@ import { cn, isImeKeyEvent } from '@/shared/utils';
 import type { LLMProvider } from '@/shared/types';
 import { useSessionForkingProviders } from '@/shared/hooks/useProviderCapabilities';
 import { useProviderSessionIdCopy } from '@/modules/sidebar/hooks/useProviderSessionIdCopy';
+import { useRegenerateSessionTitle } from '@/modules/sidebar/hooks/useRegenerateSessionTitle';
 import { PROVIDER_LABELS } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import { buildSessionOwnershipMenuItems } from '@/modules/sidebar/utils/sessionOwnershipMenuItems';
 
@@ -92,6 +93,7 @@ export default function SessionOptions({
   const providerLabel = PROVIDER_LABELS[provider];
   const { copyState, copyLabel, setOptionsOpen, handleCopyAction, isCopyPending, CopyStateIcon } =
     useProviderSessionIdCopy(sessionId, providerLabel, t);
+  const { isRegenerating, regenerate } = useRegenerateSessionTitle(sessionId, t);
 
   // Read from the backend capability matrix rather than branching on the
   // provider id here; the request is cached module-side, so every row shares one.
@@ -200,6 +202,16 @@ export default function SessionOptions({
               icon: Edit2,
               onSelect: () => onStartEditingSession(projectId, sessionId, sessionName),
             }] : []),
+            {
+              key: 'regenerate-title',
+              label: t('sessions.regenerateTitle'),
+              description: t('sessions.regenerateTitleDescription'),
+              icon: Sparkles,
+              loading: isRegenerating,
+              onSelect: () => {
+                void regenerate();
+              },
+            },
             {
               key: 'copy',
               label: copyLabel,

@@ -19,6 +19,14 @@ export type UiPreferences = {
   /** Read-aloud (text-to-speech) is offered on assistant replies. */
   voiceOutputEnabled: boolean;
   keepProjectsExpanded: boolean;
+  /**
+   * Lets the server draft a title for a session after its first turn.
+   *
+   * On by default. Turning it off only stops new automatic drafts; a title
+   * already written stays, and the session menu's explicit "regenerate" action
+   * still works.
+   */
+  autoGenerateSessionTitles: boolean;
 };
 
 export type UiPreferenceKey = keyof UiPreferences;
@@ -35,6 +43,7 @@ const DEFAULTS: UiPreferences = {
   voiceInputEnabled: false,
   voiceOutputEnabled: false,
   keepProjectsExpanded: false,
+  autoGenerateSessionTitles: true,
 };
 
 const PREFERENCE_KEYS = Object.keys(DEFAULTS) as UiPreferenceKey[];

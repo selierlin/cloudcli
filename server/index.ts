@@ -46,6 +46,10 @@ import {
     stopAllPlugins,
 } from './modules/plugins/index.js';
 import providerRoutes from './modules/providers/provider.routes.js';
+import {
+    initializeSessionTitleGeneration,
+    sessionTitleRoutes,
+} from './modules/session-titles/index.js';
 import { workbuddySwitchRoutes } from './modules/workbuddy-switch/index.js';
 // The shell service resolves the claude settings source per launch so terminal
 // runs match the chat-side relay/auth configuration.
@@ -276,6 +280,8 @@ app.use('/api/browser-use', authenticateToken, parseAuthenticatedBody, browserUs
 
 // Unified provider MCP routes (protected)
 app.use('/api/providers', authenticateToken, parseAuthenticatedBody, providerRoutes);
+// Manual "regenerate session title" action (protected).
+app.use('/api/session-titles', authenticateToken, parseAuthenticatedBody, sessionTitleRoutes);
 // Optional workbuddy-switch companion (protected). It signs WorkBuddy in as a
 // stored account, which also decides what the workbuddy provider sees, so it is
 // gated exactly like the other provider settings rather than trusted per-route.
@@ -490,6 +496,10 @@ async function startServer() {
 
         // Configure Web Push (VAPID keys)
         configureWebPush();
+
+        // Automatic session titles: a provider-independent run-settled listener
+        // plus a delayed backfill for sessions the app did not run itself.
+        initializeSessionTitleGeneration();
 
         // Check if running in production mode (dist folder exists)
         const distIndexPath = path.join(APP_ROOT, 'dist', 'index.html');

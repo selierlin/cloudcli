@@ -39,6 +39,7 @@ test('a fresh install gets the documented defaults', () => {
     voiceInputEnabled: false,
     voiceOutputEnabled: false,
     keepProjectsExpanded: false,
+    autoGenerateSessionTitles: true,
   });
 });
 

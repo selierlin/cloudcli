@@ -274,11 +274,17 @@ export const sessionsDb = {
              WHEN custom_name IS NOT NULL
                AND name_source IN ('manual_rename', 'claude_custom_title', 'fork', 'legacy_unknown')
                THEN custom_name
+             WHEN name_source = 'ai_generated'
+               AND ? NOT IN ('manual_rename', 'claude_custom_title', 'claude_ai_title')
+               THEN custom_name
              ELSE COALESCE(?, custom_name)
            END,
            name_source = CASE
              WHEN custom_name IS NOT NULL
                AND name_source IN ('manual_rename', 'claude_custom_title', 'fork', 'legacy_unknown')
+               THEN name_source
+             WHEN name_source = 'ai_generated'
+               AND ? NOT IN ('manual_rename', 'claude_custom_title', 'claude_ai_title')
                THEN name_source
              ELSE COALESCE(?, name_source)
            END
@@ -292,7 +298,9 @@ export const sessionsDb = {
         contentUpdatedAtValue,
         updatedAtValue,
         updatedAtValue,
+        nameSource,
         customName ?? null,
+        nameSource,
         nameSource,
         existing.session_id,
         updatedAtValue,
@@ -346,11 +354,17 @@ export const sessionsDb = {
            WHEN sessions.custom_name IS NOT NULL
              AND sessions.name_source IN ('manual_rename', 'claude_custom_title', 'fork', 'legacy_unknown')
              THEN sessions.custom_name
+           WHEN sessions.name_source = 'ai_generated'
+             AND excluded.name_source NOT IN ('manual_rename', 'claude_custom_title', 'claude_ai_title')
+             THEN sessions.custom_name
            ELSE COALESCE(excluded.custom_name, sessions.custom_name)
          END,
          name_source = CASE
            WHEN sessions.custom_name IS NOT NULL
              AND sessions.name_source IN ('manual_rename', 'claude_custom_title', 'fork', 'legacy_unknown')
+             THEN sessions.name_source
+           WHEN sessions.name_source = 'ai_generated'
+             AND excluded.name_source NOT IN ('manual_rename', 'claude_custom_title', 'claude_ai_title')
              THEN sessions.name_source
            ELSE COALESCE(excluded.name_source, sessions.name_source)
          END`

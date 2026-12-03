@@ -342,6 +342,10 @@ export const api = {
     post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/clear-context`),
   renameSession: (sessionId: string, summary: string) =>
     put(`/api/providers/sessions/${sessionId}`, { summary }),
+  // Asks the server to draft a new AI title. The server broadcasts the update,
+  // so list rows refresh without a follow-up fetch.
+  regenerateSessionTitle: (sessionId: string) =>
+    post(`/api/session-titles/sessions/${encodeURIComponent(sessionId)}/title/generate`),
   // Pins or unpins a session so it sorts ahead of unpinned ones in the sidebar.
   setSessionPinned: (sessionId: string, isPinned: boolean) =>
     put(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pinned`, { isPinned }),

@@ -27,6 +27,12 @@ type ChatRun = {
   appSessionId: string;
   provider: LLMProvider;
   providerSessionId: string | null;
+  /**
+   * The user who started the run, or null for a scheduled turn with no socket.
+   * Kept past the terminal `complete` so a run-settled listener can resolve
+   * that user's preferences (for example, whether to auto-generate a title).
+   */
+  userId: string | number | null;
   status: ChatRunStatus;
   lastSeq: number;
   events: NormalizedMessage[];
@@ -266,6 +272,7 @@ export const chatRunRegistry = {
       appSessionId: input.appSessionId,
       provider: input.provider,
       providerSessionId: input.providerSessionId,
+      userId: input.userId,
       status: 'running',
       lastSeq: 0,
       events: [],

@@ -46,6 +46,20 @@ export const userDb = {
     return row.count > 0;
   },
 
+  /**
+   * Returns the first active user's id, or null before onboarding.
+   *
+   * CloudCLI is a single-user system; this is for background work that has no
+   * requesting user attached and still needs to honor that user's preference.
+   */
+  getFirstUserId(): number | null {
+    const db = getConnection();
+    const row = db
+      .prepare('SELECT id FROM users WHERE is_active = 1 ORDER BY id LIMIT 1')
+      .get() as { id: number } | undefined;
+    return row?.id ?? null;
+  },
+
   /** Inserts a new user and returns the created ID + username. */
   createUser(username: string, passwordHash: string): CreateUserResult {
     const db = getConnection();
