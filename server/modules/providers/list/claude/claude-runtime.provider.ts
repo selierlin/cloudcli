@@ -2269,7 +2269,7 @@ function getActiveClaudeSDKSessions() {
 }
 
 /**
- * Reconnect a session's WebSocketWriter to a new raw WebSocket.
+ * Reconnect a session's writer to a new raw WebSocket.
  * Called when client reconnects (e.g. page refresh) while SDK is still running.
  * @param {string} sessionId - The session ID
  * @param {Object} newRawWs - The new raw WebSocket connection

@@ -387,7 +387,7 @@ run was running.**
 `ChatSessionWriter` holds a `Set` of connections and forwards to all of them, deleting any it
 finds closed during `forward()`. `chatRunRegistry.attachConnection` calls the writer's
 `updateWebSocket`, which *adds* rather than replaces — the method keeps that name only so the
-gateway writer stays a drop-in for `WebSocketWriter`, whose version does replace.
+gateway writer stays a drop-in for the legacy socket writer, whose version did replace.
 `handleChatSubscribe` calls it only when the run is still running.
 
 | Tab B's situation when tab A sends | What tab B observes |

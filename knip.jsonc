@@ -24,20 +24,10 @@
     "scripts/**/*.{mjs,js}"
   ],
 
-  "ignoreFiles": [
-    // Pre-existing orphan: no importer found. Kept until someone confirms it
-    // is safe to delete; removing it is out of scope for this gate.
-    "server/modules/websocket/services/websocket-writer.service.ts"
-  ],
-
   "ignoreDependencies": [
-    // Pre-existing unused declarations. Removing them is a separate cleanup
-    // with its own risk; this gate should only fail on new drift.
-    "auto-changelog",
-    "fuse.js",
-    "node-fetch",
+    // Not imported by source: npm runs its own bundled node-gyp for native
+    // module builds. Kept as a deliberate version pin for other packagers.
     "node-gyp",
-    "rehype-raw",
     // Resolved dynamically via require() in try/catch: the browser runtime is
     // optional, so neither package is a hard dependency.
     "playwright",

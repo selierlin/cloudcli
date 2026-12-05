@@ -57,7 +57,7 @@ function sanitizeOutboundMessage(message: NormalizedMessage): NormalizedMessage 
 /**
  * Gateway writer handed to provider runtimes instead of a raw websocket writer.
  *
- * It exposes the exact same surface as `WebSocketWriter` (`send`,
+ * It exposes the same surface as the legacy socket writer (`send`,
  * `setSessionId`, `getSessionId`, `updateWebSocket`, `userId`,
  * `isWebSocketWriter`) so the provider runtime adapters need zero changes —
  * but everything that flows through
@@ -74,7 +74,7 @@ export class ChatSessionWriter {
   userId: string | number | null;
   /**
    * Some runtimes feature-detect their writer with this flag; keep it so the
-   * gateway writer is a drop-in replacement for `WebSocketWriter`.
+   * gateway writer is a drop-in replacement for the legacy socket writer.
    */
   isWebSocketWriter = true;
 
@@ -162,7 +162,7 @@ export class ChatSessionWriter {
   }
 
   /**
-   * Adds a socket to the run's live audience. Named for the `WebSocketWriter`
+   * Adds a socket to the run's live audience. Named for the legacy writer
    * method it stands in for, so runtime adapters keep working unchanged —
    * but it adds rather than replaces.
    */

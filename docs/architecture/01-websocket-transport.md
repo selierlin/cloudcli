@@ -401,8 +401,9 @@ is why the client treats it as a plain row (`useChatRealtimeHandlers.ts:281-283`
 sockets, and everything written to it is translated before it goes anywhere.**
 
 `ChatSessionWriter` (`chat-session-writer.service.ts:46`) deliberately mirrors
-`WebSocketWriter`'s surface (`send`, `setSessionId`, `getSessionId`, `updateWebSocket`,
-`userId`, `isWebSocketWriter`) so runtime adapters needed no changes. What differs:
+the legacy socket writer's surface (`send`, `setSessionId`, `getSessionId`,
+`updateWebSocket`, `userId`, `isWebSocketWriter`) so runtime adapters needed no
+changes. What differs:
 
 - `send` swallows `session_created` and turns it into a provider-id mapping (`:98-109`);
   everything else is decorated, then forwarded (`:111-114`).
