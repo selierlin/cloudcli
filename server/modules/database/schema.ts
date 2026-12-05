@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS notification_channel_endpoints (
     user_id INTEGER NOT NULL,
     channel TEXT NOT NULL,
     endpoint_id TEXT NOT NULL,
+    endpoint_id_hash TEXT,
     label TEXT,
     metadata_json TEXT,
     enabled BOOLEAN DEFAULT 1,

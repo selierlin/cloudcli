@@ -27,6 +27,8 @@ const SECRET_COLUMNS: SecretColumn[] = [
   { table: 'mcp_servers', idColumn: 'id', valueColumn: 'server_config' },
   { table: 'push_subscriptions', idColumn: 'id', valueColumn: 'keys_p256dh' },
   { table: 'push_subscriptions', idColumn: 'id', valueColumn: 'keys_auth' },
+  // Webhook URLs, their signing secrets, and Bark server settings live here.
+  { table: 'notification_channel_endpoints', idColumn: 'id', valueColumn: 'metadata_json' },
 ];
 
 type IdValueRow = { id: string | number; value: string | null };
@@ -46,6 +48,11 @@ function tableColumns(db: Database, tableName: string): Set<string> {
 
 function hashApiKey(apiKey: string): string {
   return crypto.createHash('sha256').update(apiKey).digest('hex');
+}
+
+/** Same derivation as the repository uses for endpoint identity lookups. */
+function hashEndpointId(endpointId: string): string {
+  return crypto.createHash('sha256').update(endpointId).digest('hex');
 }
 
 /**
@@ -82,6 +89,43 @@ function migrateApiKeys(db: Database): void {
   }
 }
 
+/**
+ * Encrypts endpoint identifiers (Bark device keys) and fills their lookup
+ * hashes. Already-encrypted rows with a hash are skipped so restarts do not
+ * re-encrypt ciphertext under a fresh IV on every boot.
+ */
+function migrateNotificationChannelEndpoints(db: Database): void {
+  if (!tableExists(db, 'notification_channel_endpoints')) {
+    return;
+  }
+
+  const columns = tableColumns(db, 'notification_channel_endpoints');
+  if (!columns.has('endpoint_id_hash')) {
+    return;
+  }
+
+  const rows = db
+    .prepare('SELECT id, endpoint_id, endpoint_id_hash FROM notification_channel_endpoints WHERE endpoint_id IS NOT NULL')
+    .all() as Array<{ id: number; endpoint_id: string; endpoint_id_hash: string | null }>;
+
+  const update = db.prepare(
+    'UPDATE notification_channel_endpoints SET endpoint_id = ?, endpoint_id_hash = ? WHERE id = ?'
+  );
+
+  for (const row of rows) {
+    const alreadyEncrypted = isEncryptedSecret(row.endpoint_id);
+    if (alreadyEncrypted && row.endpoint_id_hash) {
+      continue;
+    }
+    const plain = decryptSecret(row.endpoint_id);
+    update.run(
+      alreadyEncrypted ? row.endpoint_id : encryptSecret(plain),
+      row.endpoint_id_hash ?? hashEndpointId(plain),
+      row.id
+    );
+  }
+}
+
 export function encryptExistingSecrets(db: Database): void {
   let encrypted = 0;
 
@@ -115,6 +159,7 @@ export function encryptExistingSecrets(db: Database): void {
     }
 
     migrateApiKeys(db);
+    migrateNotificationChannelEndpoints(db);
   });
 
   run();

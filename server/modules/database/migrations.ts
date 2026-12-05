@@ -777,6 +777,13 @@ export const runMigrations = (db: Database) => {
     db.exec(PUSH_SUBSCRIPTIONS_TABLE_SCHEMA_SQL);
     db.exec('CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user_id ON push_subscriptions(user_id)');
     db.exec(NOTIFICATION_CHANNEL_ENDPOINTS_TABLE_SCHEMA_SQL);
+    // Endpoint identifiers carry device keys (Bark) and are stored encrypted,
+    // so identity is resolved through a SHA-256 lookup column. The legacy
+    // UNIQUE(user_id, channel, endpoint_id) constraint stays for old plaintext
+    // rows; new rows are deduplicated by this index instead.
+    const notificationEndpointColumnNames = getTableInfo(db, 'notification_channel_endpoints').map((column) => column.name);
+    addColumnToTableIfNotExists(db, 'notification_channel_endpoints', notificationEndpointColumnNames, 'endpoint_id_hash', 'TEXT');
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_notification_channel_endpoints_identity ON notification_channel_endpoints(user_id, channel, endpoint_id_hash)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_notification_channel_endpoints_user_channel ON notification_channel_endpoints(user_id, channel)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_notification_channel_endpoints_enabled ON notification_channel_endpoints(enabled)');
     db.exec(PROVIDER_MODELS_TABLE_SCHEMA_SQL);

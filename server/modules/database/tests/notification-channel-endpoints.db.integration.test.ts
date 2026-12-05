@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import {
   closeConnection,
+  getConnection,
   initializeDatabase,
   notificationChannelEndpointsDb,
   userDb,
@@ -73,6 +74,31 @@ test('re-saving an existing endpoint keeps its disabled state', async () => {
       serverUrl: 'https://bark.example.com',
       group: 'Renamed',
     });
+  });
+});
+
+test('stores identifiers and metadata encrypted while the API returns plaintext', async () => {
+  await withDatabase((userId) => {
+    const metadata = { url: 'https://hooks.example.com/x', secret: 's3cret' };
+
+    notificationChannelEndpointsDb.upsertEndpoint({
+      userId,
+      channel: 'webhook',
+      endpointId: 'device-key-1',
+      metadata,
+    });
+
+    const stored = getConnection().prepare(
+      'SELECT endpoint_id, endpoint_id_hash, metadata_json FROM notification_channel_endpoints'
+    ).get() as { endpoint_id: string; endpoint_id_hash: string; metadata_json: string };
+
+    assert.match(stored.endpoint_id, /^enc:v1:/);
+    assert.match(stored.metadata_json, /^enc:v1:/);
+    assert.match(stored.endpoint_id_hash, /^[0-9a-f]{64}$/);
+
+    const row = notificationChannelEndpointsDb.getEndpoint(userId, 'webhook', 'device-key-1');
+    assert.equal(row?.endpoint_id, 'device-key-1');
+    assert.deepEqual(notificationChannelEndpointsDb.parseMetadata(row?.metadata_json ?? null), metadata);
   });
 });
 

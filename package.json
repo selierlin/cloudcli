@@ -70,6 +70,8 @@
     "lint:locales": "node scripts/check-locale-json.mjs",
     "lint:fix": "oxlint src/ server/ --fix",
     "change-password": "node scripts/change-cloudcli-password.mjs",
+    "init:master-key": "node scripts/init-master-key.mjs",
+    "backup:db": "node scripts/backup-db.mjs",
     "backfill:claude-name-sources": "tsx --tsconfig server/tsconfig.json server/scripts/backfill-claude-name-sources.ts",
     "start": "npm run build && npm run server",
     "release": "./release.sh",

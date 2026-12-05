@@ -164,6 +164,17 @@ To use Claude Code's full functionality, you'll need to manually enable tools:
 
 **Recommended approach**: Start with basic tools enabled and add more as needed. You can always adjust these settings later.
 
+### Credential encryption
+
+Provider tokens, API keys, and notification secrets are encrypted at rest with AES-256-GCM. An existing install should back up its database and create a master key before upgrading:
+
+```bash title=升级前准备
+npm run backup:db
+npm run init:master-key
+```
+
+The key is read from `CLOUDCLI_MASTER_KEY`, `CLOUDCLI_MASTER_KEY_FILE`, or `~/.cloudcli/master.key`. CloudCLI refuses to start when encrypted values exist and no key can be read. See [encryption-master-key.md](encryption-master-key.md) for container setup and recovery.
+
 ---
 
 ## Plugins

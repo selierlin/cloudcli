@@ -1,5 +1,13 @@
-import { getConnection } from '@/modules/database/connection.js';
+import crypto from 'node:crypto';
 
+import { getConnection } from '@/modules/database/connection.js';
+import { decryptSecret, encryptSecret } from '@/shared/secrets.js';
+
+/**
+ * A notification endpoint as callers see it: `endpoint_id` and `metadata_json`
+ * are already decrypted. Storage keeps both encrypted, and identity lookups go
+ * through `endpoint_id_hash` because ciphertext is randomized per write.
+ */
 type NotificationChannelEndpointRow = {
   id: number;
   user_id: number;
@@ -48,6 +56,22 @@ function parseMetadata(metadataJson: string | null): Record<string, unknown> {
   }
 }
 
+/** Lookup value for an endpoint; the identifier itself is stored encrypted. */
+function hashEndpointId(endpointId: string): string {
+  return crypto.createHash('sha256').update(endpointId).digest('hex');
+}
+
+/** Decrypts the two encrypted columns before a row leaves the repository. */
+function toEndpointRecord(row: NotificationChannelEndpointRow): NotificationChannelEndpointRow {
+  return {
+    ...row,
+    endpoint_id: decryptSecret(row.endpoint_id),
+    metadata_json: row.metadata_json ? decryptSecret(row.metadata_json) : null,
+  };
+}
+
+const SELECT_COLUMNS = `id, user_id, channel, endpoint_id, label, metadata_json, enabled, last_seen_at, created_at, updated_at`;
+
 export const notificationChannelEndpointsDb = {
   upsertEndpoint(input: UpsertNotificationChannelEndpointInput): NotificationChannelEndpointRow {
     const channel = normalizeRequiredText(input.channel);
@@ -60,20 +84,22 @@ export const notificationChannelEndpointsDb = {
     // upsert (e.g. re-adding the same device in Settings) would silently re-enable
     // an endpoint the user had turned off.
     const enabled = input.enabled === undefined ? null : input.enabled ? 1 : 0;
+    const serializedMetadata = serializeMetadata(input.metadata);
     const db = getConnection();
     db.prepare(
       `INSERT INTO notification_channel_endpoints (
          user_id,
          channel,
          endpoint_id,
+         endpoint_id_hash,
          label,
          metadata_json,
          enabled,
          last_seen_at,
          updated_at
        )
-       VALUES (?, ?, ?, ?, ?, COALESCE(?, 1), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-       ON CONFLICT(user_id, channel, endpoint_id) DO UPDATE SET
+       VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, 1), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+       ON CONFLICT(user_id, channel, endpoint_id_hash) DO UPDATE SET
          label = excluded.label,
          metadata_json = excluded.metadata_json,
          enabled = COALESCE(?, notification_channel_endpoints.enabled),
@@ -82,9 +108,10 @@ export const notificationChannelEndpointsDb = {
     ).run(
       input.userId,
       channel,
-      endpointId,
+      encryptSecret(endpointId),
+      hashEndpointId(endpointId),
       normalizeNullableText(input.label),
-      serializeMetadata(input.metadata),
+      serializedMetadata ? encryptSecret(serializedMetadata) : null,
       enabled,
       enabled
     );
@@ -95,35 +122,37 @@ export const notificationChannelEndpointsDb = {
   getEndpoint(userId: number, channel: string, endpointId: string): NotificationChannelEndpointRow | null {
     const db = getConnection();
     const row = db.prepare(
-      `SELECT id, user_id, channel, endpoint_id, label, metadata_json, enabled, last_seen_at, created_at, updated_at
+      `SELECT ${SELECT_COLUMNS}
        FROM notification_channel_endpoints
-       WHERE user_id = ? AND channel = ? AND endpoint_id = ?`
+       WHERE user_id = ? AND channel = ? AND endpoint_id_hash = ?`
     ).get(
       userId,
       normalizeRequiredText(channel),
-      normalizeRequiredText(endpointId)
+      hashEndpointId(normalizeRequiredText(endpointId))
     ) as NotificationChannelEndpointRow | undefined;
-    return row || null;
+    return row ? toEndpointRecord(row) : null;
   },
 
   getEndpoints(userId: number, channel: string): NotificationChannelEndpointRow[] {
     const db = getConnection();
-    return db.prepare(
-      `SELECT id, user_id, channel, endpoint_id, label, metadata_json, enabled, last_seen_at, created_at, updated_at
+    const rows = db.prepare(
+      `SELECT ${SELECT_COLUMNS}
        FROM notification_channel_endpoints
        WHERE user_id = ? AND channel = ?
        ORDER BY last_seen_at DESC`
     ).all(userId, normalizeRequiredText(channel)) as NotificationChannelEndpointRow[];
+    return rows.map(toEndpointRecord);
   },
 
   getEnabledEndpoints(userId: number, channel: string): NotificationChannelEndpointRow[] {
     const db = getConnection();
-    return db.prepare(
-      `SELECT id, user_id, channel, endpoint_id, label, metadata_json, enabled, last_seen_at, created_at, updated_at
+    const rows = db.prepare(
+      `SELECT ${SELECT_COLUMNS}
        FROM notification_channel_endpoints
        WHERE user_id = ? AND channel = ? AND enabled = 1
        ORDER BY last_seen_at DESC`
     ).all(userId, normalizeRequiredText(channel)) as NotificationChannelEndpointRow[];
+    return rows.map(toEndpointRecord);
   },
 
   setEndpointEnabled(userId: number, channel: string, endpointId: string, enabled: boolean): boolean {
@@ -131,8 +160,8 @@ export const notificationChannelEndpointsDb = {
     const result = db.prepare(
       `UPDATE notification_channel_endpoints
        SET enabled = ?, updated_at = CURRENT_TIMESTAMP
-       WHERE user_id = ? AND channel = ? AND endpoint_id = ?`
-    ).run(enabled ? 1 : 0, userId, normalizeRequiredText(channel), normalizeRequiredText(endpointId));
+       WHERE user_id = ? AND channel = ? AND endpoint_id_hash = ?`
+    ).run(enabled ? 1 : 0, userId, normalizeRequiredText(channel), hashEndpointId(normalizeRequiredText(endpointId)));
     return result.changes > 0;
   },
 
@@ -141,16 +170,16 @@ export const notificationChannelEndpointsDb = {
     const result = db.prepare(
       `UPDATE notification_channel_endpoints
        SET last_seen_at = CURRENT_TIMESTAMP
-       WHERE user_id = ? AND channel = ? AND endpoint_id = ?`
-    ).run(userId, normalizeRequiredText(channel), normalizeRequiredText(endpointId));
+       WHERE user_id = ? AND channel = ? AND endpoint_id_hash = ?`
+    ).run(userId, normalizeRequiredText(channel), hashEndpointId(normalizeRequiredText(endpointId)));
     return result.changes > 0;
   },
 
   removeEndpoint(userId: number, channel: string, endpointId: string): boolean {
     const db = getConnection();
     const result = db.prepare(
-      'DELETE FROM notification_channel_endpoints WHERE user_id = ? AND channel = ? AND endpoint_id = ?'
-    ).run(userId, normalizeRequiredText(channel), normalizeRequiredText(endpointId));
+      'DELETE FROM notification_channel_endpoints WHERE user_id = ? AND channel = ? AND endpoint_id_hash = ?'
+    ).run(userId, normalizeRequiredText(channel), hashEndpointId(normalizeRequiredText(endpointId)));
     return result.changes > 0;
   },
 

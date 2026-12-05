@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,6 +25,16 @@ async function withDatabase(run: (db: Database.Database) => void): Promise<void>
         api_key TEXT UNIQUE NOT NULL,
         api_key_hash TEXT,
         key_prefix TEXT
+      );
+      CREATE TABLE notification_channel_endpoints (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        channel TEXT NOT NULL,
+        endpoint_id TEXT NOT NULL,
+        endpoint_id_hash TEXT,
+        label TEXT,
+        metadata_json TEXT,
+        enabled BOOLEAN DEFAULT 1
       );
     `);
     run(db);
@@ -58,6 +69,40 @@ test('encrypts stored secrets and fills the API key lookup columns', async () =>
     assert.equal(decryptSecret(apiKey.api_key), 'ck_plain_key');
     assert.equal(apiKey.key_prefix, 'ck_plain_k');
     assert.match(apiKey.api_key_hash, /^[0-9a-f]{64}$/);
+  });
+});
+
+test('encrypts endpoint identifiers and metadata and fills the lookup hash', async () => {
+  process.env.CLOUDCLI_MASTER_KEY = KEY;
+  resetSecretsCacheForTests();
+
+  const metadata = '{"url":"https://hooks.example.com/x","secret":"s3cret"}';
+
+  await withDatabase((db) => {
+    db.prepare(
+      'INSERT INTO notification_channel_endpoints (user_id, channel, endpoint_id, metadata_json) VALUES (?, ?, ?, ?)'
+    ).run(1, 'bark', 'device-key-1', metadata);
+
+    encryptExistingSecrets(db);
+
+    const row = db.prepare(
+      'SELECT endpoint_id, endpoint_id_hash, metadata_json FROM notification_channel_endpoints'
+    ).get() as { endpoint_id: string; endpoint_id_hash: string; metadata_json: string };
+
+    assert.match(row.endpoint_id, /^enc:v1:/);
+    assert.equal(decryptSecret(row.endpoint_id), 'device-key-1');
+    assert.equal(row.endpoint_id_hash, crypto.createHash('sha256').update('device-key-1').digest('hex'));
+    assert.match(row.metadata_json, /^enc:v1:/);
+    assert.equal(decryptSecret(row.metadata_json), metadata);
+
+    // A second start must leave the already-encrypted identifier untouched
+    // (a fresh IV every boot would keep rewriting rows).
+    encryptExistingSecrets(db);
+    const again = db.prepare(
+      'SELECT endpoint_id, endpoint_id_hash FROM notification_channel_endpoints'
+    ).get() as { endpoint_id: string; endpoint_id_hash: string };
+    assert.equal(again.endpoint_id, row.endpoint_id);
+    assert.equal(again.endpoint_id_hash, row.endpoint_id_hash);
   });
 });
 
