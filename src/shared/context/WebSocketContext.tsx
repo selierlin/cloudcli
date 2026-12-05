@@ -74,7 +74,17 @@ const buildWebSocketUrl = (token: string | null) => {
     expireAuthSession();
     return null;
   }
-  return `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}`; // OSS mode: Use same host:port that served the page
+  return `${protocol}//${window.location.host}/ws`; // OSS mode: token travels in the subprotocol, never the URL
+};
+
+/**
+ * The browser WebSocket API cannot set an Authorization header, so the token
+ * is offered as a subprotocol entry instead of a query parameter (which would
+ * end up in proxy access logs).
+ */
+const buildWebSocketProtocols = (token: string | null): string[] | undefined => {
+  if (IS_PLATFORM || !token) return undefined;
+  return ['cloudcli', `bearer.${token}`];
 };
 
 const useWebSocketProviderState = (): WebSocketContextType => {
@@ -159,7 +169,8 @@ const useWebSocketProviderState = (): WebSocketContextType => {
 
       if (!wsUrl) return console.warn('No authentication token found for WebSocket connection');
 
-      const websocket = new WebSocket(wsUrl);
+      const protocols = buildWebSocketProtocols(token);
+      const websocket = protocols ? new WebSocket(wsUrl, protocols) : new WebSocket(wsUrl);
       // Store connecting sockets too, so a token refresh can close them before
       // their handshake completes with stale credentials.
       wsRef.current = websocket;

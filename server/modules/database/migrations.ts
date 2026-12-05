@@ -715,6 +715,15 @@ export const runMigrations = (db: Database) => {
       'has_completed_onboarding',
       'BOOLEAN DEFAULT 0'
     );
+    // Tokens carry the revision they were issued under; bumping it on logout
+    // invalidates every token issued before that point.
+    addColumnToTableIfNotExists(
+      db,
+      'users',
+      userColumnNames,
+      'credential_revision',
+      'INTEGER NOT NULL DEFAULT 1'
+    );
 
     db.exec(APP_CONFIG_TABLE_SCHEMA_SQL);
     db.exec(USER_NOTIFICATION_PREFERENCES_TABLE_SCHEMA_SQL);

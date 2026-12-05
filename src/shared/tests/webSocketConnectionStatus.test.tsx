@@ -45,7 +45,10 @@ class FakeWebSocket {
   onclose: (() => void) | null = null;
   onerror: ((error: unknown) => void) | null = null;
 
-  constructor(readonly url: string) {
+  constructor(
+    readonly url: string,
+    readonly protocols?: string | string[]
+  ) {
     FakeWebSocket.instances.push(this);
   }
 
@@ -168,7 +171,8 @@ test('a token refresh swaps the socket without ever reading as a lost connection
 
   assert.equal(FakeWebSocket.instances.length, 2, 'the refreshed token opened a new socket');
   assert.equal(socket(0).readyState, FakeWebSocket.CLOSED, 'the old-token socket was closed');
-  assert.match(socket(1).url, /token=token-2/);
+  assert.equal(socket(1).url, 'ws://localhost:3000/ws');
+  assert.deepEqual(socket(1).protocols, ['cloudcli', 'bearer.token-2']);
   // The new socket is still handshaking: not live yet, but not lost either.
   assert.equal(lastStatus(), 'connecting');
   assert.equal(isConnected, false);

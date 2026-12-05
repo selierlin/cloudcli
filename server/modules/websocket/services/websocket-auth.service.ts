@@ -1,6 +1,33 @@
+import type { IncomingHttpHeaders } from 'node:http';
+
 import type { VerifyClientCallbackSync } from 'ws';
 
 import type { AuthenticatedWebSocketRequest } from '@/shared/types.js';
+
+const TOKEN_SUBPROTOCOL_PREFIX = 'bearer.';
+
+/**
+ * Reads the session token offered as a WebSocket subprotocol.
+ *
+ * Browsers cannot set an Authorization header on the handshake, and putting
+ * the token in the URL leaks it into proxy access logs, so the client offers
+ * `bearer.<token>` alongside the fixed `cloudcli` protocol.
+ */
+function readTokenFromSubprotocol(headers: IncomingHttpHeaders): string | null {
+  const header = headers['sec-websocket-protocol'];
+  if (typeof header !== 'string') {
+    return null;
+  }
+
+  for (const protocol of header.split(',')) {
+    const value = protocol.trim();
+    if (value.startsWith(TOKEN_SUBPROTOCOL_PREFIX)) {
+      return value.slice(TOKEN_SUBPROTOCOL_PREFIX.length);
+    }
+  }
+
+  return null;
+}
 
 type WebSocketAuthDependencies = {
   isPlatform: boolean;
@@ -41,9 +68,10 @@ export function verifyWebSocketClient(
     return true;
   }
 
-  // OSS mode: read JWT from query string first, then Authorization header.
+  // OSS mode: browser clients send the JWT as a subprotocol entry; native
+  // clients may still use the Authorization header.
   const token =
-    upgradeUrl.searchParams.get('token') ??
+    readTokenFromSubprotocol(request.headers) ??
     request.headers.authorization?.split(' ')[1] ??
     null;
 

@@ -15,12 +15,16 @@ type UserRow = {
   created_at: string;
   last_login: string | null;
   is_active: number;
+  credential_revision: number;
   git_name: string | null;
   git_email: string | null;
   has_completed_onboarding: number;
 };
 
-type UserPublicRow = Pick<UserRow, 'id' | 'username' | 'created_at' | 'last_login'>;
+type UserPublicRow = Pick<
+  UserRow,
+  'id' | 'username' | 'created_at' | 'last_login' | 'credential_revision'
+>;
 
 type UserGitConfig = {
   git_name: string | null;
@@ -80,6 +84,19 @@ export const userDb = {
       .get(username) as UserRow | undefined;
   },
 
+  /**
+   * Invalidates every session token issued for this user so far.
+   *
+   * Tokens embed the revision they were issued under; `authenticateToken` and
+   * `authenticateWebSocket` reject a token whose revision no longer matches.
+   */
+  bumpCredentialRevision(userId: number): void {
+    const db = getConnection();
+    db.prepare(
+      'UPDATE users SET credential_revision = credential_revision + 1 WHERE id = ?'
+    ).run(userId);
+  },
+
   /** Updates the last_login timestamp. Non-fatal — logs but does not throw. */
   updateLastLogin(userId: number): void {
     try {
@@ -98,7 +115,7 @@ export const userDb = {
     const db = getConnection();
     return db
       .prepare(
-        'SELECT id, username, created_at, last_login FROM users WHERE id = ? AND is_active = 1'
+        'SELECT id, username, created_at, last_login, credential_revision FROM users WHERE id = ? AND is_active = 1'
       )
       .get(userId) as UserPublicRow | undefined;
   },
@@ -108,7 +125,7 @@ export const userDb = {
     const db = getConnection();
     return db
       .prepare(
-        'SELECT id, username, created_at, last_login FROM users WHERE is_active = 1 LIMIT 1'
+        'SELECT id, username, created_at, last_login, credential_revision FROM users WHERE is_active = 1 LIMIT 1'
       )
       .get() as UserPublicRow | undefined;
   },

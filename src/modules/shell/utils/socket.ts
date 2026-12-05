@@ -55,7 +55,25 @@ export function getShellWebSocketUrl(): string | null {
     return null;
   }
 
-  return `${protocol}//${window.location.host}/shell?token=${encodeURIComponent(token)}`;
+  return `${protocol}//${window.location.host}/shell`;
+}
+
+/**
+ * The browser WebSocket API cannot set an Authorization header, so the token
+ * is offered as a subprotocol entry instead of a query parameter (which would
+ * end up in proxy access logs).
+ */
+export function getShellWebSocketProtocols(): string[] | undefined {
+  if (IS_PLATFORM) {
+    return undefined;
+  }
+
+  const token = getStoredAuthToken();
+  if (!token) {
+    return undefined;
+  }
+
+  return ['cloudcli', `bearer.${token}`];
 }
 
 export function parseShellMessage(payload: string): ShellIncomingMessage | null {

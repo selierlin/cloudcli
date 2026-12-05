@@ -5,6 +5,8 @@ import { IS_PLATFORM, secretsMatch } from '@/shared/utils.js';
 
 import { userDb, appConfigDb } from '../database/index.js';
 
+import { isTokenRevisionCurrent } from './credential-revision.js';
+
 // Use env var if set, otherwise auto-generate a unique secret per installation
 const JWT_SECRET = process.env.JWT_SECRET || appConfigDb.getOrCreateJwtSecret();
 
@@ -68,6 +70,16 @@ const authenticateToken = async (req, res, next) => {
       });
     }
 
+    // Revocation: logout (and any future credential change) bumps the user's
+    // revision, which invalidates every token issued before that point.
+    if (!isTokenRevisionCurrent(decoded.rev, user.credential_revision)) {
+      res.setHeader('X-Auth-Error', 'invalid-token');
+      return res.status(401).json({
+        error: 'Session has been revoked. Please log in again.',
+        code: 'AUTH_TOKEN_REVOKED',
+      });
+    }
+
     // Auto-refresh: if token is past halfway through its lifetime, issue a new one
     if (decoded.exp && decoded.iat) {
       const now = Math.floor(Date.now() / 1000);
@@ -106,7 +118,8 @@ const generateToken = (user) => {
   return jwt.sign(
     {
       userId: user.id,
-      username: user.username
+      username: user.username,
+      rev: Number(user.credential_revision ?? 1)
     },
     JWT_SECRET,
     { expiresIn: '7d' }
@@ -139,6 +152,9 @@ const authenticateWebSocket = (token) => {
     // Verify user actually exists in database (matches REST authenticateToken behavior)
     const user = userDb.getUserById(decoded.userId);
     if (!user) {
+      return null;
+    }
+    if (!isTokenRevisionCurrent(decoded.rev, user.credential_revision)) {
       return null;
     }
     return { userId: user.id, username: user.username };

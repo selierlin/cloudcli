@@ -28,6 +28,8 @@ type AuthDependencies = {
     createUser(username: string, passwordHash: string): AuthUser;
     getUserByUsername(username: string): AuthLoginUser | undefined;
     updateLastLogin(userId: number): void;
+    /** Invalidates every token issued for the user before this call. */
+    bumpCredentialRevision(userId: number): void;
   };
   transaction: {
     begin(): void;
@@ -215,8 +217,9 @@ export function createAuthService(dependencies: AuthDependencies) {
     },
 
     logout(user: unknown, context: AuthRequestContext = {}) {
-      // The stored `logout` event means "the client cleared its token", not
-      // "the server-side session ended" — JWTs stay valid until they expire.
+      // Logging out revokes every token issued so far: the revision check in
+      // authenticateToken rejects them, so the client's cleared token cannot
+      // be replayed and other devices must log in again.
       const current = narrowAuthUser(user);
       if (current) {
         recordAudit({
@@ -226,6 +229,7 @@ export function createAuthService(dependencies: AuthDependencies) {
           ip: context.ip ?? null,
           userAgent: context.userAgent ?? null,
         });
+        dependencies.users.bumpCredentialRevision(numericUserId(current.id));
       }
       return { success: true, message: 'Logged out successfully' };
     },

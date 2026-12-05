@@ -128,7 +128,7 @@ async function main() {
 
     const passwordHash = await bcrypt.hash(newPassword, 12);
     const update = database.prepare(
-      'UPDATE users SET username = ?, password_hash = ? WHERE id = ?',
+      'UPDATE users SET username = ?, password_hash = ?, credential_revision = credential_revision + 1 WHERE id = ?',
     );
     const transaction = database.transaction(() => update.run(newUsername, passwordHash, user.id));
     const result = transaction();

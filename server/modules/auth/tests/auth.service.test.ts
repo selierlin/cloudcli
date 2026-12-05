@@ -14,6 +14,7 @@ function createDependencies(overrides: Partial<AuthDependencies> = {}): AuthDepe
       createUser: (username, passwordHash) => ({ id: 1, username, password_hash: passwordHash }),
       getUserByUsername: () => undefined,
       updateLastLogin: () => undefined,
+      bumpCredentialRevision: () => undefined,
     },
     transaction: {
       begin: () => undefined,
@@ -48,6 +49,7 @@ test('register hashes credentials and commits through injected dependencies', as
       },
       getUserByUsername: () => undefined,
       updateLastLogin: (userId) => operations.push(`login:${userId}`),
+      bumpCredentialRevision: () => undefined,
     },
   }));
 
@@ -65,6 +67,7 @@ test('login rejects an invalid password without issuing a token', async () => {
       createUser: () => { throw new Error('unused'); },
       getUserByUsername: () => ({ id: 1, username: 'alice', password_hash: 'hash' }),
       updateLastLogin: () => undefined,
+      bumpCredentialRevision: () => undefined,
     },
     comparePassword: async () => false,
     generateToken: () => {
@@ -103,6 +106,7 @@ test('login records a login_failure before rejecting and omits the user id', asy
       createUser: () => { throw new Error('unused'); },
       getUserByUsername: () => ({ id: 1, username: 'alice', password_hash: 'hash' }),
       updateLastLogin: () => undefined,
+      bumpCredentialRevision: () => undefined,
     },
     comparePassword: async () => false,
     audit: { record: (event) => events.push(event) },
@@ -123,6 +127,41 @@ test('login records a login_failure before rejecting and omits the user id', asy
   });
 });
 
+test('logout bumps the credential revision so previously issued tokens die', () => {
+  const bumped: number[] = [];
+  const service = createAuthService(createDependencies({
+    users: {
+      hasUsers: () => true,
+      createUser: () => { throw new Error('unused'); },
+      getUserByUsername: () => undefined,
+      updateLastLogin: () => undefined,
+      bumpCredentialRevision: (userId) => bumped.push(userId),
+    },
+  }));
+
+  const result = service.logout({ id: 7, username: 'alice' });
+
+  assert.deepEqual(result, { success: true, message: 'Logged out successfully' });
+  assert.deepEqual(bumped, [7]);
+});
+
+test('logout without an authenticated user does not touch the revision', () => {
+  let bumped = false;
+  const service = createAuthService(createDependencies({
+    users: {
+      hasUsers: () => true,
+      createUser: () => { throw new Error('unused'); },
+      getUserByUsername: () => undefined,
+      updateLastLogin: () => undefined,
+      bumpCredentialRevision: () => { bumped = true; },
+    },
+  }));
+
+  service.logout(null);
+
+  assert.equal(bumped, false);
+});
+
 test('a throwing audit sink never changes the auth outcome', async () => {
   const service = createAuthService(createDependencies({
     users: {
@@ -130,6 +169,7 @@ test('a throwing audit sink never changes the auth outcome', async () => {
       createUser: (username, passwordHash) => ({ id: 1, username, password_hash: passwordHash }),
       getUserByUsername: () => ({ id: 1, username: 'alice', password_hash: 'hash' }),
       updateLastLogin: () => undefined,
+      bumpCredentialRevision: () => undefined,
     },
     comparePassword: async () => false,
     audit: { record: () => { throw new Error('audit sink down'); } },

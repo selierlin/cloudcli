@@ -5,7 +5,7 @@ import type { Terminal } from '@xterm/xterm';
 
 import type { Project, ProjectSession } from '@/shared/types';
 import { TERMINAL_INIT_DELAY_MS } from '@/shared/constants';
-import { getShellWebSocketUrl, parseShellMessage, sendSocketMessage } from '@/modules/shell/utils/socket';
+import { getShellWebSocketProtocols, getShellWebSocketUrl, parseShellMessage, sendSocketMessage } from '@/modules/shell/utils/socket';
 import { readSelectedProvider } from '@/shared/selectedProvider';
 
 const ANSI_ESCAPE_REGEX =
@@ -145,7 +145,8 @@ export function useShellConnection({
 
         connectingRef.current = true;
 
-        const socket = new WebSocket(wsUrl);
+        const protocols = getShellWebSocketProtocols();
+        const socket = protocols ? new WebSocket(wsUrl, protocols) : new WebSocket(wsUrl);
         wsRef.current = socket;
 
         socket.onopen = () => {
