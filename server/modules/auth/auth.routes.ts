@@ -1,7 +1,10 @@
 import express from 'express';
 import type { RequestHandler } from 'express';
 
+import { AppError } from '@/shared/utils.js';
+
 import type { createAuthService } from './auth.service.js';
+import { createLoginRateLimiter } from './login-rate-limit.js';
 
 type AuthenticatedRequest = express.Request & { user?: unknown };
 
@@ -20,6 +23,11 @@ export function createAuthRouter(
   authenticateToken: RequestHandler,
 ): express.Router {
   const router = express.Router();
+  const loginRateLimiter = createLoginRateLimiter();
+
+  function loginRateLimitKey(req: express.Request): string {
+    return req.ip || req.socket.remoteAddress || 'unknown';
+  }
 
   router.get('/status', (_req, res, next) => {
     try {
@@ -39,10 +47,25 @@ export function createAuthRouter(
   });
 
   router.post('/login', async (req, res, next) => {
+    const key = loginRateLimitKey(req);
+    if (loginRateLimiter.isBlocked(key)) {
+      res.setHeader('Retry-After', String(loginRateLimiter.retryAfterSeconds(key)));
+      res.status(429).json({
+        error: 'Too many failed login attempts. Try again later.',
+        code: 'AUTH_RATE_LIMITED',
+      });
+      return;
+    }
+
     try {
       const body = req.body as { username?: unknown; password?: unknown };
-      res.json(await service.login(body.username, body.password, requestContext(req)));
+      const result = await service.login(body.username, body.password, requestContext(req));
+      loginRateLimiter.reset(key);
+      res.json(result);
     } catch (error) {
+      if (error instanceof AppError && error.code === 'AUTH_INVALID_CREDENTIALS') {
+        loginRateLimiter.recordFailure(key);
+      }
       next(error);
     }
   });

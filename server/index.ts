@@ -9,7 +9,7 @@ import http from 'http';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 
-import { AppError, findApplicationRoot, getModuleDirectory, IS_PLATFORM, terminalTextStyles } from '@/shared/utils.js';
+import { AppError, findApplicationRoot, getModuleDirectory, IS_PLATFORM, redactSensitiveQuery, terminalTextStyles } from '@/shared/utils.js';
 import type { LLMProvider } from '@/shared/types.js';
 import {
     closeEphemeralCleanup,
@@ -104,7 +104,19 @@ console.log('SERVER_PORT from env:', process.env.SERVER_PORT);
 
 const app = express();
 // 反代（home211 nginx）透传 X-Forwarded-For；信任 192.168.0.0/16 私有网段的 XFF，其余来源忽略该头防伪造。
-app.set('trust proxy', (ip: string) => ip.startsWith('192.168.'));
+// The reverse proxy (nginx or frp) runs on loopback or the LAN, so only those
+// hops may supply X-Forwarded-For. Trusting them makes `req.ip` the real client
+// for login rate limiting and request logs; a direct public client cannot spoof
+// the header because its own address is not trusted.
+const TRUSTED_PROXY_ADDRESS = (ip: string): boolean =>
+    ip === '::1'
+    || ip.startsWith('127.')
+    || ip.startsWith('::ffff:127.')
+    || ip.startsWith('10.')
+    || ip.startsWith('::ffff:10.')
+    || ip.startsWith('192.168.')
+    || ip.startsWith('::ffff:192.168.');
+app.set('trust proxy', TRUSTED_PROXY_ADDRESS);
 const server = http.createServer(app);
 const queryClaude = providerRuntimeService.getRunner('claude');
 const queryCursor = providerRuntimeService.getRunner('cursor');
@@ -183,11 +195,24 @@ app.use((req: Request, res: Response, next: NextFunction) => {
         const pad = (n: number) => String(n).padStart(2, '0');
         const time = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
             + ` ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}.${String(now.getMilliseconds()).padStart(3, '0')}`;
-        console.log(`[REQ] ${time}\t${clientIp}\t${req.method} ${req.originalUrl} ${res.statusCode} ${ms.toFixed(1)}ms`);
+        console.log(`[REQ] ${time}\t${clientIp}\t${req.method} ${redactSensitiveQuery(req.originalUrl)} ${res.statusCode} ${ms.toFixed(1)}ms`);
     });
     next();
 });
-app.use(cors({ exposedHeaders: ['X-Refreshed-Token', 'X-Auth-Error'] }));
+// Empty CORS_ORIGINS means same-origin only: the web UI and the Capacitor shell
+// both load the server origin directly, so they never need CORS. Set it only
+// when a separate origin (another port, another proxy host) has to call the API.
+const corsOrigins = (process.env.CORS_ORIGINS ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+app.use(cors({
+    exposedHeaders: ['X-Refreshed-Token', 'X-Auth-Error'],
+    origin: corsOrigins.length > 0
+        ? (origin, callback) => callback(null, !origin || corsOrigins.includes(origin))
+        : false,
+}));
 
 function createBodyParsers(limit: string) {
     return [
@@ -515,6 +540,13 @@ async function startServer() {
 
         console.log(`${terminalTextStyles.info('[INFO]')} To run in development mode with hot-module replacement, go to http://${DISPLAY_HOST}:${VITE_PORT}`);
    
+        if (IS_PLATFORM) {
+            console.warn(
+                '[SECURITY] VITE_IS_PLATFORM=true: HTTP and WebSocket authentication are bypassed, '
+                + 'so every request is treated as the first database user. Never expose this mode publicly.'
+            );
+        }
+
         server.listen(SERVER_PORT, HOST, async () => {
             const appInstallPath = APP_ROOT;
             await writeLocalServerMarker().catch((error) => {

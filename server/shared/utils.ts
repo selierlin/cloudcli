@@ -2018,3 +2018,23 @@ export function isSessionTitleGenerationCwd(candidate: string | null | undefined
   const normalized = canonicalize(candidate);
   return normalized === root || normalized.startsWith(`${root}${path.sep}`);
 }
+
+/**
+ * Masks the `token` query parameter before a URL reaches a log.
+ *
+ * SSE clients cannot set an Authorization header, so they pass the JWT in the
+ * query string; the request logger and the reverse proxy access log would
+ * otherwise record it verbatim.
+ */
+export function redactSensitiveQuery(rawUrl: string): string {
+  const [pathname, query] = rawUrl.split('?', 2);
+  if (!query) {
+    return rawUrl;
+  }
+  const params = new URLSearchParams(query);
+  if (!params.has('token')) {
+    return rawUrl;
+  }
+  params.set('token', 'REDACTED');
+  return `${pathname}?${params.toString()}`;
+}
