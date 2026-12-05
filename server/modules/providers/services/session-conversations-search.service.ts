@@ -9,7 +9,7 @@ import { isClaudeNonTurnMessageRow, stripAnsiSequences } from '@/shared/utils.js
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 
 type AnyRecord = Record<string, any>;
-type SearchableProvider = 'claude' | 'codex';
+type SearchableProvider = 'claude' | 'codex' | 'pi' | 'omp' | 'workbuddy';
 
 type SearchSnippetHighlight = {
   start: number;
@@ -100,7 +100,7 @@ type ProjectBucket = {
   sessions: SearchableSessionRow[];
 };
 
-const SUPPORTED_PROVIDERS = new Set<SearchableProvider>(['claude', 'codex']);
+const SUPPORTED_PROVIDERS = new Set<SearchableProvider>(['claude', 'codex', 'pi', 'omp', 'workbuddy']);
 const MAX_MATCHES_PER_SESSION = 2;
 const RIPGREP_FILE_CHUNK_SIZE = 40;
 const RIPGREP_CHUNK_CONCURRENCY = 6;
@@ -1161,6 +1161,247 @@ async function parseCodexSessionMatches(
   };
 }
 
+type SingleSessionSearchableMessage = {
+  role: 'user' | 'assistant';
+  text: string;
+  timestamp: string | null;
+  messageId: string | null;
+};
+
+type SingleSessionTranscriptExtractor = (entry: AnyRecord) => SingleSessionSearchableMessage | null;
+
+/**
+ * Reads visible text out of a content block array. Only the requested block
+ * types count as conversation content; thinking and tool blocks are internal
+ * and must never surface as search hits.
+ */
+function extractSearchableText(content: unknown, blockTypes: readonly string[]): string {
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (!Array.isArray(content)) {
+    return '';
+  }
+
+  const allowedTypes = new Set(blockTypes);
+  return content
+    .filter((block): block is AnyRecord => Boolean(block) && typeof block === 'object')
+    .filter((block) => typeof block.type === 'string' && allowedTypes.has(block.type))
+    .map((block) => (typeof block.text === 'string' ? block.text : ''))
+    .filter((text) => text.length > 0)
+    .join(' ');
+}
+
+/**
+ * Normalizes provider timestamps for the search result payload. WorkBuddy
+ * stores epoch milliseconds while Pi/OMP store ISO strings; the UI expects a
+ * parseable string either way.
+ */
+function normalizeSearchTimestamp(value: unknown): string | null {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+    if (/^\d{10,}$/.test(trimmed)) {
+      return epochMillisToIso(Number(trimmed));
+    }
+    return trimmed;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return epochMillisToIso(value);
+  }
+  return null;
+}
+
+function epochMillisToIso(millis: number): string | null {
+  const date = new Date(millis);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+/**
+ * Pi and OMP share the same transcript shape: one JSONL file per session,
+ * conversation rows typed `message` whose nested `message.role` is `user` or
+ * `assistant`. Only `text` blocks are visible; `thinking`, `toolCall`, and
+ * `toolResult` blocks, as well as `session`/`title`/`model_change` header rows,
+ * are not searchable conversation content.
+ */
+function extractPiOmpSearchableMessage(entry: AnyRecord): SingleSessionSearchableMessage | null {
+  if (entry.type !== 'message') {
+    return null;
+  }
+
+  const message = entry.message;
+  if (!message || typeof message !== 'object') {
+    return null;
+  }
+
+  const role = message.role;
+  if (role !== 'user' && role !== 'assistant') {
+    return null;
+  }
+
+  const text = extractSearchableText(message.content, ['text']).trim();
+  if (!text) {
+    return null;
+  }
+
+  return {
+    role,
+    text,
+    timestamp: normalizeSearchTimestamp(entry.timestamp),
+    messageId: typeof entry.id === 'string' ? entry.id : null,
+  };
+}
+
+/**
+ * WorkBuddy wraps the real prompt in an `input_text` block that also carries
+ * injected `<system-reminder>` context; only the `<user_query>` body is user
+ * content. Assistant replies are `output_text` blocks. Reasoning rows and
+ * function-call events are internal and are excluded by the `message` type
+ * check.
+ */
+function extractWorkbuddySearchableMessage(entry: AnyRecord): SingleSessionSearchableMessage | null {
+  if (entry.type !== 'message') {
+    return null;
+  }
+
+  const role = entry.role;
+  if (role !== 'user' && role !== 'assistant') {
+    return null;
+  }
+
+  const text = role === 'user'
+    ? extractWorkbuddyUserText(entry.content)
+    : extractSearchableText(entry.content, ['output_text']).trim();
+  if (!text) {
+    return null;
+  }
+
+  return {
+    role,
+    text,
+    timestamp: normalizeSearchTimestamp(entry.timestamp),
+    messageId: typeof entry.id === 'string' ? entry.id : null,
+  };
+}
+
+function extractWorkbuddyUserText(content: unknown): string {
+  const combined = extractSearchableText(content, ['input_text']).trim();
+  if (!combined) {
+    return '';
+  }
+
+  // A reminder may mention the literal `<user_query>` tag before the real one
+  // (e.g. "the task instructions are provided in <user_query>"). Searching
+  // after the reminder's closing tag prevents a match from starting inside
+  // injected context.
+  const reminderClose = '</system-reminder>';
+  const reminderEnd = combined.lastIndexOf(reminderClose);
+  const userText = reminderEnd >= 0
+    ? combined.slice(reminderEnd + reminderClose.length)
+    : combined;
+  const queryMatch = userText.match(/<user_query>([\s\S]*?)<\/user_query>/);
+  if (queryMatch?.[1]?.trim()) {
+    return queryMatch[1].trim();
+  }
+
+  // Fall back to the whole message for rows whose reminder is not closed.
+  if (reminderEnd < 0) {
+    const fallbackMatch = combined.match(/<user_query>([\s\S]*?)<\/user_query>/);
+    if (fallbackMatch?.[1]?.trim()) {
+      return fallbackMatch[1].trim();
+    }
+  }
+
+  // A message that is nothing but injected context is not a user prompt.
+  if (combined.startsWith('<system-reminder')) {
+    return '';
+  }
+
+  return combined;
+}
+
+/**
+ * Parses a provider transcript that stores exactly one session per JSONL file
+ * (Pi, OMP, WorkBuddy). Claude needs per-line `sessionId` attribution because
+ * its transcripts can be shared across sessions, so it keeps its own parser.
+ */
+async function parseSingleSessionTranscriptMatches(
+  session: SearchableSessionRow,
+  runtime: SearchRuntime,
+  extractor: SingleSessionTranscriptExtractor,
+  emptySummaryLabel: string,
+): Promise<SessionConversationResult | null> {
+  const matches: SessionConversationMatch[] = [];
+  let latestUserText: string | null = null;
+  let latestAssistantText: string | null = null;
+
+  try {
+    const fileStream = fsSync.createReadStream(session.jsonl_path);
+    const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
+
+    for await (const line of rl) {
+      if (runtime.totalMatches >= runtime.limit || runtime.isAborted()) {
+        break;
+      }
+      if (!line.trim()) {
+        continue;
+      }
+
+      let entry: AnyRecord;
+      try {
+        entry = JSON.parse(line) as AnyRecord;
+      } catch {
+        continue;
+      }
+
+      const message = extractor(entry);
+      if (!message) {
+        continue;
+      }
+
+      if (message.role === 'user') {
+        latestUserText = message.text;
+      } else {
+        latestAssistantText = message.text;
+      }
+
+      if (!runtime.matchesQuery(message.text)) {
+        continue;
+      }
+
+      const { snippet, highlights } = runtime.buildSnippet(message.text);
+      addSessionMatch(runtime, matches, {
+        role: message.role,
+        snippet,
+        highlights,
+        timestamp: message.timestamp,
+        provider: session.provider,
+        messageUuid: message.messageId,
+      });
+    }
+  } catch {
+    return null;
+  }
+
+  if (matches.length === 0) {
+    return null;
+  }
+
+  return {
+    sessionId: session.session_id,
+    provider: session.provider,
+    sessionSummary: toSummaryText(
+      session.custom_name,
+      latestUserText ?? latestAssistantText,
+      emptySummaryLabel,
+    ),
+    isArchived: session.isArchived,
+    matches,
+  };
+}
+
 async function parseSessionMatches(
   session: SearchableSessionRow,
   runtime: SearchRuntime,
@@ -1170,6 +1411,22 @@ async function parseSessionMatches(
   }
   if (session.provider === 'codex') {
     return parseCodexSessionMatches(session, runtime);
+  }
+  if (session.provider === 'pi' || session.provider === 'omp') {
+    return parseSingleSessionTranscriptMatches(
+      session,
+      runtime,
+      extractPiOmpSearchableMessage,
+      session.provider === 'pi' ? 'Pi Session' : 'OMP Session',
+    );
+  }
+  if (session.provider === 'workbuddy') {
+    return parseSingleSessionTranscriptMatches(
+      session,
+      runtime,
+      extractWorkbuddySearchableMessage,
+      'WorkBuddy Session',
+    );
   }
   return null;
 }
