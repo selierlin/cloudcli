@@ -311,3 +311,31 @@ test('startRun rejects a second concurrent run for the same session', async () =
     assert.ok(third);
   });
 });
+
+test('replay reports a gap once the buffer has rolled past the client', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('app-replay-gap', 'claude', '/workspace/demo');
+    const connection = new FakeConnection();
+    const run = chatRunRegistry.startRun({
+      appSessionId: 'app-replay-gap',
+      provider: 'claude',
+      providerSessionId: null,
+      connection,
+      userId: 'user-1',
+    });
+    assert.ok(run);
+
+    // One more event than the buffer holds, so seq 1 is evicted.
+    for (let index = 0; index < 5001; index += 1) {
+      run.writer.send({ kind: 'stream_delta', provider: 'claude', sessionId: 'native-1', content: 'x' });
+    }
+
+    assert.equal(chatRunRegistry.hasReplayGap('app-replay-gap', 0), true);
+    assert.equal(chatRunRegistry.hasReplayGap('app-replay-gap', 1), false, 'seq 2 is still the oldest buffered frame');
+    assert.equal(chatRunRegistry.hasReplayGap('app-replay-gap', 5001), false);
+
+    const replay = chatRunRegistry.replayEvents('app-replay-gap', 0);
+    assert.equal(replay.length, 5000);
+    assert.equal(replay[0].seq, 2);
+  });
+});

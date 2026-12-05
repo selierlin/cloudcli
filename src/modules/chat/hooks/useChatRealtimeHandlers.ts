@@ -292,6 +292,13 @@ export function useChatRealtimeHandlers({
           // pending tool-permission prompts for the run.
           if (!sid) return;
 
+          // The replay buffer no longer reaches back to our lastSeq, so the
+          // server sent no replay at all. Pull the authoritative tail over
+          // REST instead of running with a transcript that has holes.
+          if (msg.snapshotRequired === true) {
+            void requestLatestMessages(sid, isActiveRef.current);
+          }
+
           if (msg.isProcessing) {
             onSessionProcessing?.(sid);
           } else {

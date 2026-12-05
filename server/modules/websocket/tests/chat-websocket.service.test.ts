@@ -331,3 +331,42 @@ test('chat WebSocket converts an active WorkBuddy abort into one stopped termina
     assert.equal(connection.frames[0]?.seq, 1);
   });
 });
+
+test('chat.subscribe asks for a snapshot when the replay buffer rolled past lastSeq', async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession('app-websocket-gap', 'claude', '/workspace/demo');
+
+    const starter = new FakeConnection();
+    const run = chatRunRegistry.startRun({
+      appSessionId: 'app-websocket-gap',
+      provider: 'claude',
+      providerSessionId: null,
+      connection: starter,
+      userId: 'user-1',
+    });
+    assert.ok(run);
+    for (let index = 0; index < 5001; index += 1) {
+      run.writer.send({ kind: 'stream_delta', provider: 'claude', sessionId: 'native-1', content: 'x' });
+    }
+
+    const subscriber = new FakeConnection();
+    handleChatConnection(
+      subscriber as never,
+      {} as AuthenticatedWebSocketRequest,
+      {
+        runtime: {
+          hasBackgroundWork: () => false,
+          getPendingApprovalsForSession: () => [],
+        },
+      } as never,
+    );
+    await subscriber.receive({
+      type: 'chat.subscribe',
+      sessions: [{ sessionId: 'app-websocket-gap', lastSeq: 0 }],
+    });
+
+    const ack = subscriber.frames.find((frame) => frame.kind === 'chat_subscribed');
+    assert.equal(ack?.snapshotRequired, true);
+    assert.equal(subscriber.frames.some((frame) => typeof frame.seq === 'number'), false, 'no partial replay is sent');
+  });
+});

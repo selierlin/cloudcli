@@ -20,6 +20,7 @@ export const WS_PROTOCOL_SUBPROTOCOL_PREFIX = 'cloudcli.v';
 export const SERVER_CAPABILITIES = [
   'chat.steer',
   'chat.replay',
+  'chat.snapshot-required',
   'chat.permission-response',
   'shell',
   'plugin-ws',

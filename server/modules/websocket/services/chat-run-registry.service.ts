@@ -361,6 +361,16 @@ export const chatRunRegistry = {
   },
 
   /**
+   * True when `afterSeq` falls before the oldest event the buffer still holds:
+   * the frames in between were evicted, so replaying would leave silent holes.
+   * Callers must ask for a snapshot instead of sending a partial replay.
+   */
+  hasReplayGap(appSessionId: string, afterSeq: number): boolean {
+    const oldestSeq = runs.get(appSessionId)?.events[0]?.seq;
+    return typeof oldestSeq === 'number' && oldestSeq > afterSeq + 1;
+  },
+
+  /**
    * Emits a synthetic terminal `complete` if (and only if) the run is still
    * marked running. Used when a provider runtime throws or resolves without
    * having produced its own terminal event, and by the abort path.

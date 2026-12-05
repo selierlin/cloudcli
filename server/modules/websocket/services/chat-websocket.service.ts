@@ -788,7 +788,9 @@ async function handleChatStopTask(
 /**
  * Handles `chat.subscribe`: for each requested session, reports whether a run
  * is processing, re-attaches the live stream to this socket, replays missed
- * events (seq > lastSeq), and includes pending permission requests.
+ * events (seq > lastSeq), and includes pending permission requests. When the
+ * replay buffer no longer reaches back to `lastSeq`, the ack carries
+ * `snapshotRequired` instead and no replay is sent.
  *
  * This single message replaces the old `check-session-status`,
  * `get-pending-permissions`, and Claude-only writer reconnect flows.
@@ -819,6 +821,10 @@ function handleChatSubscribe(
 
     const run = chatRunRegistry.getRun(sessionId);
     const isProcessing = chatRunRegistry.isProcessing(sessionId);
+    // A running run's replay buffer can roll past the client's lastSeq. Saying
+    // so is the contract: the client refreshes over REST rather than accepting
+    // a replay with holes in it.
+    const snapshotRequired = isProcessing && chatRunRegistry.hasReplayGap(sessionId, lastSeq);
 
     // Future live events for this run should land on the socket that asked —
     // this is what makes mid-stream page refreshes work for all providers.
@@ -839,6 +845,7 @@ function handleChatSubscribe(
       sessionId,
       isProcessing,
       lastSeq: run?.lastSeq ?? 0,
+      snapshotRequired,
       pendingPermissions,
       timestamp: new Date().toISOString(),
     });
@@ -847,7 +854,7 @@ function handleChatSubscribe(
     // are fully persisted to the provider transcript and served over REST —
     // replaying them (e.g. after a page reload where the client's lastSeq is
     // 0) would duplicate messages the history fetch already returned.
-    if (isProcessing) {
+    if (isProcessing && !snapshotRequired) {
       for (const event of chatRunRegistry.replayEvents(sessionId, lastSeq)) {
         sendJson(ws, event);
       }
