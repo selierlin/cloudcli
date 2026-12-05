@@ -77,7 +77,10 @@ test('a Bark channel preference survives the settings dialog round-trip', async 
   });
 
   act(() => {
-    result.current.setProjectSortOrder('name');
+    result.current.setClaudePermissions((previous) => ({
+      ...previous,
+      skipPermissions: !previous.skipPermissions,
+    }));
   });
 
   await waitFor(() => {

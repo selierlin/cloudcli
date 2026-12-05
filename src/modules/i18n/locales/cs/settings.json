@@ -217,12 +217,6 @@
       "label": "Tmavý režim",
       "description": "Přepínání mezi světlým a tmavým motivem"
     },
-    "projectSorting": {
-      "label": "Řazení projektů",
-      "description": "Pořadí projektů v postranním panelu",
-      "alphabetical": "Podle abecedy",
-      "recentActivity": "Podle nedávné aktivity"
-    },
     "codeEditor": {
       "title": "Editor kódu",
       "theme": {

@@ -246,12 +246,6 @@
     "system": "Sistema"
   },
   "appearanceSettings": {
-    "projectSorting": {
-      "label": "Ordinamento progetti",
-      "description": "Come vengono ordinati i progetti nella barra laterale",
-      "alphabetical": "Alfabetico",
-      "recentActivity": "Attività recente"
-    },
     "codeEditor": {
       "title": "Editor codice",
       "theme": {

@@ -171,6 +171,12 @@ export type Project = {
   fullPath: string;
   path?: string;
   isStarred?: boolean;
+  /**
+   * Newest conversation activity recorded on the project itself, or null when
+   * it has none. The sidebar sorts on this value, so it outlives the deletion of
+   * the session that produced it.
+   */
+  lastActiveAt?: string | null;
   sessions?: ProjectSession[];
   sessionMeta?: ProjectSessionMeta;
   taskmaster?: ProjectTaskmasterInfo;
@@ -568,12 +574,11 @@ export type TranscriptRevealRequest = {
   requestId: number;
 };
 
-/** The user's locally persisted Claude preferences (allowed and disallowed tool lists, permission skipping and project sort order) read from and written back to browser storage. */
+/** The user's locally persisted Claude preferences (allowed and disallowed tool lists, and permission skipping) read from and written back to browser storage. */
 export type ClaudeSettings = {
   allowedTools: string[];
   disallowedTools: string[];
   skipPermissions: boolean;
-  projectSortOrder: string;
   lastUpdated?: string;
   [key: string]: unknown;
 };
@@ -2354,9 +2359,6 @@ export type SidebarProjectListProps = SessionRowActions & {
  * resolves to.
  */
 export type ThemeMode = 'light' | 'dark' | 'system';
-
-/** The ordering applied to the project list, either alphabetically by name or by most recent activity, persisted alongside the user's appearance settings. */
-export type ProjectSortOrder = 'name' | 'date';
 
 /** Which list the sidebar is currently showing: projects, conversation search results, running sessions or archived items. */
 export type SidebarSearchMode = 'projects' | 'conversations' | 'running' | 'archived' | 'scheduledTasks';

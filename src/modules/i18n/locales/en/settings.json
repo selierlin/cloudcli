@@ -403,12 +403,6 @@
     "familyGroup": "{{family}} tokens"
   },
   "appearanceSettings": {
-    "projectSorting": {
-      "label": "Project Sorting",
-      "description": "How projects are ordered in the sidebar",
-      "alphabetical": "Alphabetical",
-      "recentActivity": "Recent Activity"
-    },
     "codeEditor": {
       "title": "Code Editor",
       "theme": {

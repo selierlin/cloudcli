@@ -70,3 +70,31 @@ test('projectsDb.createProjectPath returns active_conflict for active duplicates
     assert.equal(conflict.project?.isArchived, 0);
   });
 });
+
+test('projectsDb.touchLastActiveAt advances but never rewinds the timestamp', async () => {
+  await withIsolatedDatabase(() => {
+    projectsDb.createProjectPath('/workspace/activity-project');
+    const readActivity = () => projectsDb.getProjectPath('/workspace/activity-project')?.last_active_at;
+
+    assert.equal(readActivity(), null);
+
+    projectsDb.touchLastActiveAt('/workspace/activity-project', '2026-01-01T10:00:00.000Z');
+    assert.equal(readActivity(), '2026-01-01T10:00:00.000Z');
+
+    projectsDb.touchLastActiveAt('/workspace/activity-project', '2025-12-31T10:00:00.000Z');
+    assert.equal(readActivity(), '2026-01-01T10:00:00.000Z');
+
+    projectsDb.touchLastActiveAt('/workspace/activity-project', '2026-01-02T09:30:00.000Z');
+    assert.equal(readActivity(), '2026-01-02T09:30:00.000Z');
+  });
+});
+
+test('projectsDb.touchLastActiveAt ignores a missing or unusable timestamp', async () => {
+  await withIsolatedDatabase(() => {
+    projectsDb.createProjectPath('/workspace/quiet-project');
+    projectsDb.touchLastActiveAt('/workspace/quiet-project', undefined);
+    projectsDb.touchLastActiveAt('/workspace/quiet-project', 'not-a-date');
+
+    assert.equal(projectsDb.getProjectPath('/workspace/quiet-project')?.last_active_at, null);
+  });
+});

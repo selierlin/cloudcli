@@ -247,12 +247,6 @@
       "dark": "Gelap",
       "system": "Ikuti tampilan sistem"
     },
-    "projectSorting": {
-      "label": "Urutan Proyek",
-      "description": "Cara proyek diurutkan di sidebar",
-      "alphabetical": "Alfabetis",
-      "recentActivity": "Aktivitas Terbaru"
-    },
     "codeEditor": {
       "title": "Editor Kode",
       "theme": {

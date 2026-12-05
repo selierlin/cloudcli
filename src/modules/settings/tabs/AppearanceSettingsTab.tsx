@@ -10,7 +10,7 @@ import {
   TERMINAL_FONT_SIZE_OPTIONS,
   UI_FONT_SIZE_OPTIONS,
 } from '@/shared/utils';
-import type { CodeEditorSettingsState, CodeFontFamilyId, FontFamilyId, ProjectSortOrder, TerminalFontFamilyId } from '@/shared/types';
+import type { CodeEditorSettingsState, CodeFontFamilyId, FontFamilyId, TerminalFontFamilyId } from '@/shared/types';
 import { LanguageSelector } from '@/modules/i18n';
 import { useChatFontSettings } from '@/modules/quick-settings-panel';
 import SettingsCard from '@/modules/settings/SettingsCard';
@@ -29,8 +29,6 @@ import UserThemesSection from '@/modules/settings/UserThemesSection';
 const SELECT_CLASS = 'w-full sm:w-40';
 
 type AppearanceSettingsTabProps = {
-  projectSortOrder: ProjectSortOrder;
-  onProjectSortOrderChange: (value: ProjectSortOrder) => void;
   codeEditorSettings: CodeEditorSettingsState;
   onCodeEditorWordWrapChange: (value: boolean) => void;
   onCodeEditorShowMinimapChange: (value: boolean) => void;
@@ -38,10 +36,8 @@ type AppearanceSettingsTabProps = {
   onCodeEditorFontSizeChange: (value: string) => void;
 };
 
-/** Rendered by Settings for the "appearance" tab, covering theme, project sorting and code editor preferences. */
+/** Rendered by Settings for the "appearance" tab, covering theme and code editor preferences. */
 export default function AppearanceSettingsTab({
-  projectSortOrder,
-  onProjectSortOrderChange,
   codeEditorSettings,
   onCodeEditorWordWrapChange,
   onCodeEditorShowMinimapChange,
@@ -84,24 +80,6 @@ export default function AppearanceSettingsTab({
       <SettingsSection title={t('mainTabs.appearance')}>
         <SettingsCard>
           <LanguageSelector />
-        </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection title={t('appearanceSettings.projectSorting.label')}>
-        <SettingsCard>
-          <SettingsRow
-            label={t('appearanceSettings.projectSorting.label')}
-            description={t('appearanceSettings.projectSorting.description')}
-          >
-            <Select
-              className={SELECT_CLASS}
-              value={projectSortOrder}
-              onChange={(event) => onProjectSortOrderChange(event.target.value as ProjectSortOrder)}
-            >
-              <option value="name">{t('appearanceSettings.projectSorting.alphabetical')}</option>
-              <option value="date">{t('appearanceSettings.projectSorting.recentActivity')}</option>
-            </Select>
-          </SettingsRow>
         </SettingsCard>
       </SettingsSection>
 

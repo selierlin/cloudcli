@@ -1,9 +1,5 @@
-import type { ProjectSortOrder, SidebarSearchMode } from '@/shared/types';
+import type { SidebarSearchMode } from '@/shared/types';
 import { readUserPreference } from '@/shared/userSettings';
-
-export const readProjectSortOrder = (): ProjectSortOrder => (
-  readUserPreference<ProjectSortOrder>('projectSortOrder', 'date') === 'name' ? 'name' : 'date'
-);
 
 const SIDEBAR_SEARCH_MODES: SidebarSearchMode[] = [
   'projects',

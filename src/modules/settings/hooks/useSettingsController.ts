@@ -13,7 +13,7 @@ import {
   writeUserPreferences,
 } from '@/shared/userSettings';
 import { useProviderAuthStatus } from '@/modules/provider-auth';
-import type { AgentProvider, ClaudePermissionsState, CodeEditorSettingsState, CodexPermissionMode, CursorPermissionsState, DshPermissionMode, LLMProvider, NotificationPreferencesState, OpenCodePermissionMode, OpenclawPermissionMode, OmpPermissionMode, PermissionMode, PiPermissionMode, ProjectSortOrder, SettingsMainTab, WorkbuddyPermissionMode, ZcodePermissionMode } from '@/shared/types';
+import type { AgentProvider, ClaudePermissionsState, CodeEditorSettingsState, CodexPermissionMode, CursorPermissionsState, DshPermissionMode, LLMProvider, NotificationPreferencesState, OpenCodePermissionMode, OpenclawPermissionMode, OmpPermissionMode, PermissionMode, PiPermissionMode, SettingsMainTab, WorkbuddyPermissionMode, ZcodePermissionMode } from '@/shared/types';
 
 const DEFAULT_CURSOR_PERMISSIONS: CursorPermissionsState = {
   allowedCommands: [],
@@ -35,7 +35,6 @@ type ClaudeSettingsStorage = {
   allowedTools?: string[];
   disallowedTools?: string[];
   skipPermissions?: boolean;
-  projectSortOrder?: ProjectSortOrder;
 };
 
 type CursorSettingsStorage = {
@@ -231,7 +230,6 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
   // Auto-save stays disabled until the current dialog opening has finished
   // loading its persisted values, which must become the comparison baseline.
   const [settingsHydrated, setSettingsHydrated] = useState(false);
-  const [projectSortOrder, setProjectSortOrder] = useState<ProjectSortOrder>('date');
   const [codeEditorSettings, setCodeEditorSettings] = useState<CodeEditorSettingsState>(() => (
     readCodeEditorSettings()
   ));
@@ -277,8 +275,6 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
         disallowedTools: savedClaudeSettings.disallowedTools || [],
         skipPermissions: Boolean(savedClaudeSettings.skipPermissions),
       });
-      setProjectSortOrder(readUserPreference<ProjectSortOrder>('projectSortOrder', 'date') === 'name' ? 'name' : 'date');
-
       const savedCursorSettings = readUserPreference<CursorSettingsStorage>('cursorPermissions', {});
       setCursorPermissions({
         allowedCommands: savedCursorSettings.allowedCommands || [],
@@ -332,7 +328,6 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
       setOmpPermissionModeState('default');
       setOpenclawPermissionModeState('default');
       setOpenCodePermissionModeState('default');
-      setProjectSortOrder('date');
     }
   }, []);
 
@@ -369,7 +364,6 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
           disallowedTools: claudePermissions.disallowedTools,
           skipPermissions: claudePermissions.skipPermissions,
         },
-        projectSortOrder,
         cursorPermissions: {
           allowedCommands: cursorPermissions.allowedCommands,
           disallowedCommands: cursorPermissions.disallowedCommands,
@@ -427,7 +421,6 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     cursorPermissions.disallowedCommands,
     cursorPermissions.skipPermissions,
     notificationPreferences,
-    projectSortOrder,
   ]);
 
   // Persist on the user's edit rather than in an effect keyed on the settings
@@ -495,7 +488,6 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     ompPermissionMode,
     openclawPermissionMode,
     notificationPreferences,
-    projectSortOrder,
   ]);
 
   // The values loaded for this opening are the baseline, not a user edit.
@@ -570,8 +562,6 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     isDarkMode,
     toggleDarkMode,
     saveStatus,
-    projectSortOrder,
-    setProjectSortOrder,
     codeEditorSettings,
     updateCodeEditorSetting,
     claudePermissions,

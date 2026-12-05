@@ -63,6 +63,12 @@ export type ProjectListItem = {
   displayName: string;
   fullPath: string;
   isStarred: boolean;
+  /**
+   * Newest conversation activity recorded on the project itself, or null when
+   * it has never had one. The sidebar sorts on this value, which is why deleting
+   * the session that produced it does not reorder the project.
+   */
+  lastActiveAt: string | null;
   sessions: SessionSummary[];
   sessionMeta: {
     hasMore: boolean;
@@ -258,6 +264,7 @@ export async function getProjectsWithSessions(
     project_path: string;
     custom_project_name?: string | null;
     isStarred?: number;
+    last_active_at?: string | null;
   }>;
   const totalProjects = projectRows.length;
   const projects: ProjectListItem[] = [];
@@ -292,6 +299,7 @@ export async function getProjectsWithSessions(
       displayName,
       fullPath: projectPath,
       isStarred: Boolean(row.isStarred),
+      lastActiveAt: row.last_active_at ?? null,
       sessions: sessionsPage.sessions,
       sessionMeta: {
         hasMore: sessionsPage.hasMore,
@@ -328,6 +336,7 @@ export async function getArchivedProjectsWithSessions(
     project_path: string;
     custom_project_name?: string | null;
     isStarred?: number;
+    last_active_at?: string | null;
   }>;
 
   const archivedProjects: ArchivedProjectListItem[] = [];
@@ -346,6 +355,7 @@ export async function getArchivedProjectsWithSessions(
       displayName,
       fullPath: row.project_path,
       isStarred: Boolean(row.isStarred),
+      lastActiveAt: row.last_active_at ?? null,
       isArchived: true,
       sessions: sessionsPage.sessions,
       sessionMeta: {

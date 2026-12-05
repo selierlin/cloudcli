@@ -272,12 +272,6 @@
     "system": "Sistem"
   },
   "appearanceSettings": {
-    "projectSorting": {
-      "label": "Proje Sıralama",
-      "description": "Projelerin kenar çubuğunda nasıl sıralanacağı",
-      "alphabetical": "Alfabetik",
-      "recentActivity": "Son Etkinlik"
-    },
     "codeEditor": {
       "title": "Kod Editörü",
       "theme": {

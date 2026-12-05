@@ -599,3 +599,40 @@ test('an ai-generated title never replaces a manual rename', async () => {
     assert.equal(sessionsDb.getSessionById(sessionId)?.name_source, 'manual_rename');
   });
 });
+
+test('a session message advances its project activity, and deleting the session keeps it', async () => {
+  await withIsolatedDatabase(() => {
+    const project = '/workspace/activity-project';
+    const readActivity = () => projectsDb.getProjectPath(project)?.last_active_at;
+
+    sessionsDb.createSession(
+      'activity-session', 'claude', project, 'Activity',
+      undefined, '2026-01-01T10:00:00.000Z', null, 'provider_title', '2026-01-01T10:00:00.000Z',
+    );
+    assert.equal(readActivity(), '2026-01-01T10:00:00.000Z');
+
+    // A rescan that reports no timestamps is metadata-only: it must not count
+    // as activity even though it touches the session row's updated_at.
+    sessionsDb.createSession('activity-session', 'claude', project, 'Activity');
+    assert.equal(readActivity(), '2026-01-01T10:00:00.000Z');
+
+    // An older report cannot rewind what a real conversation established.
+    sessionsDb.createSession(
+      'activity-session', 'claude', project, 'Activity',
+      undefined, '2025-12-31T10:00:00.000Z',
+    );
+    assert.equal(readActivity(), '2026-01-01T10:00:00.000Z');
+
+    // A newer message moves it forward.
+    sessionsDb.createSession(
+      'activity-session', 'claude', project, 'Activity',
+      undefined, '2026-02-01T10:00:00.000Z',
+    );
+    assert.equal(readActivity(), '2026-02-01T10:00:00.000Z');
+
+    // Deleting the only session must leave the project's recorded activity in
+    // place; that is what keeps the sidebar order from collapsing.
+    assert.equal(sessionsDb.deleteSessionById('activity-session'), true);
+    assert.equal(readActivity(), '2026-02-01T10:00:00.000Z');
+  });
+});

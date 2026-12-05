@@ -247,12 +247,6 @@
       "dark": "Escuro",
       "system": "Seguir a aparência do sistema"
     },
-    "projectSorting": {
-      "label": "Ordenação de projetos",
-      "description": "Como os projetos são ordenados na barra lateral",
-      "alphabetical": "Alfabética",
-      "recentActivity": "Atividade recente"
-    },
     "codeEditor": {
       "title": "Editor de código",
       "theme": {

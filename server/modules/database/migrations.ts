@@ -595,6 +595,45 @@ const ensureProjectsForSessionPaths = (db: Database): void => {
 };
 
 /**
+ * Adds the project-level activity timestamp the sidebar sorts projects by.
+ *
+ * Only a database that does not have the column yet is backfilled: the value is
+ * the newest conversation timestamp among the project's sessions, normalized to
+ * the same ISO shape `sessions.content_updated_at` uses. This runs after
+ * `ensureProjectsForSessionPaths` so every session-backed project already has a
+ * row to receive the value. Later boots leave the column alone, which is what
+ * lets a project keep its timestamp after all its sessions are deleted.
+ */
+const addProjectLastActiveAtColumn = (db: Database): void => {
+  if (!tableExists(db, 'projects')) {
+    return;
+  }
+
+  const columnNames = getTableInfo(db, 'projects').map((column) => column.name);
+  if (columnNames.includes('last_active_at')) {
+    return;
+  }
+
+  addColumnToTableIfNotExists(db, 'projects', columnNames, 'last_active_at', 'DATETIME');
+  if (!tableExists(db, 'sessions')) {
+    return;
+  }
+
+  db.exec(`
+    UPDATE projects
+    SET last_active_at = (
+      SELECT strftime('%Y-%m-%dT%H:%M:%fZ',
+                      COALESCE(s.content_updated_at, s.updated_at, s.created_at))
+      FROM sessions s
+      WHERE s.project_path = projects.project_path
+      ORDER BY julianday(COALESCE(s.content_updated_at, s.updated_at, s.created_at)) DESC
+      LIMIT 1
+    )
+    WHERE last_active_at IS NULL
+  `);
+};
+
+/**
  * Extracts the provider ids listed in a `provider_models` CHECK constraint
  * (e.g. `CHECK (provider IN ('claude', 'cursor', ...))`). Returns an empty set
  * when the constraint cannot be parsed.
@@ -779,6 +818,7 @@ export const runMigrations = (db: Database) => {
     addSessionContentUpdatedAtColumn(db);
     addSessionIsEphemeralColumn(db);
     ensureProjectsForSessionPaths(db);
+    addProjectLastActiveAtColumn(db);
     db.exec(SCHEDULED_MESSAGES_TABLE_SCHEMA_SQL);
     db.exec(SCHEDULED_TASKS_TABLE_SCHEMA_SQL);
     db.exec(SCHEDULED_TASK_RUNS_TABLE_SCHEMA_SQL);

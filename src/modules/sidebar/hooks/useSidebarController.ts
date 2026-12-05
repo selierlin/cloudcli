@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 
 import { api } from '@/shared/api';
-import { subscribeToUserPreferences, writeUserPreference } from '@/shared/userSettings';
+import { writeUserPreference } from '@/shared/userSettings';
 import { usePaletteOps } from '@/modules/command-palette';
-import type { ArchivedProjectListItem, ArchivedSessionListItem, BatchArchivedSessionDeleteConfirmation, BatchSessionArchiveConfirmation, ConversationProjectResult, ConversationSearchResults, CreatedConversationSignal, LLMProvider, Project, ProjectSession, ProjectSortOrder, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, SessionTitleSearchResult, SessionWithProvider, SidebarProjectRevealRequest, SidebarSearchMode } from '@/shared/types';
+import type { ArchivedProjectListItem, ArchivedSessionListItem, BatchArchivedSessionDeleteConfirmation, BatchSessionArchiveConfirmation, ConversationProjectResult, ConversationSearchResults, CreatedConversationSignal, LLMProvider, Project, ProjectSession, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, SessionTitleSearchResult, SessionWithProvider, SidebarProjectRevealRequest, SidebarSearchMode } from '@/shared/types';
 import {
   applyOptimisticSessionParentState,
   applyOptimisticSessionPinState,
@@ -19,7 +19,6 @@ import {
 import {
   clearLegacyStarredProjectIds,
   readLegacyStarredProjectIds,
-  readProjectSortOrder,
   readSidebarSearchMode,
 } from '@/modules/sidebar/utils/sidebarStoredPreferences';
 
@@ -158,7 +157,6 @@ export function useSidebarController({
   const [showNewProject, setShowNewProject] = useState(false);
   const [initialSessionsLoaded, setInitialSessionsLoaded] = useState<Set<string>>(new Set());
   const [currentTime, setCurrentTime] = useState(new Date());
-  const [projectSortOrder, setProjectSortOrder] = useState<ProjectSortOrder>('date');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [searchFilter, setSearchFilter] = useState('');
   const [deletingProjects, setDeletingProjects] = useState<Set<string>>(new Set());
@@ -285,18 +283,6 @@ export function useSidebarController({
       setInitialSessionsLoaded(loadedProjects);
     }
   }, [projects, isLoading]);
-
-  // The sort order used to be polled once a second (plus a `storage` listener
-  // for other tabs) because nothing announced a change. The preference store
-  // notifies on every write and on every hydrate, so both are unnecessary.
-  useEffect(() => {
-    const loadSortOrder = () => {
-      setProjectSortOrder(readProjectSortOrder());
-    };
-
-    loadSortOrder();
-    return subscribeToUserPreferences(loadSortOrder);
-  }, []);
 
   useEffect(() => {
     onRefreshRef.current = onRefresh;
@@ -921,8 +907,8 @@ export function useSidebarController({
   );
 
   const sortedProjects = useMemo(
-    () => sortProjects(projectsWithResolvedParentState, projectSortOrder),
-    [projectSortOrder, projectsWithResolvedParentState],
+    () => sortProjects(projectsWithResolvedParentState),
+    [projectsWithResolvedParentState],
   );
 
   const runningProjects = useMemo(() => {

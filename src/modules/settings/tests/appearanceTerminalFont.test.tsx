@@ -49,8 +49,6 @@ function renderTab() {
     <ThemeProvider>
       <UiPreferencesProvider>
         <AppearanceSettingsTab
-          projectSortOrder="name"
-          onProjectSortOrderChange={noop}
           codeEditorSettings={{ wordWrap: false, showMinimap: false, lineNumbers: true, fontSize: '13' }}
           onCodeEditorWordWrapChange={noop}
           onCodeEditorShowMinimapChange={noop}

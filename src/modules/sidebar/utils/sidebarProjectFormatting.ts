@@ -4,7 +4,6 @@ import type {
   LLMProvider,
   Project,
   ProjectSession,
-  ProjectSortOrder,
   RecentConversationListItem,
   SessionWithProvider,
   SettingsProject,
@@ -88,45 +87,56 @@ export const getAllSessions = (project: Project): SessionWithProvider[] => {
   return sessions;
 };
 
-const getProjectLastActivity = (project: Project): Date => {
-  const sessions = getAllSessions(project);
-  if (sessions.length === 0) {
-    return new Date(0);
-  }
+/**
+ * The instant the sidebar sorts one project by.
+ *
+ * Takes the later of the project's persisted `lastActiveAt` and the newest
+ * activity among its currently loaded sessions. The persisted value is the
+ * durable one — it outlives deleting that session and is what a refetch returns
+ * — while the loaded-session maximum lets a `session_upserted` event move the
+ * project immediately, before the next refetch writes the same instant onto the
+ * project row.
+ */
+const getProjectLastActivityMs = (project: Project): number => {
+  const persistedMs = project.lastActiveAt ? Date.parse(project.lastActiveAt) : Number.NaN;
+  const sessionsMs = getAllSessions(project).reduce((latest, session) => {
+    const sessionMs = getSessionDate(session).getTime();
+    return sessionMs > latest ? sessionMs : latest;
+  }, 0);
 
-  return sessions.reduce((latest, session) => {
-    const sessionDate = getSessionDate(session);
-    return sessionDate > latest ? sessionDate : latest;
-  }, new Date(0));
+  return Number.isNaN(persistedMs) ? sessionsMs : Math.max(persistedMs, sessionsMs);
 };
 
-export const sortProjects = (
-  projects: Project[],
-  projectSortOrder: ProjectSortOrder,
-): Project[] => {
-  const byName = [...projects];
+/**
+ * Orders the sidebar's project list: starred projects first, then by activity
+ * instant descending. Name (then `projectId`) breaks ties so equal timestamps —
+ * including a pair of never-active projects — cannot swap places between
+ * renders. The activity instant comes from the project row, not from whichever
+ * sessions happen to be loaded, so ordering survives session pagination and
+ * deletion.
+ */
+export const sortProjects = (projects: Project[]): Project[] => {
+  const sorted = [...projects];
 
-  byName.sort((projectA, projectB) => {
-    // Star order now comes from backend `projects.isStarred`.
+  sorted.sort((projectA, projectB) => {
     const aStarred = Boolean(projectA.isStarred);
     const bStarred = Boolean(projectB.isStarred);
 
-    if (aStarred && !bStarred) {
-      return -1;
+    if (aStarred !== bStarred) {
+      return aStarred ? -1 : 1;
     }
 
-    if (!aStarred && bStarred) {
-      return 1;
+    const activityDelta = getProjectLastActivityMs(projectB) - getProjectLastActivityMs(projectA);
+    if (activityDelta !== 0) {
+      return activityDelta;
     }
 
-    if (projectSortOrder === 'date') {
-      return getProjectLastActivity(projectB).getTime() - getProjectLastActivity(projectA).getTime();
-    }
-
-    return (projectA.displayName || projectA.projectId).localeCompare(projectB.displayName || projectB.projectId);
+    const nameDelta = (projectA.displayName || projectA.projectId)
+      .localeCompare(projectB.displayName || projectB.projectId);
+    return nameDelta !== 0 ? nameDelta : projectA.projectId.localeCompare(projectB.projectId);
   });
 
-  return byName;
+  return sorted;
 };
 
 /** True when one project's display name or path contains the given pre-normalized search text. */

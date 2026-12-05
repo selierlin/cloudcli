@@ -56,8 +56,6 @@ function Settings({ isOpen, onClose, projects = [], initialTab = 'appearance' }:
     activeTab,
     setActiveTab,
     saveStatus,
-    projectSortOrder,
-    setProjectSortOrder,
     codeEditorSettings,
     updateCodeEditorSetting,
     claudePermissions,
@@ -281,8 +279,6 @@ function Settings({ isOpen, onClose, projects = [], initialTab = 'appearance' }:
             >
               {activeTab === 'appearance' && (
                 <AppearanceSettingsTab
-                  projectSortOrder={projectSortOrder}
-                  onProjectSortOrderChange={setProjectSortOrder}
                   codeEditorSettings={codeEditorSettings}
                   onCodeEditorWordWrapChange={(value) => updateCodeEditorSetting('wordWrap', value)}
                   onCodeEditorShowMinimapChange={(value) => updateCodeEditorSetting('showMinimap', value)}

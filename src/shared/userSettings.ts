@@ -49,7 +49,6 @@ export type UserPreferences = {
   themePasteFormat: 'json' | 'css';
   userLanguage: string;
   tasksEnabled: boolean;
-  projectSortOrder: 'name' | 'date';
   /** Which section the sidebar's mode strip is on, so a reload lands back on it. */
   sidebarSearchMode: SidebarSearchMode;
   claudePermissions: unknown;
@@ -123,7 +122,6 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   themePasteFormat: '',
   userLanguage: 'userLanguage',
   tasksEnabled: 'tasks-enabled',
-  projectSortOrder: 'claude-settings',
   // Never had a browser-local home. An empty legacy key leaves it unset, so the
   // server's copy wins and a fresh install starts on `projects`.
   sidebarSearchMode: '',
@@ -312,8 +310,8 @@ export function subscribeToUserPreferences(listener: () => void): () => void {
 /**
  * Reads what a preference was stored under before this module existed.
  *
- * `claude-settings` held four settings in one blob, so `projectSortOrder` and
- * `claudePermissions` are pulled out of it separately.
+ * `claude-settings` held several settings in one blob, so `claudePermissions`
+ * is pulled out of it rather than read as the whole record.
  */
 function readLegacyPreference(key: UserPreferenceKey): unknown {
   const storageKey = LEGACY_STORAGE_KEYS[key];
@@ -341,10 +339,6 @@ function readLegacyPreference(key: UserPreferenceKey): unknown {
     parsed = JSON.parse(raw);
   } catch {
     return undefined;
-  }
-
-  if (key === 'projectSortOrder') {
-    return isRecord(parsed) ? parsed.projectSortOrder : undefined;
   }
 
   if (key === 'claudePermissions') {

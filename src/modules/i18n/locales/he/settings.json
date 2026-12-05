@@ -248,12 +248,6 @@
       "dark": "כהה",
       "system": "לפי מראה המערכת"
     },
-    "projectSorting": {
-      "label": "מיון פרויקטים",
-      "description": "סדר הפרויקטים בסרגל הצד",
-      "alphabetical": "לפי א-ב",
-      "recentActivity": "פעילות אחרונה"
-    },
     "codeEditor": {
       "title": "עורך קוד",
       "theme": {

@@ -134,12 +134,11 @@ test('hydrate seeds a preference the server has never seen from its legacy key',
   assert.equal((saved[0] as Record<string, unknown>).theme, 'dark');
 });
 
-test('hydrate splits the legacy claude-settings blob into permissions and sort order', async () => {
+test('hydrate extracts claude permissions from the legacy claude-settings blob', async () => {
   localStorage.setItem('claude-settings', JSON.stringify({
     allowedTools: ['Read'],
     disallowedTools: ['Bash'],
     skipPermissions: true,
-    projectSortOrder: 'date',
     lastUpdated: '2026-01-01T00:00:00.000Z',
   }));
 
@@ -151,7 +150,6 @@ test('hydrate splits the legacy claude-settings blob into permissions and sort o
     disallowedTools: ['Bash'],
     skipPermissions: true,
   });
-  assert.equal(store.readUserPreference('projectSortOrder', 'name'), 'date');
 });
 
 test('hydrate reassembles the four separate code-editor keys into one preference', async () => {

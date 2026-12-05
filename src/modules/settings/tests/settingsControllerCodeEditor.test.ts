@@ -169,7 +169,10 @@ test('changing a hydrated setting still auto-saves after the debounce', async ()
   });
 
   act(() => {
-    result.current.setProjectSortOrder('name');
+    result.current.setClaudePermissions((previous) => ({
+      ...previous,
+      skipPermissions: !previous.skipPermissions,
+    }));
   });
 
   await waitFor(() => {

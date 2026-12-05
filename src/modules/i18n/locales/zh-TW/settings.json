@@ -250,12 +250,6 @@
     "system": "跟隨系統"
   },
   "appearanceSettings": {
-    "projectSorting": {
-      "label": "專案排序",
-      "description": "專案在側邊欄中的排列方式",
-      "alphabetical": "依字母順序",
-      "recentActivity": "最近活動"
-    },
     "codeEditor": {
       "title": "程式碼編輯器",
       "theme": {

@@ -45,19 +45,14 @@ export const safeLocalStorage = {
 /**
  * Claude's tool-permission settings, stored in auth.db so the allow-list a user
  * builds up on one machine applies on the next.
- *
- * `projectSortOrder` is a separate preference now, but stays on the returned
- * object because ClaudeSettings still describes the whole legacy blob.
  */
 export function getClaudeSettings(): ClaudeSettings {
   const stored = readUserPreference<Partial<ClaudeSettings>>('claudePermissions', {});
-  const storedProjectSortOrder = readUserPreference<ClaudeSettings['projectSortOrder']>('projectSortOrder', 'date');
 
   return {
     allowedTools: Array.isArray(stored.allowedTools) ? stored.allowedTools : [],
     disallowedTools: Array.isArray(stored.disallowedTools) ? stored.disallowedTools : [],
     skipPermissions: Boolean(stored.skipPermissions),
-    projectSortOrder: storedProjectSortOrder === 'name' ? 'name' : 'date',
   };
 }
 

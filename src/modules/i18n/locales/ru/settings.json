@@ -246,12 +246,6 @@
     "system": "Системная"
   },
   "appearanceSettings": {
-    "projectSorting": {
-      "label": "Сортировка проектов",
-      "description": "Как проекты упорядочены на боковой панели",
-      "alphabetical": "По алфавиту",
-      "recentActivity": "По недавней активности"
-    },
     "codeEditor": {
       "title": "Редактор кода",
       "theme": {

@@ -1620,6 +1620,13 @@ export type ProjectRepositoryRow = {
   custom_project_name: string | null;
   isStarred: number;
   isArchived: number;
+  /**
+   * Newest conversation activity recorded for the project, or null when none.
+   * Optional so callers that only need identity/archive fields can keep their
+   * fixtures and stubs small; every repository query that returns the full row
+   * selects it.
+   */
+  last_active_at?: string | null;
 };
 
 /**

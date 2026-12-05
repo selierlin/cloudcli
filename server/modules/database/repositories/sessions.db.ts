@@ -262,7 +262,8 @@ export const sessionsDb = {
       // explicit updatedAt newer than the stored one — reactivates the row.
       // The ON CONFLICT branch below keeps its own, opposite "omitted
       // timestamp counts as activity" rule for app-created legacy rows.
-      db.prepare(
+      const activityTimestamp = contentUpdatedAtValue ?? updatedAtValue;
+      const updateResult = db.prepare(
         `UPDATE sessions SET
            provider = ?,
            updated_at = COALESCE(?, CURRENT_TIMESTAMP),
@@ -306,6 +307,13 @@ export const sessionsDb = {
         updatedAtValue,
         updatedAtValue
       );
+
+      // Only a row the statement actually touched counts as activity: an
+      // archived row ignores an older report, and a metadata-only rescan passes
+      // no timestamp at all (touchLastActiveAt ignores it).
+      if (updateResult.changes > 0) {
+        projectsDb.touchLastActiveAt(normalizedProjectPath, activityTimestamp);
+      }
 
       return existing.session_id;
     }
@@ -382,6 +390,8 @@ export const sessionsDb = {
       contentUpdatedAtValue,
       updatedAtValue
     );
+
+    projectsDb.touchLastActiveAt(normalizedProjectPath, contentUpdatedAtValue ?? updatedAtValue);
 
     return providerSessionId;
   },
