@@ -1,4 +1,5 @@
 import { getConnection } from '@/modules/database/connection.js';
+import { decryptSecret, encryptSecret } from '@/shared/secrets.js';
 
 /**
  * One published transcript snapshot.
@@ -54,7 +55,7 @@ function toRecord(row: SharedTranscriptRow): SharedTranscriptRecord {
   return {
     shareId: row.share_id,
     tokenHash: row.token_hash,
-    token: row.token,
+    token: row.token ? decryptSecret(row.token) : null,
     sessionId: row.session_id,
     title: row.title,
     fileName: row.file_name,
@@ -85,7 +86,7 @@ export const sharedTranscriptsDb = {
       .run(
         input.shareId,
         input.tokenHash,
-        input.token,
+        encryptSecret(input.token),
         input.sessionId,
         input.title,
         input.fileName,

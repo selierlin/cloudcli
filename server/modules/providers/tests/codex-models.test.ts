@@ -7,6 +7,9 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { appConfigDb, closeConnection, initializeDatabase } from '@/modules/database/index.js';
+
+// app_config values are encrypted at rest, so the test needs a master key.
+process.env.CLOUDCLI_MASTER_KEY ??= '00'.repeat(32);
 import {
   CodexProviderModels,
   CODEX_PREDEFINED_MODELS,

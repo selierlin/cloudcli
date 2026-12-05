@@ -54,7 +54,7 @@
     "postbuild:server": "node scripts/promote-dist-server.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p server/tsconfig.json",
-    "test": "tsx --tsconfig server/tsconfig.json --test \"server/**/*.test.ts\" \"server/**/*.test.js\"",
+    "test": "cross-env CLOUDCLI_MASTER_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef tsx --tsconfig server/tsconfig.json --test \"server/**/*.test.ts\" \"server/**/*.test.js\"",
     "test:client": "vitest run",
     "test:transcript:serve": "vite --config tests/transcript-layout/vite.config.ts",
     "test:transcript": "playwright test --config playwright.transcript.config.ts",

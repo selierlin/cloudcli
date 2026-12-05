@@ -5,6 +5,7 @@
  */
 
 import { getConnection } from '@/modules/database/connection.js';
+import { decryptSecret, encryptSecret } from '@/shared/secrets.js';
 
 type PushSubscriptionLookupRow = {
   endpoint: string;
@@ -28,17 +29,23 @@ export const pushSubscriptionsDb = {
          user_id = excluded.user_id,
          keys_p256dh = excluded.keys_p256dh,
          keys_auth = excluded.keys_auth`
-    ).run(userId, endpoint, keysP256dh, keysAuth);
+    ).run(userId, endpoint, encryptSecret(keysP256dh), encryptSecret(keysAuth));
   },
 
   /** Returns all subscriptions for a user. */
   getPushSubscriptions(userId: number): PushSubscriptionLookupRow[] {
     const db = getConnection();
-    return db
+    const rows = db
       .prepare(
         'SELECT endpoint, keys_p256dh, keys_auth FROM push_subscriptions WHERE user_id = ?'
       )
       .all(userId) as PushSubscriptionLookupRow[];
+
+    return rows.map((row) => ({
+      ...row,
+      keys_p256dh: decryptSecret(row.keys_p256dh),
+      keys_auth: decryptSecret(row.keys_auth),
+    }));
   },
 
   /** Deletes one subscription by endpoint. */

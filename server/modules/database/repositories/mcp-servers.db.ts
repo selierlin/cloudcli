@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { getConnection } from '@/modules/database/connection.js';
+import { decryptSecret, encryptSecret } from '@/shared/secrets.js';
 import type { LLMProvider, McpCatalogConfig, McpCatalogEntry, McpTransport } from '@/shared/types.js';
 
 type McpServerRow = {
@@ -89,7 +90,7 @@ const toMcpCatalogEntry = (row: McpServerRow): McpCatalogEntry => ({
   id: row.id,
   name: row.name,
   transport: row.transport,
-  config: parseServerConfig(row.server_config),
+  config: parseServerConfig(decryptSecret(row.server_config)),
   enabled: toEnabledMap(row),
   createdAt: row.created_at,
   updatedAt: row.updated_at,
@@ -130,7 +131,7 @@ export const mcpServersDb = {
     const id = randomUUID();
     db.prepare(
       'INSERT INTO mcp_servers (id, name, transport, server_config) VALUES (?, ?, ?, ?)',
-    ).run(id, draft.name, draft.transport, JSON.stringify(draft.config));
+    ).run(id, draft.name, draft.transport, encryptSecret(JSON.stringify(draft.config)));
 
     const row = readMcpServerRow(id);
     if (!row) {
@@ -147,7 +148,7 @@ export const mcpServersDb = {
         SET name = ?, transport = ?, server_config = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
       `)
-      .run(draft.name, draft.transport, JSON.stringify(draft.config), id);
+      .run(draft.name, draft.transport, encryptSecret(JSON.stringify(draft.config)), id);
 
     if (result.changes === 0) {
       return null;

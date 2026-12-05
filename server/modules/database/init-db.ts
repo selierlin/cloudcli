@@ -1,4 +1,5 @@
 import { getConnection } from "@/modules/database/connection.js";
+import { encryptExistingSecrets } from "@/modules/database/encrypt-secrets.js";
 import { runMigrations } from "@/modules/database/migrations.js";
 import { INIT_SCHEMA_SQL } from "@/modules/database/schema.js";
 
@@ -9,6 +10,7 @@ export const initializeDatabase = async () => {
         db.exec(INIT_SCHEMA_SQL);
         console.log('Database schema applied');
         runMigrations(db);
+        encryptExistingSecrets(db);
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         console.log('Database initialization failed', { error: message });

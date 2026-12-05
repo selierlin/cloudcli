@@ -725,6 +725,13 @@ export const runMigrations = (db: Database) => {
       'INTEGER NOT NULL DEFAULT 1'
     );
 
+    // API keys are stored encrypted, so validation finds them through a
+    // SHA-256 lookup column instead of comparing ciphertext.
+    const apiKeyColumnNames = getTableInfo(db, 'api_keys').map((column) => column.name);
+    addColumnToTableIfNotExists(db, 'api_keys', apiKeyColumnNames, 'api_key_hash', 'TEXT');
+    addColumnToTableIfNotExists(db, 'api_keys', apiKeyColumnNames, 'key_prefix', 'TEXT');
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys(api_key_hash)');
+
     db.exec(APP_CONFIG_TABLE_SCHEMA_SQL);
     db.exec(USER_NOTIFICATION_PREFERENCES_TABLE_SCHEMA_SQL);
     db.exec(VAPID_KEYS_TABLE_SCHEMA_SQL);

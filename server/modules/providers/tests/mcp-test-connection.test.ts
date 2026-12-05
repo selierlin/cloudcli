@@ -11,6 +11,9 @@ import {
 } from '@/modules/database/index.js';
 import { providerMcpService } from '@/modules/providers/services/mcp.service.js';
 
+// Repository writes encrypt their payloads, so the test needs a master key.
+process.env.CLOUDCLI_MASTER_KEY ??= '00'.repeat(32);
+
 const patchHomeDir = (nextHomeDir: string) => {
   const original = os.homedir;
   (os as any).homedir = () => nextHomeDir;

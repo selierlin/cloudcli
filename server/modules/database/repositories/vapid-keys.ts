@@ -5,6 +5,7 @@
  */
 
 import { getConnection } from '@/modules/database/connection.js';
+import { decryptSecret, encryptSecret } from '@/shared/secrets.js';
 
 type VapidKeyRow = {
   public_key: string;
@@ -29,7 +30,7 @@ export const vapidKeysDb = {
     if (!row) return null;
     return {
       publicKey: row.public_key,
-      privateKey: row.private_key,
+      privateKey: decryptSecret(row.private_key),
     };
   },
 
@@ -38,7 +39,7 @@ export const vapidKeysDb = {
     const db = getConnection();
     db.prepare(
       'INSERT INTO vapid_keys (public_key, private_key) VALUES (?, ?)'
-    ).run(publicKey, privateKey);
+    ).run(publicKey, encryptSecret(privateKey));
   },
 
   /** Replaces all existing keys with a fresh pair. */

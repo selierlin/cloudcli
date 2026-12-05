@@ -11,6 +11,9 @@ import {
   mcpServersDb,
 } from '@/modules/database/index.js';
 
+// Repository writes encrypt their payloads, so the test needs a master key.
+process.env.CLOUDCLI_MASTER_KEY ??= '00'.repeat(32);
+
 const EXPECTED_COLUMNS = [
   'id',
   'name',

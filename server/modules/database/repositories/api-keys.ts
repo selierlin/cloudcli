@@ -8,6 +8,7 @@
 import crypto from 'crypto';
 
 import { getConnection } from '@/modules/database/connection.js';
+import { decryptSecret, encryptSecret } from '@/shared/secrets.js';
 
 type ApiKeyRow = {
   id: number;
@@ -39,6 +40,11 @@ function generateApiKey(): string {
   return 'ck_' + crypto.randomBytes(32).toString('hex');
 }
 
+/** Lookup value for an API key; the key itself is stored encrypted. */
+function hashApiKey(apiKey: string): string {
+  return crypto.createHash('sha256').update(apiKey).digest('hex');
+}
+
 // ---------------------------------------------------------------------------
 // Queries
 // ---------------------------------------------------------------------------
@@ -52,20 +58,22 @@ export const apiKeysDb = {
     const apiKey = generateApiKey();
     const result = db
       .prepare(
-        'INSERT INTO api_keys (user_id, key_name, api_key) VALUES (?, ?, ?)'
+        'INSERT INTO api_keys (user_id, key_name, api_key, api_key_hash, key_prefix) VALUES (?, ?, ?, ?, ?)'
       )
-      .run(userId, keyName, apiKey);
+      .run(userId, keyName, encryptSecret(apiKey), hashApiKey(apiKey), apiKey.slice(0, 10));
     return { id: result.lastInsertRowid, keyName, apiKey };
   },
 
   /** Lists all API keys for a user, most recent first. */
   getApiKeys(userId: number): ApiKeyRow[] {
     const db = getConnection();
-    return db
+    const rows = db
       .prepare(
         'SELECT id, key_name, api_key, created_at, last_used, is_active FROM api_keys WHERE user_id = ? ORDER BY created_at DESC'
       )
       .all(userId) as ApiKeyRow[];
+
+    return rows.map((row) => ({ ...row, api_key: decryptSecret(row.api_key) }));
   },
 
   /**
@@ -80,9 +88,9 @@ export const apiKeysDb = {
         `SELECT u.id, u.username, ak.id as api_key_id
          FROM api_keys ak
          JOIN users u ON ak.user_id = u.id
-         WHERE ak.api_key = ? AND ak.is_active = 1 AND u.is_active = 1`
+         WHERE ak.api_key_hash = ? AND ak.is_active = 1 AND u.is_active = 1`
       )
-      .get(apiKey) as ValidatedApiKeyUser | undefined;
+      .get(hashApiKey(apiKey)) as ValidatedApiKeyUser | undefined;
 
     if (row) {
       db.prepare(
