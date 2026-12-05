@@ -132,6 +132,17 @@ async function withGateway(
 /** The handler is async and the socket listener does not await it. */
 const settle = () => new Promise((resolve) => { setTimeout(resolve, 30); });
 
+/** A fixed settle can be too short while other test files load the machine. */
+async function waitFor(predicate: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 1000; attempt += 1) {
+    if (predicate()) {
+      return;
+    }
+    await settle();
+  }
+  throw new Error('Timed out waiting for the gateway');
+}
+
 test('an edit resumes through the turn before the one being replaced', async () => {
   await withGateway('claude', async ({ socket, runs }) => {
     socket.emit('message', JSON.stringify({
@@ -140,9 +151,8 @@ test('an edit resumes through the turn before the one being replaced', async () 
       anchorId: 'e-u2',
       content: 'a better second prompt',
     }));
-    await settle();
+    await waitFor(() => runs.length === 1);
 
-    assert.equal(runs.length, 1);
     assert.equal(runs[0].command, 'a better second prompt');
     // Inclusive of the row it names, so this is the last turn KEPT.
     assert.equal(runs[0].options.resumeAnchorId, 'e-a1');
@@ -158,9 +168,8 @@ test('editing the first prompt starts the conversation over', async () => {
       anchorId: 'e-u1',
       content: 'a better first prompt',
     }));
-    await settle();
+    await waitFor(() => runs.length === 1);
 
-    assert.equal(runs.length, 1);
     assert.equal(runs[0].options.resumeAnchorId, undefined);
     assert.equal(runs[0].options.resumeFromScratch, true);
 
@@ -183,7 +192,7 @@ test('every subscribed client is told to drop the superseded turns', async () =>
       anchorId: 'e-u2',
       content: 'replacement',
     }));
-    await settle();
+    await waitFor(() => socket.frames.some((frame) => frame.kind === 'history_truncated'));
 
     const truncation = socket.frames.find((frame) => frame.kind === 'history_truncated');
     assert.ok(truncation, 'a history_truncated frame is emitted');
@@ -201,7 +210,7 @@ test('an edit without an anchor is refused', async () => {
       sessionId: SESSION_ID,
       content: 'no anchor',
     }));
-    await settle();
+    await waitFor(() => socket.frames.at(-1)?.code === 'ANCHOR_REQUIRED');
 
     assert.equal(runs.length, 0);
     assert.equal(socket.frames.at(-1)?.code, 'ANCHOR_REQUIRED');
@@ -216,10 +225,9 @@ test('an anchor the transcript does not hold is refused', async () => {
       anchorId: 'not-in-transcript',
       content: 'replacement',
     }));
-    await settle();
+    await waitFor(() => socket.frames.at(-1)?.code === 'ANCHOR_NOT_FOUND');
 
     assert.equal(runs.length, 0);
-    assert.equal(socket.frames.at(-1)?.code, 'ANCHOR_NOT_FOUND');
   });
 });
 
@@ -231,10 +239,9 @@ test('a provider that cannot re-run from a point is refused rather than sending 
       anchorId: 'e-u2',
       content: 'replacement',
     }));
-    await settle();
+    await waitFor(() => socket.frames.at(-1)?.code === 'EDIT_NOT_SUPPORTED');
 
     assert.equal(runs.length, 0);
-    assert.equal(socket.frames.at(-1)?.code, 'EDIT_NOT_SUPPORTED');
   });
 });
 
@@ -255,8 +262,7 @@ test('a refused send never rewinds the conversation', async () => {
         sessionId: SESSION_ID,
         content: 'a turn that is already running',
       }));
-      await settle();
-      assert.equal(runs.length, 1);
+      await waitFor(() => runs.length === 1);
 
       socket.emit('message', JSON.stringify({
         type: 'chat.edit-send',
@@ -264,7 +270,7 @@ test('a refused send never rewinds the conversation', async () => {
         anchorId: 'turn-b',
         content: 'an edit that arrives too late',
       }));
-      await settle();
+      await waitFor(() => socket.frames.at(-1)?.code === 'RUN_IN_PROGRESS');
     } finally {
       sessionsService.rewindSessionForEdit = realRewind;
     }
@@ -296,7 +302,7 @@ test('a provider that has to branch to rewind is rewound before the run, not dur
         anchorId: 'turn-b',
         content: 'a better second prompt',
       }));
-      await settle();
+      await waitFor(() => runs.length === 1 && rewindCalls.length === 1);
     } finally {
       sessionsService.rewindSessionForEdit = realRewind;
     }

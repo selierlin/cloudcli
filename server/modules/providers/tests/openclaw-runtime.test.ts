@@ -54,7 +54,9 @@ async function waitFor(
   messages: CapturedMessage[],
   predicate: (message: CapturedMessage) => boolean,
 ): Promise<CapturedMessage> {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
+  // The fake runtime is a spawned process; boot and handshake can take well
+  // over a second while the suite runs other test files, so allow ten.
+  for (let attempt = 0; attempt < 1000; attempt += 1) {
     const found = messages.find(predicate);
     if (found) {
       return found;

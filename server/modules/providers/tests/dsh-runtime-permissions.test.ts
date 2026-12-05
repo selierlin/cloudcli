@@ -106,7 +106,9 @@ const createWriter = (messages: CapturedMessage[]): ProviderRuntimeWriter => ({
 });
 
 const waitForPermissionRequest = async (messages: CapturedMessage[]): Promise<CapturedMessage> => {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+  // The fake ACP server is a spawned process; boot and handshake can take well
+  // over a second while the suite runs other test files, so allow ten.
+  for (let attempt = 0; attempt < 1000; attempt += 1) {
     const request = messages.find((message) => message.kind === 'permission_request');
     if (request) {
       return request;
