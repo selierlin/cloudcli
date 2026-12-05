@@ -2,7 +2,7 @@
 
 // The CLI can reach shared environment constants through its composition root,
 // so finish the root environment bootstrap before loading that import graph.
-// eslint-disable-next-line boundaries/no-unknown
+// eslint-disable-next-line boundaries/no-unknown -- Entrypoint bootstraps env before the import graph loads.
 import '../../load-env.js';
 
 async function runCli(): Promise<number> {

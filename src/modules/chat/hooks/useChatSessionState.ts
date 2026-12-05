@@ -2489,7 +2489,7 @@ export function useChatSessionState({
     };
 
     scrollToTarget();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- The listed values decide when a pending scroll resolves; callbacks would re-trigger every render.
   }, [chatMessages.length, isActive, isLoadingSessionMessages, searchTarget]);
 
   // Initial token usage fetch for providers with file-backed usage data.

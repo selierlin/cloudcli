@@ -30,7 +30,7 @@ export function useApiSource<T, R = unknown>(opts: {
       });
 
     return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `deps` is the caller-supplied dependency contract; spreading it is intentional.
   }, [enabled, ...deps]);
 
   return items;

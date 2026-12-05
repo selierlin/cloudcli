@@ -119,13 +119,11 @@ function paneProps(chatMessages: ChatMessage[]) {
   };
 }
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 const pane = (chatMessages: ChatMessage[]) => (
   <UiPreferencesProvider>
     <ChatMessagesPane {...(paneProps(chatMessages) as any)} />
   </UiPreferencesProvider>
 );
-/* eslint-enable @typescript-eslint/no-explicit-any */
 
 test('a stream tick re-renders the growing row, not the collapsed tool groups above it', { timeout: 30_000 }, () => {
   const history = buildHistory();
