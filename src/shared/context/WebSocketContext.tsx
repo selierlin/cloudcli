@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useAuth } from '@/modules/auth';
 import { IS_PLATFORM } from '@/shared/utils';
 import { expireAuthSession, isAuthTokenExpired } from '@/shared/authToken';
+import { WS_PROTOCOL_SUBPROTOCOL } from '@/shared/protocol';
 import type { ServerEvent } from '@/shared/types';
 
 
@@ -84,7 +85,9 @@ const buildWebSocketUrl = (token: string | null) => {
  */
 const buildWebSocketProtocols = (token: string | null): string[] | undefined => {
   if (IS_PLATFORM || !token) return undefined;
-  return ['cloudcli', `bearer.${token}`];
+  // The versioned entry lets the server reject a client it cannot speak to
+  // with 426 instead of letting the session degrade a feature at a time.
+  return ['cloudcli', WS_PROTOCOL_SUBPROTOCOL, `bearer.${token}`];
 };
 
 const useWebSocketProviderState = (): WebSocketContextType => {

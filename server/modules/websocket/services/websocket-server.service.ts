@@ -1,6 +1,6 @@
 import type { Server as HttpServer } from 'node:http';
 
-import { WebSocket, WebSocketServer, type VerifyClientCallbackSync } from 'ws';
+import { WebSocket, WebSocketServer, type VerifyClientCallbackAsync } from 'ws';
 
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { verifyWebSocketClient } from '@/modules/websocket/services/websocket-auth.service.js';
@@ -86,9 +86,19 @@ export function createWebSocketServer(
 ): WebSocketServer {
   const wss = new WebSocketServer({
     server,
+    // The async form lets a rejected handshake carry the real status: a
+    // protocol mismatch surfaces as 426 instead of a generic 401.
     verifyClient: ((
-      info: Parameters<VerifyClientCallbackSync<AuthenticatedWebSocketRequest>>[0]
-    ) => verifyWebSocketClient(info, dependencies.verifyClient)),
+      info: Parameters<VerifyClientCallbackAsync<AuthenticatedWebSocketRequest>>[0],
+      callback: Parameters<VerifyClientCallbackAsync<AuthenticatedWebSocketRequest>>[1]
+    ) => {
+      const verdict = verifyWebSocketClient(info, dependencies.verifyClient);
+      if (verdict.ok) {
+        callback(true);
+        return;
+      }
+      callback(false, verdict.status, verdict.message);
+    }),
   });
 
   wss.on('connection', (ws, request) => {

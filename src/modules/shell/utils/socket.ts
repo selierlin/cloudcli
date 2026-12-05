@@ -1,5 +1,6 @@
 import { IS_PLATFORM } from '@/shared/utils';
 import { getStoredAuthToken } from '@/shared/authToken';
+import { WS_PROTOCOL_SUBPROTOCOL } from '@/shared/protocol';
 
 type ShellInitMessage = {
   type: 'init';
@@ -73,7 +74,7 @@ export function getShellWebSocketProtocols(): string[] | undefined {
     return undefined;
   }
 
-  return ['cloudcli', `bearer.${token}`];
+  return ['cloudcli', WS_PROTOCOL_SUBPROTOCOL, `bearer.${token}`];
 }
 
 export function parseShellMessage(payload: string): ShellIncomingMessage | null {

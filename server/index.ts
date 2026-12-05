@@ -10,6 +10,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import cors from 'cors';
 
 import { AppError, findApplicationRoot, getModuleDirectory, IS_PLATFORM, redactSensitiveQuery, terminalTextStyles } from '@/shared/utils.js';
+import { createEnvironmentDescriptor } from '@/shared/protocol.js';
 import type { LLMProvider } from '@/shared/types.js';
 import {
     closeEphemeralCleanup,
@@ -249,6 +250,12 @@ app.get('/health', (req, res) => {
 
 // Optional API key validation (if configured)
 app.use('/api', validateApiKey);
+
+// Wire protocol and capability descriptor for clients that negotiate before
+// opening a long-lived socket or gate UI on what this server implements.
+app.get('/api/environment', authenticateToken, (_request, response) => {
+    response.json(createEnvironmentDescriptor(RUNNING_VERSION));
+});
 
 // Authentication routes (public)
 app.use('/api/auth', parsePublicBody, authRoutes);
