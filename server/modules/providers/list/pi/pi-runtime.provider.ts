@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
+import { reportUnknownProviderEvent } from '@/modules/providers/services/unknown-provider-events.service.js';
 import {
   isAllowedImageSourcePath,
   normalizeAttachmentDescriptors,
@@ -419,10 +420,7 @@ export const piRuntime: IProviderRuntime = {
           return;
         }
 
-        console.warn('[Pi] Ignoring unsupported json event', {
-          sessionId: appSessionId,
-          eventType: typeof event.type === 'string' ? event.type : 'missing',
-        });
+        reportUnknownProviderEvent('pi', `type:${typeof event.type === 'string' ? event.type : 'missing'}`);
       };
 
       child.stdout.setEncoding('utf8');

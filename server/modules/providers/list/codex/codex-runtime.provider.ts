@@ -31,6 +31,7 @@ import {
   notifyRunStopped,
   notifyUserIfEnabled,
 } from '@/modules/notifications/index.js';
+import { reportUnknownProviderEvent } from '@/modules/providers/services/unknown-provider-events.service.js';
 import type {
   AnyRecord,
   NormalizedMessage,
@@ -70,6 +71,21 @@ const activeCodexSessions = new Map<string, ActiveCodexSession>();
  * tool call continue instead of failing.
  */
 const CODEX_MCP_ELICITATION_METHOD = 'mcpServer/elicitation/request';
+
+/**
+ * Notifications a real turn emits that this server deliberately does not
+ * render (observed against 0.156.1; see the app-server plan's appendix A.1).
+ * Absorbing them is the contract, so they must not be reported as unknown.
+ */
+const IGNORED_CODEX_NOTIFICATIONS = new Set([
+  'item/reasoning/summaryPartAdded',
+  'thread/status/changed',
+  'remoteControl/status/changed',
+  'account/rateLimits/updated',
+  'mcpServer/startupStatus/updated',
+  'warning',
+  'configWarning',
+]);
 
 /**
  * Outstanding permission questions for Codex runs, answered by the chat
@@ -456,6 +472,9 @@ export function createCodexNotificationMapper(): CodexNotificationMapper {
         }
 
         default:
+          if (!IGNORED_CODEX_NOTIFICATIONS.has(method)) {
+            reportUnknownProviderEvent('codex', `method:${method}`);
+          }
           return [];
       }
     },

@@ -16,6 +16,7 @@ import { providerSkillsService } from '@/modules/providers/services/skills.servi
 import { sessionConversationsSearchService } from '@/modules/providers/services/session-conversations-search.service.js';
 import { sideQuestionsService } from '@/modules/providers/services/side-questions.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
+import { getUnknownProviderEventCounts } from '@/modules/providers/services/unknown-provider-events.service.js';
 import type {
   CustomProviderModelEffort,
   CustomProviderModelInput,
@@ -1326,6 +1327,17 @@ router.get(
   asyncHandler(async (_req: Request, res: Response) => {
     res.json(createApiSuccessResponse({
       providers: providerCapabilitiesService.listAllProviderCapabilities(),
+    }));
+  }),
+);
+
+// Provider frames this process has seen but cannot render. Empty until a
+// provider upgrade introduces a shape; counts reset when the server restarts.
+router.get(
+  '/unknown-events',
+  asyncHandler(async (_req: Request, res: Response) => {
+    res.json(createApiSuccessResponse({
+      events: getUnknownProviderEventCounts(),
     }));
   }),
 );

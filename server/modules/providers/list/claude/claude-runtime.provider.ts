@@ -43,6 +43,7 @@ import {
   getReportedClaudeContextWindow,
   rememberClaudeContextWindow
 } from '@/modules/providers/services/provider-token-usage.service.js';
+import { reportUnknownProviderEvent } from '@/modules/providers/services/unknown-provider-events.service.js';
 import {
   createCompleteMessage,
   createDeltaBatcher,
@@ -67,6 +68,29 @@ import type {
 // The notifications module is still JavaScript, and its defaults (`dedupeKey = null`)
 // infer as the only accepted types; this states the shape callers really pass.
 const notificationEvent = createNotificationEvent as (event: AnyRecord) => unknown;
+
+/**
+ * Every top-level SDK message type this build knows about — rendered or
+ * deliberately absorbed. Mirrors the installed SDK's `SDKMessage` union; a
+ * type outside it means the CLI moved ahead of this server, which deserves
+ * one log line rather than silence.
+ */
+const KNOWN_CLAUDE_SDK_MESSAGE_TYPES = new Set([
+  'assistant',
+  'user',
+  'result',
+  'system',
+  'stream_event',
+  'active_goal',
+  'auth_status',
+  'control_request',
+  'control_response',
+  'conversation_reset',
+  'prompt_suggestion',
+  'rate_limit_event',
+  'tool_progress',
+  'tool_use_summary',
+]);
 
 type ClaudeQuery = ReturnType<NonNullable<ProviderRuntimeContext['createQuery']>>;
 
@@ -1785,6 +1809,9 @@ async function queryClaudeSDK(
     console.log('Starting async generator loop for session:', capturedSessionId || 'NEW');
     for await (const rawMessage of queryInstance) {
       const message = rawMessage as AnyRecord;
+      if (!KNOWN_CLAUDE_SDK_MESSAGE_TYPES.has(String(message.type))) {
+        reportUnknownProviderEvent('claude', `type:${typeof message.type === 'string' ? message.type : 'missing'}`);
+      }
       // Capture session ID from first message
       if (message.session_id && !capturedSessionId) {
 

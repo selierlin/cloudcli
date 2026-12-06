@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
+import { reportUnknownProviderEvent } from '@/modules/providers/services/unknown-provider-events.service.js';
 import { buildWorkbuddyStreamJsonInput } from '@/shared/image-attachments.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
 import type { AnyRecord, NormalizedMessage } from '@/shared/types.js';
@@ -546,11 +547,9 @@ export const workbuddyRuntime: IProviderRuntime = {
         return;
       }
 
-      console.warn('[WorkBuddy] Ignoring unsupported stream-json event', {
-        sessionId: appSessionId,
-        eventType: typeof event.type === 'string' ? event.type : 'missing',
-        subtype: typeof event.subtype === 'string' ? event.subtype : undefined,
-      });
+      const eventType = typeof event.type === 'string' ? event.type : 'missing';
+      const eventSubtype = typeof event.subtype === 'string' ? `/${event.subtype}` : '';
+      reportUnknownProviderEvent('workbuddy', `type:${eventType}${eventSubtype}`);
     };
 
     child.stdout.setEncoding('utf8');

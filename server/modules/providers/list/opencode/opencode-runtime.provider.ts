@@ -67,6 +67,7 @@ import {
   notifyRunStopped,
   notifyUserIfEnabled,
 } from '@/modules/notifications/index.js';
+import { reportUnknownProviderEvent } from '@/modules/providers/services/unknown-provider-events.service.js';
 import {
   createCompleteMessage,
   createDeltaBatcher,
@@ -1271,8 +1272,11 @@ async function runOpenCodeTurn(
         }
         return;
       }
-      default:
+      default: {
+        const eventType = (event as { type?: unknown }).type;
+        reportUnknownProviderEvent('opencode', `type:${typeof eventType === 'string' ? eventType : 'missing'}`);
         return;
+      }
     }
   };
 
