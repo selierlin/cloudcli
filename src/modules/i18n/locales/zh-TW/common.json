@@ -36,7 +36,27 @@
     "completed": "已完成",
     "inProgress": "進行中",
     "reconnecting": "正在重新連線...",
-    "chatConnectionLost": "聊天連線已中斷，正在重新連線..."
+    "chatConnectionLost": "聊天連線已中斷，正在重新連線...",
+    "connectionIssue": {
+      "offline": "裝置已離線",
+      "network": "無法連線伺服器",
+      "server": "伺服器異常",
+      "auth": "登入已失效",
+      "protocol": "版本不符",
+      "handshake": "握手被拒絕",
+      "unknown": "連線失敗"
+    },
+    "connectionHint": {
+      "offline": "裝置目前沒有網路，恢復連線後會自動重新連線。",
+      "network": "無法建立連線：請檢查網路、網域名稱解析與 HTTPS 憑證。",
+      "server": "伺服器回應 HTTP {{status}}，請確認服務已啟動、閘道正常。",
+      "auth": "登入狀態被拒絕或已過期，請重新登入。",
+      "protocol": "用戶端與伺服器協定版本不一致，請重新整理頁面或更新用戶端。",
+      "handshake": "伺服器可達但拒絕了 WebSocket 升級，請檢查反向代理是否轉送 Upgrade/Connection 標頭。",
+      "unknown": "連線失敗且無法判斷原因，請重試或複製診斷資訊排查。"
+    },
+    "copyDiagnostics": "複製診斷",
+    "diagnosticsCopied": "診斷已複製"
   },
   "messages": {
     "savedSuccessfully": "儲存成功",

@@ -37,7 +37,27 @@
     "completed": "Completed",
     "inProgress": "In Progress",
     "reconnecting": "Reconnecting...",
-    "chatConnectionLost": "Chat connection lost. Reconnecting..."
+    "chatConnectionLost": "Chat connection lost. Reconnecting...",
+    "connectionIssue": {
+      "offline": "Device offline",
+      "network": "Server unreachable",
+      "server": "Server error",
+      "auth": "Sign-in expired",
+      "protocol": "Version mismatch",
+      "handshake": "Handshake rejected",
+      "unknown": "Connection failed"
+    },
+    "connectionHint": {
+      "offline": "This device has no network. It will reconnect when connectivity returns.",
+      "network": "Cannot reach the server: check the network, DNS, and HTTPS certificate.",
+      "server": "The server answered HTTP {{status}}. Check that the service is running and the gateway is healthy.",
+      "auth": "The session was rejected or has expired. Sign in again.",
+      "protocol": "Client and server use different protocol versions. Reload the page or update the client.",
+      "handshake": "The server is reachable but rejected the WebSocket upgrade. Check that the reverse proxy forwards Upgrade/Connection headers.",
+      "unknown": "The connection failed for an unknown reason. Try again or copy the diagnostics."
+    },
+    "copyDiagnostics": "Copy diagnostics",
+    "diagnosticsCopied": "Diagnostics copied"
   },
   "messages": {
     "savedSuccessfully": "Saved successfully",

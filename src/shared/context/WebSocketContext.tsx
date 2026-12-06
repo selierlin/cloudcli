@@ -3,7 +3,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useAuth } from '@/modules/auth';
 import { IS_PLATFORM } from '@/shared/utils';
 import { expireAuthSession, isAuthTokenExpired } from '@/shared/authToken';
-import { WS_PROTOCOL_SUBPROTOCOL } from '@/shared/protocol';
+import {
+  diagnoseConnection,
+  formatConnectionDiagnostics,
+  type ConnectionDiagnostic,
+} from '@/shared/connectionDiagnostics';
+import { WS_PROTOCOL_SUBPROTOCOL, WS_PROTOCOL_VERSION } from '@/shared/protocol';
 import type { ServerEvent } from '@/shared/types';
 
 
@@ -38,6 +43,15 @@ type WebSocketContextType = {
    * one opens, never `disconnected`.
    */
   connectionStatus: ConnectionStatus;
+  /**
+   * The first connection stage that failed on the last drop, or null while the
+   * socket is up or the probes are still running.
+   */
+  connectionDiagnostic: ConnectionDiagnostic | null;
+  /** When the socket last opened, so a report can say how stale the loss is. */
+  lastConnectedAt: number | null;
+  /** Redacted, pasteable report for the "copy diagnostics" action. */
+  buildDiagnosticsReport: () => string;
 };
 
 const WebSocketContext = createContext<WebSocketContextType | null>(null);
@@ -104,6 +118,10 @@ const useWebSocketProviderState = (): WebSocketContextType => {
   // Three values rather than a boolean: a first handshake still in flight must
   // not read as a lost connection, or every page load would flash the indicator.
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
+  const [connectionDiagnostic, setConnectionDiagnostic] = useState<ConnectionDiagnostic | null>(null);
+  const [lastConnectedAt, setLastConnectedAt] = useState<number | null>(null);
+  /** Bumped per probe run and on every open, so a stale result can never publish. */
+  const diagnosisRunRef = useRef(0);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   /** Consecutive failed attempts, used only to grow the retry delay; a successful handshake resets it. */
   const failedAttemptsRef = useRef(0);
@@ -147,6 +165,32 @@ const useWebSocketProviderState = (): WebSocketContextType => {
     }
   }, []);
 
+  /**
+   * Runs the stage probes for a socket that just closed. Only the newest run
+   * publishes: a retry may have opened while the probes were in flight, and
+   * `onopen` bumps the run id for exactly that case.
+   */
+  const runDiagnosis = useCallback(async (closeCode?: number, readyState?: number) => {
+    const runId = diagnosisRunRef.current + 1;
+    diagnosisRunRef.current = runId;
+    const diagnostic = await diagnoseConnection({
+      token,
+      clientProtocolVersion: WS_PROTOCOL_VERSION,
+    });
+    if (unmountedRef.current || runId !== diagnosisRunRef.current) {
+      return;
+    }
+    const socket = wsRef.current;
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      return;
+    }
+    setConnectionDiagnostic({
+      ...diagnostic,
+      detail: diagnostic.detail ?? (typeof closeCode === 'number' ? `close-${closeCode}` : undefined),
+      readyState,
+    });
+  }, [token]);
+
   // Named function expression so the reconnect timer below can call itself
   // without reading the `connect` binding while it is still initializing.
   const connect = useCallback(function connect() {
@@ -180,6 +224,11 @@ const useWebSocketProviderState = (): WebSocketContextType => {
 
       websocket.onopen = () => {
         failedAttemptsRef.current = 0;
+        // Nothing about the last drop is true any more; also invalidates a
+        // probe that was still running when this socket opened.
+        diagnosisRunRef.current += 1;
+        setConnectionDiagnostic(null);
+        setLastConnectedAt(Date.now());
         setConnectionStatus('connected');
         if (hasConnectedRef.current) {
           // This is a reconnect — signal so components can catch up on missed messages
@@ -197,7 +246,7 @@ const useWebSocketProviderState = (): WebSocketContextType => {
         }
       };
 
-      websocket.onclose = () => {
+      websocket.onclose = (event?: CloseEvent) => {
         if (wsRef.current !== websocket) {
           return;
         }
@@ -205,7 +254,14 @@ const useWebSocketProviderState = (): WebSocketContextType => {
         // connection too. The effect cleanup detaches this handler before
         // closing a socket on purpose, so a token refresh never gets here.
         setConnectionStatus('disconnected');
+        // The previous reason described the previous attempt; drop it until
+        // this drop's probes answer.
+        setConnectionDiagnostic(null);
+        // Captured before the ref is cleared; the report states the state the
+        // socket was in when it gave up.
+        const readyState = websocket.readyState;
         wsRef.current = null;
+        void runDiagnosis(event?.code, readyState);
 
         // A close queued while the page was suspended arrives right after the
         // resume handler, which has already reconnected; retrying at once either
@@ -225,7 +281,7 @@ const useWebSocketProviderState = (): WebSocketContextType => {
       wsRef.current = null;
       scheduleRetry(false);
     }
-  }, [cancelPendingReconnect, dispatch, isAuthLoading, token, user]); // reconnect with current authentication state
+  }, [cancelPendingReconnect, dispatch, isAuthLoading, runDiagnosis, token, user]); // reconnect with current authentication state
 
   // Declared after `connect` so the effect body does not reference it before
   // initialization. `connect` is memoized on [dispatch, isAuthLoading, token,
@@ -255,6 +311,8 @@ const useWebSocketProviderState = (): WebSocketContextType => {
       // sign-out or session expiry. Either way it starts from a fresh
       // handshake: the socket closed here is no longer live, and a drop seen
       // before must not show as "Reconnecting" after the next sign-in.
+      diagnosisRunRef.current += 1;
+      setConnectionDiagnostic(null);
       setConnectionStatus('connecting');
     };
   }, [cancelPendingReconnect, connect, discardSocket, isAuthLoading, user]); // reconnect after authentication or token refresh
@@ -327,6 +385,13 @@ const useWebSocketProviderState = (): WebSocketContextType => {
     };
   }, []);
 
+  const buildDiagnosticsReport = useCallback(() => formatConnectionDiagnostics({
+    serverUrl: window.location.href,
+    diagnostic: connectionDiagnostic,
+    readyState: connectionDiagnostic?.readyState ?? null,
+    lastConnectedAt,
+  }), [connectionDiagnostic, lastConnectedAt]);
+
   const value: WebSocketContextType = useMemo(() =>
   ({
     ws: wsRef.current,
@@ -334,7 +399,10 @@ const useWebSocketProviderState = (): WebSocketContextType => {
     subscribe,
     isConnected: connectionStatus === 'connected',
     connectionStatus,
-  }), [sendMessage, subscribe, connectionStatus]);
+    connectionDiagnostic,
+    lastConnectedAt,
+    buildDiagnosticsReport,
+  }), [buildDiagnosticsReport, connectionDiagnostic, connectionStatus, lastConnectedAt, sendMessage, subscribe]);
 
   return value;
 };

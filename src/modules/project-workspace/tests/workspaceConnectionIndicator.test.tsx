@@ -97,17 +97,41 @@ const header = (activeTab: AppTab) => (
 const latestSocket = () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1] as FakeWebSocket;
 // A boolean, not the element: a failed assertion on a jsdom node makes node:assert
 // inspect the whole DOM tree, which can exhaust the worker's memory.
-const isIndicatorShown = () => screen.queryByText('Reconnecting...') !== null;
+const isIndicatorShown = () => liveRegionText() !== '';
 // What a screen reader is told, or null when the header has no polite live region.
 const liveRegionText = () => {
   const region = document.querySelector('header [role="status"][aria-live="polite"]');
   return region === null ? null : (region.textContent ?? '');
 };
+/** Lets the staged probes (two fetches) resolve before asserting on their result. */
+const flushProbes = async () => {
+  await act(async () => {
+    for (let tick = 0; tick < 20; tick += 1) {
+      await Promise.resolve();
+    }
+  });
+};
+
+const jsonResponse = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
 
 beforeEach(() => {
   vi.useFakeTimers();
   FakeWebSocket.instances = [];
   vi.stubGlobal('WebSocket', FakeWebSocket);
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path === '/health') {
+      return jsonResponse({ status: 'ok' });
+    }
+    if (path === '/api/environment') {
+      return jsonResponse({ protocolVersion: 1 });
+    }
+    throw new TypeError('Failed to fetch');
+  }));
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
     unobserve() {}
@@ -120,6 +144,9 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  // `navigator.clipboard` is a read-only accessor, so the copy test installs it
+  // with `defineProperty`; remove it so the next test starts without one.
+  delete (navigator as { clipboard?: unknown }).clipboard;
 });
 
 test('the header shows nothing during the first handshake or while connected', () => {
@@ -155,4 +182,39 @@ test('a first connection that fails is shown too', () => {
   render(header('chat'));
   act(() => latestSocket().serverDrops());
   assert.equal(isIndicatorShown(), true);
+});
+
+test('a diagnosed drop names the first failing stage instead of leaving it unexplained', async () => {
+  render(header('chat'));
+
+  act(() => latestSocket().serverDrops());
+  await flushProbes();
+
+  assert.ok(screen.queryByText('Handshake rejected') !== null, 'the pill names the failing stage');
+  assert.match(
+    liveRegionText() ?? '',
+    /Chat connection lost\. Reconnecting\.\.\. Handshake rejected/,
+    'and the reason is announced, not just shown',
+  );
+});
+
+test('clicking the pill copies a report that carries no credential', async () => {
+  const writeText = vi.fn(async (_text: string) => undefined);
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  });
+
+  render(header('chat'));
+  act(() => latestSocket().serverDrops());
+  await flushProbes();
+
+  act(() => { screen.getByRole('button', { name: 'Handshake rejected' }).click(); });
+  await flushProbes();
+
+  assert.equal(writeText.mock.calls.length, 1);
+  const report = String(writeText.mock.calls[0][0]);
+  assert.match(report, /Stage: handshake/, 'the report states which stage failed');
+  assert.doesNotMatch(report, /token|bearer|secret/i, 'and never leaks the session');
+  assert.ok(screen.queryByText('Diagnostics copied') !== null, 'the pill confirms the copy');
 });

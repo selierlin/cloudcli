@@ -37,7 +37,27 @@
     "completed": "已完成",
     "inProgress": "进行中",
     "reconnecting": "正在重新连接...",
-    "chatConnectionLost": "聊天连接已断开，正在重新连接..."
+    "chatConnectionLost": "聊天连接已断开，正在重新连接...",
+    "connectionIssue": {
+      "offline": "设备已离线",
+      "network": "无法连接服务器",
+      "server": "服务器异常",
+      "auth": "登录已失效",
+      "protocol": "版本不匹配",
+      "handshake": "握手被拒绝",
+      "unknown": "连接失败"
+    },
+    "connectionHint": {
+      "offline": "设备当前没有网络，恢复联网后会自动重连。",
+      "network": "无法建立连接：请检查网络、域名解析与 HTTPS 证书。",
+      "server": "服务器返回 HTTP {{status}}，请确认服务已启动、网关正常。",
+      "auth": "登录状态被拒绝或已过期，请重新登录。",
+      "protocol": "客户端与服务端协议版本不一致，请刷新页面或更新客户端。",
+      "handshake": "服务器可达但拒绝了 WebSocket 升级，请检查反向代理是否转发 Upgrade/Connection 头。",
+      "unknown": "连接失败且未能定位原因，请重试或复制诊断信息排查。"
+    },
+    "copyDiagnostics": "复制诊断",
+    "diagnosticsCopied": "诊断已复制"
   },
   "messages": {
     "savedSuccessfully": "保存成功",
