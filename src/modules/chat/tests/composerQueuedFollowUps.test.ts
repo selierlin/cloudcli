@@ -291,13 +291,15 @@ test('a follow-up queued after the server sent the waiting one is queued alone, 
 });
 
 test('typing after the server sent the queued message does not bring it back', async () => {
+  vi.useFakeTimers();
   const { view } = render();
   await submit(view, 'follow-up A');
   dispatcherClaims('session-1');
 
   // The user keeps writing the next follow-up; the text save is debounced.
   await act(async () => { view.result.current.setInput('still writing the next one'); });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1_300)); });
+  // Advancing the fake clock fires the write debounce without waiting for it.
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_300); });
 
   assert.equal(server.get('session-1')?.text, 'still writing the next one', 'the text was saved');
   assert.equal(queuedOnServer(), null, 'and A, already sent, is not queued again');
@@ -368,12 +370,13 @@ test('a message queued from another tab is kept and shown when this tab queues o
 });
 
 test('the card follows the server when another tab adds to the queued message', async () => {
+  vi.useFakeTimers();
   const { view } = render();
   await submit(view, 'follow-up A');
   server.set('session-1', { text: '', queuedMessage: { content: 'follow-up A\n\nfrom the other tab', attachments: [] } });
 
   // The card re-reads the server every 5 s while it is shown.
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5_300)); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_300); });
 
   assert.equal(view.result.current.queuedDraft?.content, 'follow-up A\n\nfrom the other tab');
 }, 10_000);
@@ -586,6 +589,7 @@ test('Edit used while a follow-up is being queued takes back only the message it
 });
 
 test('Edit after the card caught up with another tab still brings back this tab\'s files', async () => {
+  vi.useFakeTimers();
   const fileA = new File(['a'], 'a.txt', { type: 'text/plain' });
   const { view } = render();
   await submit(view, 'follow-up A', [fileA]);
@@ -597,7 +601,7 @@ test('Edit after the card caught up with another tab still brings back this tab\
     },
   });
 
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5_300)); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_300); });
   assert.equal(view.result.current.queuedDraft?.content, 'follow-up A\n\nfrom the other tab');
   await act(async () => { view.result.current.editQueuedDraft(); });
 
@@ -606,6 +610,7 @@ test('Edit after the card caught up with another tab still brings back this tab\
 }, 10_000);
 
 test('Edit after another tab added a file to the queued message still brings back this tab\'s files', async () => {
+  vi.useFakeTimers();
   const fileA = new File(['a'], 'a.txt', { type: 'text/plain' });
   const { view } = render();
   await submit(view, 'follow-up A', [fileA]);
@@ -617,7 +622,7 @@ test('Edit after another tab added a file to the queued message still brings bac
     },
   });
 
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5_300)); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_300); });
   assert.equal(view.result.current.queuedDraft?.uploadedAttachments?.length, 2, 'the card shows both files');
   await act(async () => { view.result.current.editQueuedDraft(); });
 
