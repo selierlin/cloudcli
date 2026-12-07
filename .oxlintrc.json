@@ -118,6 +118,7 @@
           "src/shared/themeReset.ts",
           "src/shared/chatDrafts.ts",
           "src/shared/connectionDiagnostics.ts",
+          "src/shared/serverEventDecoder.ts",
           "src/shared/sessionReadState.ts",
           "src/shared/sessionLastViewed.ts",
           "src/shared/quickReplies.ts",

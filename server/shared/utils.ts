@@ -753,8 +753,14 @@ function truncateForPreview(value: string | undefined): string | undefined {
  */
 export function truncateSubagentActivity(activity: SubagentActivity): SubagentActivity {
   const truncatedContent = truncateForPreview(activity.content);
-  const truncatedResult = activity.toolResult
-    ? { ...activity.toolResult, content: truncateForPreview(activity.toolResult.content) }
+  // A provider may store a non-string tool result (a block list, an object);
+  // only a string is truncatable, and everything else must pass through whole.
+  const resultContent = activity.toolResult?.content;
+  const truncatedResultContent = typeof resultContent === 'string'
+    ? truncateForPreview(resultContent)
+    : resultContent;
+  const truncatedResult = activity.toolResult && truncatedResultContent !== resultContent
+    ? { ...activity.toolResult, content: truncatedResultContent }
     : activity.toolResult;
 
   if (truncatedContent === activity.content && truncatedResult === activity.toolResult) {

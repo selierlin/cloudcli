@@ -9,6 +9,7 @@ import {
   type ConnectionDiagnostic,
 } from '@/shared/connectionDiagnostics';
 import { WS_PROTOCOL_SUBPROTOCOL, WS_PROTOCOL_VERSION } from '@/shared/protocol';
+import { decodeServerEvent } from '@/shared/serverEventDecoder';
 import type { ServerEvent } from '@/shared/types';
 
 
@@ -239,8 +240,12 @@ const useWebSocketProviderState = (): WebSocketContextType => {
 
       websocket.onmessage = (event) => {
         try {
-          const data = JSON.parse(event.data) as ServerEvent;
-          dispatch(data);
+          // Contract check at the ingress: a kind this build does not know is
+          // dropped and counted here, never appended to the transcript.
+          const data = decodeServerEvent(JSON.parse(event.data));
+          if (data) {
+            dispatch(data);
+          }
         } catch (error) {
           console.error('Error parsing WebSocket message:', error);
         }

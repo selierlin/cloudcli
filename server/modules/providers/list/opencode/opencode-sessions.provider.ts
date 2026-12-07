@@ -454,7 +454,7 @@ const attachOpenCodeSubagent = (
     status = toolResult.isError ? 'failed' : 'completed';
   }
 
-  if (toolResult?.content) {
+  if (typeof toolResult?.content === 'string' && toolResult.content) {
     toolResult.content = unwrapTaskOutput(toolResult.content);
   }
 

@@ -2,10 +2,49 @@ import type { TFunction } from 'i18next';
 import type { CSSProperties } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
-//----------------- LLM PROVIDER MODEL CATALOG ------------
+// Wire shapes live in the root contract directory, which both the client and
+// server tsconfigs include. Re-exported here so existing imports keep working
+// while there is exactly one definition of each.
+import type {
+  BackgroundTaskStatus,
+  ChatAttachment,
+  ChatImage,
+  CompactionInfo,
+  LLMProvider,
+  MemoryCitation,
+  MessageKind,
+  NormalizedMessage,
+  StreamChannel,
+  SubagentActivity,
+  SubagentInfo,
+  TaskUsage,
+  ToolResult,
+  WorkflowAgentInfo,
+  WorkflowAgentProgress,
+  WorkflowInfo,
+} from '@shared/contracts/messages';
+import type { ServerEvent } from '@shared/contracts/server-events';
+export type {
+  BackgroundTaskStatus,
+  ChatAttachment,
+  ChatImage,
+  CompactionInfo,
+  LLMProvider,
+  MemoryCitation,
+  MessageKind,
+  NormalizedMessage,
+  StreamChannel,
+  SubagentActivity,
+  SubagentInfo,
+  TaskUsage,
+  ToolResult,
+  WorkflowAgentInfo,
+  WorkflowAgentProgress,
+  WorkflowInfo,
+} from '@shared/contracts/messages';
+export type { ServerEvent } from '@shared/contracts/server-events';
 
-/** Identifies which coding-agent CLI backs a session, project selection or model list. */
-export type LLMProvider = 'claude' | 'cursor' | 'codex' | 'opencode' | 'dsh' | 'workbuddy' | 'pi' | 'zcode' | 'omp' | 'openclaw';
+//----------------- LLM PROVIDER MODEL CATALOG ------------
 
 /** One selectable model in a provider's model menu, including its optional reasoning-effort choices. */
 export type ProviderModelOption = {
@@ -318,22 +357,6 @@ export type SessionActivitySnapshot = {
 
 //----------------- REALTIME TRANSPORT ------------
 
-/**
- * One frame received from the chat websocket. The server guarantees every
- * frame carries a `kind` (provider message kinds plus gateway kinds such as
- * `chat_subscribed`, `session_upserted`, `loading_progress`,
- * `protocol_error`). The synthetic `websocket_reconnected` kind is injected
- * client-side when the socket re-opens after a drop.
- */
-export type ServerEvent = {
-  kind?: string;
-  type?: string;
-  sessionId?: string;
-  seq?: number;
-  [key: string]: unknown;
-};
-
-
 // ---------------------------
 
 //----------------- SHARED UI PRIMITIVES ------------
@@ -345,83 +368,12 @@ export type QueueItemStatus = 'completed' | 'in_progress' | 'pending';
 
 //----------------- AUTH ------------
 
-
 // ---------------------------
 
 //----------------- CHAT MESSAGES AND PERMISSIONS ------------
 
 /** Permission preset a provider runs a turn under ('default', 'acceptEdits', 'auto', 'bypassPermissions' or 'plan'), chosen in the composer and sent with each message; the backend capability matrix decides which values a given provider accepts. */
 export type PermissionMode = 'default' | 'acceptEdits' | 'auto' | 'bypassPermissions' | 'plan' | 'readonly';
-
-/** A non-image file attached to a chat message, described by its path in the server-managed attachment store plus display metadata so it can be listed and downloaded. */
-export type ChatAttachment = {
-  /** Absolute path inside the server-managed chat attachment store. */
-  path?: string;
-  name?: string;
-  mimeType?: string;
-  size?: number;
-  /** Stored file name minted by the upload route, used to release the upload. */
-  storedName?: string;
-  /** False when the stored file no longer exists, so the composer re-uploads it. */
-  restorable?: boolean;
-};
-
-/** A chat attachment that is an image, extending ChatAttachment with the inline base64 data URL that Claude history uses when no stored path is available. */
-export type ChatImage = {
-  /** Inline data URL (Claude history stores image attachments as base64). */
-  data?: string;
-} & ChatAttachment;
-
-/** One stored memory an assistant reply drew on, naming the file and line range read plus what was taken from it, shown as a footnote under the reply so a memory-derived claim stays traceable. */
-export type MemoryCitation = {
-  /** File and line range that was read, e.g. `MEMORY.md:137-142`. */
-  source: string;
-  /** What the reply took from that range, when the provider states it. */
-  note?: string;
-};
-
-/** One entry in a subagent's recorded timeline, normalized by the backend from either provider's transcript; `kind` decides whether the tool fields or `content` carry the entry, so read only the set that matches. */
-export type SubagentActivity = {
-  kind: 'tool' | 'text' | 'thinking';
-  timestamp?: string;
-  toolId?: string;
-  toolName?: string;
-  toolInput?: unknown;
-  toolResult?: ToolResult | null;
-  content?: string;
-};
-
-/** Identity and lifecycle of one spawned subagent as the backend reports it; present on the tool call that spawned the agent and used to draw its container header. */
-/**
- * A compaction, as the transcript records it.
- *
- * `running` is the status the CLI sends when it starts compacting, `done` the
- * boundary it sends when it has, `failed` a compaction that did not finish.
- * The token counts and duration only come with a boundary.
- */
-export type CompactionInfo = {
-  phase: 'running' | 'done' | 'failed';
-  trigger?: 'manual' | 'auto';
-  preTokens?: number;
-  postTokens?: number;
-  durationMs?: number;
-  error?: string | null;
-};
-
-/** Where a background task — a spawned agent, a workflow run or a backgrounded command — stands: `stopped` is one whose session process ended before it reported, so no outcome exists and none is coming. */
-export type BackgroundTaskStatus = 'running' | 'completed' | 'failed' | 'stopped';
-
-export type SubagentInfo = {
-  id: string;
-  name?: string;
-  type?: string;
-  description?: string;
-  /** `stopped` is a background agent whose session process ended before it reported: no outcome exists and none is coming. */
-  status: BackgroundTaskStatus;
-  model?: string;
-  /** Total entries the agent recorded, which exceeds the received timeline when a long run was truncated for transport. */
-  activityCount?: number;
-};
 
 /** Ephemeral UI ownership and timing retained for a thinking disclosure while lazy transcript rows unmount and remount. */
 export type ReasoningDisclosureState = {
@@ -642,15 +594,6 @@ export type SessionEstablishedContext = {
   newSessionTrigger?: number;
 };
 
-/** The result returned for a tool call, carrying its content, error flag, timestamp and any provider-specific extras that the tool renderers read. */
-export type ToolResult = {
-  content?: unknown;
-  isError?: boolean;
-  timestamp?: string | number | Date;
-  toolUseResult?: unknown;
-  [key: string]: unknown;
-};
-
 /** One selectable answer for a Question, with the label shown to the user and an optional explanatory description. */
 type QuestionOption = {
   label: string;
@@ -766,177 +709,6 @@ export type TurnHistoryPageInfo = {
   reset?: boolean;
 };
 
-/** A provider-agnostic transcript event as normalized by the backend adapters, with all kind-specific fields kept flat; it is the shape the session store holds and that chat converts into ChatMessage for rendering, so treat it as the wire contract rather than a view model. */
-export type NormalizedMessage = {
-  id: string;
-  /** Client projection identity retained while a live stream is finalized and reconciled. */
-  segmentId?: string;
-  /**
-   * The provider's own id for the transcript row behind this message, when the
-   * provider has stable per-row identity (today: Claude). Sent back as the
-   * anchor for "edit this message" and "fork from here".
-   */
-  transcriptAnchorId?: string;
-  /** Stable provider-owned anchor used only by the "fork from here" action. */
-  forkAnchorId?: string;
-  /**
-   * Set only on the client-side optimistic echo of an edited message, naming
-   * the anchor that echo replaces. Never sent by the backend.
-   *
-   * The truncation that follows an edit clears every live row, because they
-   * belonged to the turn being replaced. This tag is what tells the store the
-   * replacement itself is not one of them.
-   */
-  replacesAnchorId?: string;
-  /**
-   * Id of the last persisted row that survived the cut this echo was sent for,
-   * stamped when the truncation is applied.
-   *
-   * The echo is retired once the provider persists it, and that is decided by
-   * matching text and attachments inside a time window. That is enough until a
-   * rewind re-stamps the surviving turns — a provider that has to branch
-   * writes the copy with the timestamps of the copy — because an earlier turn
-   * with the same words then sits inside the window and retires the message
-   * the user just sent. The replacement can only be a row that was not there
-   * when the cut was made, so this row is the boundary: only rows after it may
-   * retire the echo.
-   *
-   * An id rather than a row count because the loaded window is replaced by
-   * later refreshes, and an index into the window at cut time then points at a
-   * different row — it skipped the persisted echo and the duplicate stayed at
-   * the bottom of the transcript until reload.
-   */
-  replacesKeptTailId?: string;
-  sessionId: string;
-  timestamp: string;
-  provider: LLMProvider;
-  kind: MessageKind;
-  /**
-   * Per-run monotonic sequence number assigned by the backend to live
-   * websocket events. Used to compute `lastSeq` for `chat.subscribe` replay;
-   * REST history messages do not carry it.
-   */
-  seq?: number;
-
-  // kind-specific fields (flat for simplicity)
-  role?: 'user' | 'assistant';
-  content?: string;
-  /**
-   * Which stream this `stream_delta` carries. `text` (also the meaning when
-   * absent) is the assistant's reply; `thinking` is its reasoning trace.
-   * Drives which buffer and which placeholder row the delta lands in.
-   */
-  streamChannel?: StreamChannel;
-  /**
-   * The model that answered this turn, as the backend read it off the
-   * provider's own record of the row (today: Claude's `message.model`). Never
-   * set on a user turn — no provider records which model a request went out
-   * with — and never a placeholder the provider synthesized.
-   */
-  model?: string;
-  /**
-   * Mirrors optional transcript metadata from the server.
-   *
-   * These fields are currently used by Claude history normalization so local
-   * slash commands, local stdout, and compact summaries do not disappear when
-   * the session store hydrates from REST history.
-   */
-  displayText?: string;
-  commandName?: string;
-  commandMessage?: string;
-  commandArgs?: string;
-  isLocalCommand?: boolean;
-  isLocalCommandStdout?: boolean;
-  isCompactSummary?: boolean;
-  /** Set by the provider on the row that stands in for a compaction. */
-  compact?: CompactionInfo;
-  /** Set by the server on the row marking where the session's context was cleared. */
-  contextCleared?: boolean;
-  images?: Array<{ path?: string; data?: string; name?: string }>;
-  files?: Array<{ path?: string; name?: string; mimeType?: string; size?: number }>;
-  toolName?: string;
-  toolInput?: unknown;
-  toolId?: string;
-  toolResult?: { content: string; isError: boolean; toolUseResult?: unknown } | null;
-  /** A `tool_result` row's structured output — a launch acknowledgement's task id and metadata, a search's file list. */
-  toolUseResult?: unknown;
-  isError?: boolean;
-  text?: string;
-  tokens?: number;
-  canInterrupt?: boolean;
-  tokenBudget?: unknown;
-  requestId?: string;
-  input?: unknown;
-  context?: unknown;
-  newSessionId?: string;
-  status?: string;
-  summary?: string;
-  exitCode?: number;
-  actualSessionId?: string;
-  parentToolUseId?: string;
-  /** Timeline of a spawned subagent's work, attached by the backend to the tool call that spawned it. */
-  subagentTools?: SubagentActivity[];
-  /** Identity and lifecycle of that subagent. */
-  subagent?: SubagentInfo;
-  /** The workflow run a `Workflow` call launched, attached by the backend from the run's journal. */
-  workflow?: WorkflowInfo;
-  /** Stored memory this reply drew on, when the provider reports it. */
-  memoryCitations?: MemoryCitation[];
-  isFinal?: boolean;
-  // Cursor-specific ordering
-  sequence?: number;
-  rowid?: number;
-  /**
-   * Position in the provider reader's output, assigned before foldable rows are
-   * dropped, so holes are expected. Paged history rows always carry it; it is
-   * the coordinate page boundaries are named in.
-   */
-  rowSeq?: number;
-  /**
-   * `task_status` fields: one live lifecycle event of a background task.
-   * `toolUseId` names the call that launched it and is absent on `updated`,
-   * which is keyed by `taskId` alone; `status` and `summary` above carry the
-   * event's own.
-   */
-  event?: 'started' | 'progress' | 'updated' | 'notification';
-  taskId?: string;
-  toolUseId?: string;
-  taskType?: string;
-  workflowName?: string;
-  description?: string;
-  usage?: TaskUsage;
-  outputFile?: string;
-  /** A workflow's `progress` only: where each agent the run spawned stands. */
-  agents?: WorkflowAgentProgress[];
-};
-
-/** What a background task has spent so far — tokens, tool calls and wall time — as the CLI reports it while the task runs and when it ends. */
-export type TaskUsage = {
-  totalTokens: number;
-  toolUses: number;
-  durationMs: number;
-};
-
-/** One agent a workflow run spawned, as its journal records it: the label and phase the script gave it (older scripts gave neither) and whether it has finished. */
-export type WorkflowAgentInfo = {
-  id: string;
-  label?: string;
-  phase?: string;
-  /** `stopped` is an agent the journal never settled although the run itself has — abandoned by a stop or a resume that re-ran the step. */
-  status: 'running' | 'completed' | 'failed' | 'stopped';
-};
-
-/** A `Workflow` call's run as the backend read it from disk; `stopped` is a run whose session process ended before it reported, and an empty agent list is a run that left no journal behind. */
-export type WorkflowInfo = {
-  runId: string;
-  name: string;
-  description?: string;
-  status: BackgroundTaskStatus;
-  agents: WorkflowAgentInfo[];
-  agentCounts: { total: number; completed: number; failed: number; running: number; stopped: number };
-  scriptPath?: string;
-};
-
 /**
  * The latest live word on a background task, folded from the session's
  * `task_status` events onto the tool call that launched it. It is what a card
@@ -955,53 +727,6 @@ export type LiveTaskStatus = {
   /** A workflow's only: where each agent the run spawned stands, from its latest progress event. */
   agents?: WorkflowAgentProgress[];
 };
-
-/**
- * Where one agent of a running workflow stands, as the SDK reports it on the
- * run's progress events. An entry with no `agentId` is a slot the script has
- * queued but not yet started, identified by `index` alone; `lastToolName` and
- * `lastToolSummary` are the agent's own latest tool call.
- */
-export type WorkflowAgentProgress = {
-  index: number;
-  label?: string;
-  /** The title of the script phase the agent runs under, when it has one. */
-  phase?: string;
-  agentId?: string;
-  model?: string;
-  state: 'queued' | 'running' | 'done' | 'failed';
-  startedAt?: number;
-  lastToolName?: string;
-  lastToolSummary?: string;
-  promptPreview?: string;
-  tokens?: number;
-  toolCalls?: number;
-  durationMs?: number;
-  resultPreview?: string;
-};
-
-/** Discriminator on NormalizedMessage naming which kind of transcript event it carries — plain text, tool use or result, thinking, stream delta or end, error, completion, status, permission request/resolution/cancellation, session creation, interactive prompt, or task notification. */
-type MessageKind =
-  | 'text'
-  | 'tool_use'
-  | 'tool_result'
-  | 'thinking'
-  | 'stream_delta'
-  | 'stream_end'
-  | 'error'
-  | 'complete'
-  | 'status'
-  | 'permission_request'
-  | 'permission_resolved'
-  | 'permission_cancelled'
-  | 'session_created'
-  | 'history_truncated'
-  | 'attachment_missing'
-  | 'task_notification'
-  | 'task_status';
-
-/** Which stream a `stream_delta` frame belongs to: the assistant's visible reply (`text`) or its reasoning trace (`thinking`). They buffer into separate rows. */
-export type StreamChannel = 'text' | 'thinking';
 
 /** One accumulated streaming channel published atomically from the chat buffer into the session store. */
 export type StreamingChannelUpdate = {

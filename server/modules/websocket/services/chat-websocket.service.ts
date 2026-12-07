@@ -31,6 +31,7 @@ import type {
   SideQuestionRuntime,
 } from '@/shared/types.js';
 import { parseIncomingJsonObject, SIDE_QUESTION_ID_PATTERN } from '@/shared/utils.js';
+import { encodeServerEvent, type ServerEvent } from '../../../../shared/contracts/server-events.js';
 
 /**
  * Trust boundary for client-supplied image attachments: chat.send options come
@@ -121,9 +122,11 @@ function readRequestUserId(
   return null;
 }
 
-function sendJson(ws: WebSocket, payload: unknown): void {
+function sendJson(ws: WebSocket, payload: ServerEvent): void {
   if (ws.readyState === WS_OPEN_STATE) {
-    ws.send(JSON.stringify(payload));
+    // The single egress for chat frames; the contract encoder is where a kind
+    // this build never declared is reported.
+    ws.send(encodeServerEvent(payload));
   }
 }
 

@@ -18,6 +18,7 @@
   ],
 
   "project": [
+    "shared/**/*.ts",
     "server/**/*.{ts,js}",
     "src/**/*.{ts,tsx}",
     "electron/**/*.{js,cjs}",

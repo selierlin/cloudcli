@@ -1022,7 +1022,7 @@ test('Claude history folds a backgrounded Bash command\'s notification onto its 
       const unreportedRow = unreported.messages.find(
         (message) => message.kind === 'tool_use' && message.toolId === toolUseId,
       );
-      assert.match(unreportedRow?.toolResult?.content ?? '', /Output is being written to: \/tmp\/tasks\/b5xsbzu5k\.output/);
+      assert.match(String(unreportedRow?.toolResult?.content ?? ''), /Output is being written to: \/tmp\/tasks\/b5xsbzu5k\.output/);
     });
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
