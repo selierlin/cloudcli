@@ -3,11 +3,21 @@ import type { Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer, type VerifyClientCallbackAsync } from 'ws';
 
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
+import {
+  closeDeviceConnections,
+  registerDeviceConnection,
+  unregisterDeviceConnection,
+} from '@/modules/websocket/services/device-connections.service.js';
 import { verifyWebSocketClient } from '@/modules/websocket/services/websocket-auth.service.js';
 import { handlePluginWsProxy } from '@/modules/websocket/services/plugin-websocket-proxy.service.js';
 import { handleShellConnection } from '@/modules/websocket/services/shell-websocket.service.js';
 import { handleDesktopNotificationsConnection } from '@/modules/notifications/index.js';
+import { onDeviceRevoked } from '@/shared/device-revocation.js';
 import type { AuthenticatedWebSocketRequest } from '@/shared/types.js';
+
+// The sockets a revoked device must lose are this gateway's, so it subscribes
+// once here and auth only announces the revocation.
+onDeviceRevoked(closeDeviceConnections);
 
 type WebSocketServerDependencies = {
   verifyClient: Parameters<typeof verifyWebSocketClient>[1];
@@ -107,6 +117,14 @@ export function createWebSocketServer(
     const incomingRequest = request as AuthenticatedWebSocketRequest;
     const url = incomingRequest.url ?? '/';
     const pathname = new URL(url, 'http://localhost').pathname;
+
+    // Every authenticated path is grouped by device, so revoking a device can
+    // end its chat, shell, notification and plugin sockets together.
+    const deviceId = incomingRequest.user?.deviceId;
+    if (typeof deviceId === 'string' && deviceId) {
+      registerDeviceConnection(deviceId, ws);
+      ws.on('close', () => unregisterDeviceConnection(deviceId, ws));
+    }
 
     if (pathname === '/shell') {
       handleShellConnection(ws, dependencies.shell);

@@ -859,7 +859,7 @@
     "pageInfo": "Page {{page}} of {{pages}} · {{total}} events",
     "previous": "Previous",
     "next": "Next",
-    "logoutNote": "A \"logout\" row only means the client cleared its token. Closing the tab or letting the token expire records nothing, and an already-issued JWT stays valid until it expires.",
+    "logoutNote": "Signing out revokes that device, so its session stops working right away. Closing the tab or letting a token expire records nothing here.",
     "platformUnavailable": "No login log exists in this deployment mode.",
     "event": {
       "login_success": "Login success",

@@ -17,6 +17,9 @@ export {
 export { resetEphemeralForkRegistryForTests } from '@/modules/database/ephemeral-fork-registry.service.js';
 export { apiKeysDb } from '@/modules/database/repositories/api-keys.js';
 // authEventsDb: used by Auth to record login/logout events and Settings to read them back.
+// authDevicesDb: used by Auth to bind session tokens to a revocable device.
+export { authDevicesDb } from '@/modules/database/repositories/auth-devices.js';
+export type { AuthDeviceRow, UpsertAuthDeviceInput } from '@/modules/database/repositories/auth-devices.js';
 export { authEventsDb } from '@/modules/database/repositories/auth-events.js';
 export type {
   AuthEventInput,

@@ -32,6 +32,14 @@ const applicationRoot = path.resolve(scriptDirectory, '..');
 const DEFAULT_TOKEN_PATH = path.join(os.homedir(), '.cloudcli', 'browser-use', 'auth-token');
 // Same lifetime the server signs with (server/modules/auth/auth.middleware.ts).
 const TOKEN_TTL = '7d';
+/**
+ * The device these tokens belong to. Tokens are bound to a row in
+ * `auth_devices` (the server rejects a token whose device is missing or
+ * revoked), so a fixed id gives the browser-use profile one revocable entry in
+ * the device list instead of a new one on every mint.
+ */
+const DEVICE_ID = 'browser-use-agent';
+const DEVICE_NAME = 'Agent browser';
 
 function readOption(name) {
   const index = process.argv.indexOf(name);
@@ -62,12 +70,33 @@ function maskToken(token) {
 
 async function main() {
   const databasePath = await resolveDatabasePath();
-  const database = new Database(databasePath, { readonly: true, fileMustExist: true });
+  // Writable: the minted token needs its device row to exist and be active.
+  const database = new Database(databasePath, { fileMustExist: true });
   let secret;
   let user;
   try {
     secret = database.prepare('SELECT value FROM app_config WHERE key = ?').get('jwt_secret')?.value;
     user = database.prepare('SELECT id, username FROM users WHERE is_active = 1 LIMIT 1').get();
+    if (user) {
+      const hasDeviceTable = database
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'auth_devices'")
+        .get();
+      if (!hasDeviceTable) {
+        throw new Error(
+          `No auth_devices table in ${databasePath}. Start CloudCLI once so it migrates the schema.`,
+        );
+      }
+      // Same upsert as the server's device registry: a re-mint re-activates the
+      // row (revoking it in the UI then blocks the next mint until this runs).
+      database.prepare(`
+        INSERT INTO auth_devices (id, user_id, name, platform)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          last_seen_at = CURRENT_TIMESTAMP,
+          revoked_at = NULL
+        WHERE auth_devices.user_id = excluded.user_id
+      `).run(DEVICE_ID, user.id, DEVICE_NAME, 'browser-use');
+    }
   } finally {
     database.close();
   }
@@ -79,7 +108,7 @@ async function main() {
     throw new Error(`No active user in ${databasePath}. Complete the setup screen first.`);
   }
 
-  const token = jwt.sign({ userId: user.id, username: user.username }, secret, { expiresIn: TOKEN_TTL });
+  const token = jwt.sign({ userId: user.id, username: user.username, did: DEVICE_ID }, secret, { expiresIn: TOKEN_TTL });
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
   if (process.argv.includes('--stdout')) {

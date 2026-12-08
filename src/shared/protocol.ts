@@ -8,3 +8,6 @@
 export const WS_PROTOCOL_VERSION = 1;
 
 export const WS_PROTOCOL_SUBPROTOCOL = `cloudcli.v${WS_PROTOCOL_VERSION}`;
+
+/** Close code the server uses when this device's session was revoked; the client clears its token instead of reconnecting. */
+export const WS_CLOSE_DEVICE_REVOKED = 4001;

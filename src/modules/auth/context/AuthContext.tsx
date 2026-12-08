@@ -6,6 +6,7 @@ import { IS_PLATFORM } from '@/shared/utils';
 import { api } from '@/shared/api';
 import { AUTH_SESSION_EXPIRED_EVENT, AUTH_TOKEN_REFRESHED_EVENT, getAuthTokenRefreshDelay, isValidRefreshedToken, storeAuthToken } from '@/shared/authToken';
 import { hydrateChatDrafts, resetChatDrafts } from '@/shared/chatDrafts';
+import { rememberDeviceId } from '@/shared/deviceIdentity';
 import { hydrateSessionReadState, resetSessionReadState } from '@/shared/sessionReadState';
 import { resetSessionLastViewed } from '@/shared/sessionLastViewed';
 import { hydrateUserPreferences, resetUserPreferences } from '@/shared/userSettings';
@@ -33,6 +34,8 @@ type AuthActionResult = { success: true } | { success: false; error: string };
 type AuthSessionPayload = {
   token?: string;
   user?: AuthUser;
+  /** The device the token is bound to; returned so an id-less client can keep it. */
+  deviceId?: string;
   error?: ApiError;
   message?: string;
 };
@@ -340,6 +343,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
           return { success: false, error: message };
         }
 
+        rememberDeviceId(payload.deviceId);
         await publishSession(payload.user, payload.token);
         return { success: true };
       } catch (caughtError) {
@@ -364,6 +368,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
           return { success: false, error: message };
         }
 
+        rememberDeviceId(payload.deviceId);
         await publishSession(payload.user, payload.token);
         return { success: true };
       } catch (caughtError) {
@@ -376,10 +381,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
   );
 
   const logout = useCallback(() => {
-    // JWT logout is client-side: the server endpoint does not maintain a
-    // revocation list, so clearing the session is the complete operation. The
-    // logout request only records an audit row, so it is fire-and-forget and
-    // must never delay (or block) the local clear.
+    // The server revokes this device on the way out, but the local clear is
+    // still the operation that signs the user out of this tab: the request is
+    // fire-and-forget so a slow connection cannot hold the UI signed in.
     void api.auth.logout().catch(() => undefined);
     clearSession();
   }, [clearSession]);

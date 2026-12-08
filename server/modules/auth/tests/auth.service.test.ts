@@ -16,6 +16,12 @@ function createDependencies(overrides: Partial<AuthDependencies> = {}): AuthDepe
       updateLastLogin: () => undefined,
       bumpCredentialRevision: () => undefined,
     },
+    devices: {
+      upsert: (input) => ({ id: input.id }),
+      list: () => [],
+      revoke: () => true,
+      revokeAll: () => 0,
+    },
     transaction: {
       begin: () => undefined,
       commit: () => undefined,
@@ -127,26 +133,83 @@ test('login records a login_failure before rejecting and omits the user id', asy
   });
 });
 
-test('logout bumps the credential revision so previously issued tokens die', () => {
-  const bumped: number[] = [];
+test('logout revokes only the device it was called for', () => {
+  const revoked: Array<[number, string]> = [];
+  const service = createAuthService(createDependencies({
+    devices: {
+      upsert: (input) => ({ id: input.id }),
+      list: () => [],
+      revoke: (userId, deviceId) => {
+        revoked.push([userId, deviceId]);
+        return true;
+      },
+      revokeAll: () => 0,
+    },
+  }));
+
+  const result = service.logout({ id: 7, username: 'alice' }, 'device-1');
+
+  assert.deepEqual(result, { success: true, message: 'Logged out successfully' });
+  assert.deepEqual(revoked, [[7, 'device-1']]);
+});
+
+test('logout without an authenticated user does not revoke anything', () => {
+  let revoked = false;
+  const service = createAuthService(createDependencies({
+    devices: {
+      upsert: (input) => ({ id: input.id }),
+      list: () => [],
+      revoke: () => { revoked = true; return true; },
+      revokeAll: () => 0,
+    },
+  }));
+
+  service.logout(null, 'device-1');
+
+  assert.equal(revoked, false);
+});
+
+test('login binds the session to the device it signed in from', async () => {
+  const bound: Array<{ id: string; userId: number; name: string }> = [];
+  let tokenDevice: string | undefined;
   const service = createAuthService(createDependencies({
     users: {
       hasUsers: () => true,
       createUser: () => { throw new Error('unused'); },
-      getUserByUsername: () => undefined,
+      getUserByUsername: () => ({ id: 7, username: 'alice', password_hash: 'hash' }),
       updateLastLogin: () => undefined,
-      bumpCredentialRevision: (userId) => bumped.push(userId),
+      bumpCredentialRevision: () => undefined,
+    },
+    comparePassword: async () => true,
+    devices: {
+      upsert: (input) => {
+        bound.push({ id: input.id, userId: input.userId, name: input.name });
+        return { id: input.id };
+      },
+      list: () => [],
+      revoke: () => true,
+      revokeAll: () => 0,
+    },
+    generateToken: (_user, deviceId) => {
+      tokenDevice = deviceId;
+      return 'token';
     },
   }));
 
-  const result = service.logout({ id: 7, username: 'alice' });
+  const result = await service.login('alice', 'secret12', {}, {
+    id: 'device-abc',
+    name: 'Chrome on macOS',
+    platform: 'web',
+  });
 
-  assert.deepEqual(result, { success: true, message: 'Logged out successfully' });
-  assert.deepEqual(bumped, [7]);
+  assert.equal(result.deviceId, 'device-abc');
+  assert.equal(tokenDevice, 'device-abc');
+  assert.deepEqual(bound, [{ id: 'device-abc', userId: 7, name: 'Chrome on macOS' }]);
 });
 
-test('logout without an authenticated user does not touch the revision', () => {
+test('logoutAll bumps the revision and revokes every device', () => {
   let bumped = false;
+  let revokedAllFor: number | null = null;
   const service = createAuthService(createDependencies({
     users: {
       hasUsers: () => true,
@@ -155,11 +218,34 @@ test('logout without an authenticated user does not touch the revision', () => {
       updateLastLogin: () => undefined,
       bumpCredentialRevision: () => { bumped = true; },
     },
+    devices: {
+      upsert: (input) => ({ id: input.id }),
+      list: () => [],
+      revoke: () => true,
+      revokeAll: (userId) => { revokedAllFor = userId; return 2; },
+    },
   }));
 
-  service.logout(null);
+  service.logoutAll({ id: 7, username: 'alice' });
 
-  assert.equal(bumped, false);
+  assert.equal(bumped, true);
+  assert.equal(revokedAllFor, 7);
+});
+
+test('revoking an unknown device reports not found', () => {
+  const service = createAuthService(createDependencies({
+    devices: {
+      upsert: (input) => ({ id: input.id }),
+      list: () => [],
+      revoke: () => false,
+      revokeAll: () => 0,
+    },
+  }));
+
+  assert.throws(
+    () => service.revokeDevice({ id: 7, username: 'alice' }, 'missing-device'),
+    (error: unknown) => error instanceof AppError && error.code === 'DEVICE_NOT_FOUND',
+  );
 });
 
 test('a throwing audit sink never changes the auth outcome', async () => {

@@ -8,7 +8,7 @@ import {
   formatConnectionDiagnostics,
   type ConnectionDiagnostic,
 } from '@/shared/connectionDiagnostics';
-import { WS_PROTOCOL_SUBPROTOCOL, WS_PROTOCOL_VERSION } from '@/shared/protocol';
+import { WS_CLOSE_DEVICE_REVOKED, WS_PROTOCOL_SUBPROTOCOL, WS_PROTOCOL_VERSION } from '@/shared/protocol';
 import { decodeServerEvent } from '@/shared/serverEventDecoder';
 import type { ServerEvent } from '@/shared/types';
 
@@ -267,6 +267,14 @@ const useWebSocketProviderState = (): WebSocketContextType => {
         const readyState = websocket.readyState;
         wsRef.current = null;
         void runDiagnosis(event?.code, readyState);
+
+        // This device was signed out from another session. The token still
+        // verifies, so reconnecting would succeed as a revoked device and then
+        // bounce again: sign the session out instead of retrying.
+        if (event?.code === WS_CLOSE_DEVICE_REVOKED) {
+          expireAuthSession();
+          return;
+        }
 
         // A close queued while the page was suspended arrives right after the
         // resume handler, which has already reconnected; retrying at once either

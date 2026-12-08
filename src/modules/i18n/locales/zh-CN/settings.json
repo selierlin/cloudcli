@@ -1472,7 +1472,18 @@
     "pageInfo": "第 {{page}} / {{pages}} 页 · 共 {{total}} 条",
     "previous": "上一页",
     "next": "下一页",
-    "logoutNote": "“退出”记录只表示客户端清除了 token。关闭标签页或 token 过期都不会留下记录，且已签发的 JWT 在到期前始终有效。",
+    "logoutNote": "退出会撤销该设备，其登录立即失效；关闭标签页或 token 过期都不会在这里留下记录。",
+    "devices": {
+      "title": "登录设备",
+      "description": "每个设备各自保有一个会话；撤销后该设备的登录立即失效。",
+      "empty": "没有已登录的设备。",
+      "thisDevice": "本设备",
+      "meta": "最近活跃 {{time}} · {{ip}}",
+      "revoke": "退出登录",
+      "refresh": "刷新",
+      "signOutAll": "退出所有设备",
+      "loadFailed": "加载设备列表失败。"
+    },
     "platformUnavailable": "当前部署模式没有登录日志。",
     "event": {
       "login_success": "登录成功",

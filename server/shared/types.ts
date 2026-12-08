@@ -81,6 +81,8 @@ export type AuthenticatedWebSocketUser = {
   id?: string | number;
   userId?: string | number;
   username?: string;
+  /** Device the session token was issued for; absent in platform mode. */
+  deviceId?: string;
   [key: string]: unknown;
 };
 

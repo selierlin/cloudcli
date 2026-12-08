@@ -776,7 +776,18 @@
     "pageInfo": "第 {{page}} / {{pages}} 頁 · 共 {{total}} 筆",
     "previous": "上一頁",
     "next": "下一頁",
-    "logoutNote": "「登出」記錄只表示用戶端清除了 token。關閉分頁或 token 過期都不會留下記錄，且已簿發的 JWT 在到期前始終有效。",
+    "logoutNote": "登出會撤銷該裝置，其登入立即失效；關閉分頁或 token 過期都不會在這裡留下記錄。",
+    "devices": {
+      "title": "登入裝置",
+      "description": "每個裝置各自保有工作階段；撤銷後該裝置的登入立即失效。",
+      "empty": "沒有已登入的裝置。",
+      "thisDevice": "本裝置",
+      "meta": "最近活動 {{time}} · {{ip}}",
+      "revoke": "登出",
+      "refresh": "重新整理",
+      "signOutAll": "登出所有裝置",
+      "loadFailed": "載入裝置清單失敗。"
+    },
     "platformUnavailable": "目前部署模式沒有登入日誌。",
     "event": {
       "login_success": "登入成功",

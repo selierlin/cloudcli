@@ -3,6 +3,7 @@ import {
   getStoredAuthToken,
   storeAuthToken,
 } from '@/shared/authToken';
+import { getDeviceId, getDeviceName, getDevicePlatform } from '@/shared/deviceIdentity';
 import { IS_PLATFORM } from '@/shared/utils';
 import { readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
 import type {
@@ -229,16 +230,29 @@ export const api = {
     status: () => fetch('/api/auth/status'),
     login: (username: string, password: string) => fetch('/api/auth/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Device-Id': getDeviceId(),
+        'X-Device-Name': getDeviceName(),
+        'X-Device-Platform': getDevicePlatform(),
+      },
       body: JSON.stringify({ username, password }),
     }),
     register: (username: string, password: string) => fetch('/api/auth/register', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Device-Id': getDeviceId(),
+        'X-Device-Name': getDeviceName(),
+        'X-Device-Platform': getDevicePlatform(),
+      },
       body: JSON.stringify({ username, password }),
     }),
     refresh: () => post('/api/auth/refresh'),
     user: () => get('/api/auth/user'),
+    devices: () => get('/api/auth/devices'),
+    revokeDevice: (deviceId: string) => post(`/api/auth/devices/${encodeURIComponent(deviceId)}/revoke`),
+    logoutAll: () => post('/api/auth/logout-all'),
     // Deliberately bypasses authenticatedFetch: its first line reads the stored
     // token through getStoredAuthToken(), which fires the session-expired side
     // effect when the token has already lapsed — that would pop a bogus

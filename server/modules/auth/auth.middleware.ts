@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 
 import { IS_PLATFORM, secretsMatch } from '@/shared/utils.js';
 
-import { userDb, appConfigDb } from '../database/index.js';
+import { userDb, appConfigDb, authDevicesDb } from '../database/index.js';
 
 import { isTokenRevisionCurrent } from './credential-revision.js';
 
@@ -80,17 +80,40 @@ const authenticateToken = async (req, res, next) => {
       });
     }
 
+    // Device binding: a token is only valid while the device it was issued for
+    // is still active. Tokens minted before device binding existed carry no id
+    // and cannot be revoked individually, so they are sent back to the login
+    // screen instead of being honored indefinitely.
+    const deviceId = typeof decoded.did === 'string' ? decoded.did : null;
+    if (!deviceId) {
+      res.setHeader('X-Auth-Error', 'invalid-token');
+      return res.status(401).json({
+        error: 'This session is not bound to a device. Please sign in again.',
+        code: 'AUTH_DEVICE_REQUIRED',
+      });
+    }
+
+    const device = authDevicesDb.getActive(user.id, deviceId);
+    if (!device) {
+      res.setHeader('X-Auth-Error', 'invalid-token');
+      return res.status(401).json({
+        error: 'This device has been signed out.',
+        code: 'AUTH_DEVICE_REVOKED',
+      });
+    }
+
     // Auto-refresh: if token is past halfway through its lifetime, issue a new one
     if (decoded.exp && decoded.iat) {
       const now = Math.floor(Date.now() / 1000);
       const halfLife = (decoded.exp - decoded.iat) / 2;
       if (now > decoded.iat + halfLife) {
-        const newToken = generateToken(user);
+        const newToken = generateToken(user, deviceId);
         res.setHeader('X-Refreshed-Token', newToken);
       }
     }
 
     req.user = user;
+    req.deviceId = deviceId;
     next();
   } catch (error) {
     if (error instanceof jwt.TokenExpiredError) {
@@ -114,16 +137,18 @@ const authenticateToken = async (req, res, next) => {
 };
 
 // Generate JWT token
-const generateToken = (user) => {
-  return jwt.sign(
-    {
-      userId: user.id,
-      username: user.username,
-      rev: Number(user.credential_revision ?? 1)
-    },
-    JWT_SECRET,
-    { expiresIn: '7d' }
-  );
+const generateToken = (user, deviceId) => {
+  const claims = {
+    userId: user.id,
+    username: user.username,
+    rev: Number(user.credential_revision ?? 1)
+  };
+  // Platform mode has no device rows; leaving `did` out keeps that token
+  // outside the device checks while every OSS token carries one.
+  if (deviceId) {
+    claims.did = deviceId;
+  }
+  return jwt.sign(claims, JWT_SECRET, { expiresIn: '7d' });
 };
 
 // WebSocket authentication function
@@ -157,7 +182,11 @@ const authenticateWebSocket = (token) => {
     if (!isTokenRevisionCurrent(decoded.rev, user.credential_revision)) {
       return null;
     }
-    return { userId: user.id, username: user.username };
+    const deviceId = typeof decoded.did === 'string' ? decoded.did : null;
+    if (!deviceId || !authDevicesDb.getActive(user.id, deviceId)) {
+      return null;
+    }
+    return { userId: user.id, username: user.username, deviceId };
   } catch (error) {
     if (!(error instanceof jwt.TokenExpiredError)) {
       console.warn(

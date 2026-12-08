@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 
-import { authEventsDb, getConnection, userDb } from '@/modules/database/index.js';
+import { authDevicesDb, authEventsDb, getConnection, userDb } from '@/modules/database/index.js';
 import { IS_PLATFORM } from '@/shared/utils.js';
 
 import { authenticateToken, generateToken } from './auth.middleware.js';
@@ -31,6 +31,19 @@ const authService = createAuthService({
     getUserByUsername: (username) => userDb.getUserByUsername(username),
     updateLastLogin: (userId) => userDb.updateLastLogin(userId),
     bumpCredentialRevision: (userId) => userDb.bumpCredentialRevision(userId),
+  },
+  devices: {
+    upsert: (input) => authDevicesDb.upsert(input),
+    list: (userId) => authDevicesDb.list(userId).map((row) => ({
+      id: row.id,
+      name: row.name,
+      platform: row.platform,
+      createdAt: row.created_at,
+      lastSeenAt: row.last_seen_at,
+      ipLast: row.ip_last,
+    })),
+    revoke: (userId, deviceId) => authDevicesDb.revoke(userId, deviceId),
+    revokeAll: (userId) => authDevicesDb.revokeAll(userId),
   },
   transaction: {
     begin: () => databaseConnection.prepare('BEGIN').run(),

@@ -28,6 +28,22 @@ CREATE TABLE IF NOT EXISTS api_keys (
 );
 `;
 
+export const AUTH_DEVICES_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS auth_devices (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    platform TEXT,
+    user_agent TEXT,
+    ip_first TEXT,
+    ip_last TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    last_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    revoked_at DATETIME,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+`;
+
 export const USER_CREDENTIALS_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS user_credentials (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -505,6 +521,10 @@ ${API_KEYS_TABLE_SCHEMA_SQL}
 CREATE INDEX IF NOT EXISTS idx_api_keys_key ON api_keys(api_key);
 CREATE INDEX IF NOT EXISTS idx_api_keys_user_id ON api_keys(user_id);
 CREATE INDEX IF NOT EXISTS idx_api_keys_active ON api_keys(is_active);
+
+${AUTH_DEVICES_TABLE_SCHEMA_SQL}
+CREATE INDEX IF NOT EXISTS idx_auth_devices_user_id ON auth_devices(user_id);
+CREATE INDEX IF NOT EXISTS idx_auth_devices_active ON auth_devices(user_id, revoked_at);
 
 ${USER_CREDENTIALS_TABLE_SCHEMA_SQL}
 CREATE INDEX IF NOT EXISTS idx_user_credentials_user_id ON user_credentials(user_id);
