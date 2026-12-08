@@ -3,16 +3,13 @@ import type { MouseEvent as ReactMouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useDeviceSettings } from '@/shared/hooks/useDeviceSettings';
-import { useProjectSlashCommands } from '@/shared/hooks/useProjectSlashCommands';
-import { useSelectedProvider } from '@/shared/hooks/useSelectedProvider';
 import { useQuickSettingsDrag } from '@/modules/quick-settings-panel/hooks/useQuickSettingsDrag';
 import { useQuickSettingsPanelState } from '@/modules/quick-settings-panel/hooks/useQuickSettingsPanelState';
 import { useQuickSettingsPanelWidth } from '@/modules/quick-settings-panel/hooks/useQuickSettingsPanelWidth';
 import { useSessionOutlineData } from '@/modules/quick-settings-panel/hooks/useSessionOutlineData';
 import { useProjectMainState } from '@/modules/project-workspace';
-import type { Project, SlashCommand } from '@/shared/types';
+import type { Project } from '@/shared/types';
 import { getQuickSettingsTabId, getQuickSettingsTabPanelId, getSessionTitle, isImeKeyEvent } from '@/shared/utils';
-import QuickSettingsCommandsTab from '@/modules/quick-settings-panel/QuickSettingsCommandsTab';
 import QuickSettingsContent from '@/modules/quick-settings-panel/QuickSettingsContent';
 import QuickSettingsHandle from '@/modules/quick-settings-panel/QuickSettingsHandle';
 import QuickSettingsOutline from '@/modules/quick-settings-panel/QuickSettingsOutline';
@@ -21,9 +18,6 @@ import QuickSettingsTabs from '@/modules/quick-settings-panel/QuickSettingsTabs'
 
 type QuickSettingsPanelViewProps = {
   selectedProject: Project | null;
-  // Receives a command picked on the Commands tab; the caller decides where
-  // it goes (the project workspace hands it to the chat composer).
-  onInsertCommand?: (command: SlashCommand) => void;
 };
 
 /** Matches the `w-80` class on the mobile overlay, whose width never reads the stored desktop width. */
@@ -42,7 +36,7 @@ const isInDialogLayer = (target: EventTarget | null): boolean => (
 );
 
 /** Exported as QuickSettingsPanel and rendered by the project-workspace module as its quick settings drawer — an overlay by default, docked into the workspace row when pinned. */
-function QuickSettingsPanelView({ selectedProject, onInsertCommand }: QuickSettingsPanelViewProps) {
+function QuickSettingsPanelView({ selectedProject }: QuickSettingsPanelViewProps) {
   const { t } = useTranslation('settings');
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const canPin = !isMobile;
@@ -59,16 +53,6 @@ function QuickSettingsPanelView({ selectedProject, onInsertCommand }: QuickSetti
   // and only the drag handle on the docked column's edge changes it.
   const { width: panelWidth, minWidth, maxWidth, separatorProps } = useQuickSettingsPanelWidth({
     resizable: canPin,
-  });
-  const provider = useSelectedProvider();
-  const {
-    commands,
-    isLoading: isLoadingCommands,
-    error: commandsError,
-  } = useProjectSlashCommands(selectedProject, provider, {
-    // The composer already loads this list on every project switch; only pay
-    // for a second request while the Commands tab is actually showing.
-    enabled: isOpen && activeTab === 'commands',
   });
   const { selectedSession, handleSessionSelect, setActiveTab } = useProjectMainState();
   const [exportExpanded, setExportExpanded] = useState(false);
@@ -94,18 +78,6 @@ function QuickSettingsPanelView({ selectedProject, onInsertCommand }: QuickSetti
       toggle();
     },
     [consumeSuppressedClick, toggle],
-  );
-
-  const handleInsertCommand = useCallback(
-    (command: SlashCommand) => {
-      onInsertCommand?.(command);
-      // An overlay is in the way of the composer it just filled; a docked panel
-      // is part of the layout and stays.
-      if (!isPinned) {
-        close();
-      }
-    },
-    [close, isPinned, onInsertCommand],
   );
 
   // Escape dismisses an open overlay. The overlay is the topmost layer, so it
@@ -224,16 +196,8 @@ function QuickSettingsPanelView({ selectedProject, onInsertCommand }: QuickSetti
             isLoading={isLoading}
             fullTranscriptTooLarge={fullTranscriptTooLarge}
           />
-        ) : activeTab === 'outline' ? (
-          <QuickSettingsOutline items={outlineItems} isLoading={isLoading} onJumpToMessage={handleJumpToMessage} />
         ) : (
-          <QuickSettingsCommandsTab
-            hasProject={selectedProject !== null}
-            commands={commands}
-            isLoading={isLoadingCommands}
-            hasError={commandsError}
-            onInsertCommand={handleInsertCommand}
-          />
+          <QuickSettingsOutline items={outlineItems} isLoading={isLoading} onJumpToMessage={handleJumpToMessage} />
         )}
       </div>
     </div>

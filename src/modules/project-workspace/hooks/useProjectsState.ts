@@ -9,7 +9,7 @@ import type { ServerEvent,
   LoadingProgress,
   Project,
   RecentConversationListItem,
-  ProjectSession,IsSessionProcessing,SessionAttentionLevel } from '@/shared/types';
+  ProjectSession,IsSessionProcessing,SessionAttentionLevel,SettingsMainTab } from '@/shared/types';
 import { mergeProjectSelectionMetadata } from '@/modules/project-workspace/utils/projectSelectionMetadata';
 import { readSelectedProvider } from '@/shared/selectedProvider';
 import { clearTurnDurations } from '@/modules/chat';
@@ -566,7 +566,11 @@ export function useProjectsState({
   const [isLoadingProjects, setIsLoadingProjects] = useState(true);
   const [loadingProgress, setLoadingProgress] = useState<LoadingProgress | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState('appearance');
+  /**
+   * The section Settings should open on. `null` means "whichever section the
+   * user was on last time", which is what the plain Settings button asks for.
+   */
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsMainTab | null>(null);
   const [externalMessageUpdate, setExternalMessageUpdate] = useState(0);
   /**
    * `newSessionTrigger` is an explicit, monotonic intent signal for user-driven
@@ -1179,8 +1183,8 @@ export function useProjectsState({
     }
   }, []);
 
-  const openSettings = useCallback((tab = 'appearance') => {
-    setSettingsInitialTab(tab);
+  const openSettings = useCallback((tab?: SettingsMainTab) => {
+    setSettingsInitialTab(tab ?? null);
     setShowSettings(true);
   }, []);
 
@@ -1903,7 +1907,12 @@ export function useProjectsState({
       onShowSettings: () => openSettings(),
       showSettings,
       settingsInitialTab,
-      onCloseSettings: () => setShowSettings(false),
+      // Cleared with the dialog so a later open that does not go through
+      // `openSettings` resumes the remembered tab instead of this explicit one.
+      onCloseSettings: () => {
+        setShowSettings(false);
+        setSettingsInitialTab(null);
+      },
       isMobile,
     }),
     [

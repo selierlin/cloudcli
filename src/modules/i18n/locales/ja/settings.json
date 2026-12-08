@@ -60,8 +60,7 @@
     },
     "tabs": {
       "settings": "クイック設定",
-      "outline": "アウトライン",
-      "commands": "コマンド"
+      "outline": "アウトライン"
     },
     "outline": {
       "empty": "メッセージはまだありません",
@@ -85,23 +84,6 @@
     "pin": "パネルを固定",
     "unpin": "パネルの固定を解除",
     "close": "パネルを閉じる",
-    "commands": {
-      "searchPlaceholder": "コマンドを検索…",
-      "noProject": "プロジェクトを選択するとコマンドが表示されます。",
-      "loading": "コマンドを読み込み中…",
-      "empty": "このプロジェクトで利用できるコマンドはありません。",
-      "noMatches": "検索に一致するコマンドはありません。",
-      "loadError": "コマンドを読み込めませんでした。",
-      "groups": {
-        "frequent": "よく使う",
-        "projectSkills": "プロジェクトスキル",
-        "userSkills": "ユーザースキル",
-        "otherSkills": "スキル",
-        "builtIn": "組み込み",
-        "custom": "カスタム"
-      },
-      "insertTitle": "{{command}} をチャットに挿入"
-    },
     "experimental": {
       "cursorPaging": {
         "label": "カーソルページング（実験的）",

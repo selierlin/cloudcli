@@ -89,7 +89,7 @@ const dragData = (types: string[] = [SESSION_OWNERSHIP_DRAG_MIME]) => {
 
 const renderList = (
   setSessionParent: (sessionId: string, parentSessionId: string | null) => void = noop,
-  { withProvider = true }: { withProvider?: boolean } = {},
+  { withProvider = true, projects = PROJECTS }: { withProvider?: boolean; projects?: Project[] } = {},
 ) => {
   const list = (
     <SidebarRecentConversations
@@ -112,7 +112,7 @@ const renderList = (
       onArchiveSession={noop}
       onDeleteSession={noop}
       onRequestBatchArchive={noop}
-      projects={PROJECTS}
+      projects={projects}
       selectedProject={null}
       onNewSession={noop}
       t={t}
@@ -121,7 +121,7 @@ const renderList = (
 
   return render(withProvider
     ? (
-      <SessionParentPickerProvider projects={PROJECTS} setSessionParent={setSessionParent} t={t}>
+      <SessionParentPickerProvider projects={projects} setSessionParent={setSessionParent} t={t}>
         {list}
       </SessionParentPickerProvider>
     )
@@ -251,6 +251,25 @@ test('rows report whether they can be picked up', () => {
   assert.equal(rowOf(container, 'b').getAttribute('draggable'), 'true', 'a plain top-level row drags');
   assert.equal(rowOf(container, 'c').getAttribute('draggable'), 'true', 'a child can be dragged back out');
   assert.equal(rowOf(container, 'a').getAttribute('draggable'), 'false', 'a row that owns children cannot be filed');
+});
+
+test('a parent is recognised from the feed alone when no project page carries its child', () => {
+  // The child fell off the project page, but the feed still nests it here. The
+  // parent must therefore withhold "file under…" (it already owns a child),
+  // while remaining a legal drop target itself — the server only refuses a
+  // *moved* session that owns children, not a target that does.
+  const setSessionParent = vi.fn();
+  const { container } = renderList(setSessionParent, { projects: [] });
+  const data = dragData();
+
+  assert.equal(rowOf(container, 'a').getAttribute('draggable'), 'false', 'the drawn child makes `a` a parent');
+
+  fireEvent.dragStart(rowOf(container, 'b'), { dataTransfer: data });
+  fireEvent.dragOver(rowOf(container, 'a'), { dataTransfer: data });
+  assert.match(String(rowOf(container, 'a').className), /ring-2/, 'a parent may still adopt another child');
+
+  fireEvent.drop(rowOf(container, 'a'), { dataTransfer: data });
+  assert.deepEqual(setSessionParent.mock.calls, [['b', 'a']]);
 });
 
 test('leaving the list during a drag clears the highlight', () => {

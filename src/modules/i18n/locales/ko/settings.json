@@ -77,8 +77,7 @@
     },
     "tabs": {
       "settings": "빠른 설정",
-      "outline": "개요",
-      "commands": "명령어"
+      "outline": "개요"
     },
     "outline": {
       "empty": "아직 메시지가 없습니다",
@@ -103,23 +102,6 @@
     "pin": "패널 고정",
     "unpin": "패널 고정 해제",
     "close": "패널 닫기",
-    "commands": {
-      "searchPlaceholder": "명령어 검색…",
-      "noProject": "프로젝트를 선택하면 명령어가 표시됩니다.",
-      "loading": "명령어 불러오는 중…",
-      "empty": "이 프로젝트에서 사용할 수 있는 명령어가 없습니다.",
-      "noMatches": "검색과 일치하는 명령어가 없습니다.",
-      "loadError": "명령어를 불러올 수 없습니다.",
-      "groups": {
-        "frequent": "자주 사용",
-        "projectSkills": "프로젝트 스킬",
-        "userSkills": "사용자 스킬",
-        "otherSkills": "스킬",
-        "builtIn": "기본 제공",
-        "custom": "사용자 정의"
-      },
-      "insertTitle": "{{command}}을(를) 채팅에 삽입"
-    },
     "experimental": {
       "cursorPaging": {
         "label": "커서 페이지네이션(실험적)",

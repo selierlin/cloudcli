@@ -181,10 +181,12 @@ test('select all skips a session whose response is in flight', () => {
   assert.deepEqual(onRequestBatchArchive.mock.calls[0][0], ['root']);
 });
 
-test('Conversations stays flat and newest first even when sessions have fork metadata', () => {
+test('Conversations nests a loaded parent under the same tree chrome as Projects', () => {
+  // The feed carries ownership, not lineage: a fork is filed under its source.
   const conversations = [child, unrelated, root].map((session) => ({
     ...session, sessionId: session.id, provider: session.__provider, projectId: 'project',
     projectDisplayName: 'Project', sessionTitle: session.summary!, lastActivity: null, isPinned: false,
+    parentSessionId: session.id === 'child' ? 'root' : null,
   }));
   const { container } = render(<SidebarRecentConversations
     conversations={conversations} total={3} hasMore={false} isLoading={false} isLoadingMore={false} hasError={false}
@@ -194,8 +196,10 @@ test('Conversations stays flat and newest first even when sessions have fork met
     onRenameSession={noop} onTogglePinned={noop} onArchiveSession={noop} onDeleteSession={noop}
     onRequestBatchArchive={noop} projects={[]} selectedProject={null} onNewSession={noop}
   />);
-  assert.deepEqual(Array.from(container.querySelectorAll('[data-testid="recent-conversation-row"]')).map((row) => row.getAttribute('href')),
-    ['/session/child', '/session/unrelated', '/session/root']);
-  assert.equal(container.querySelector('[data-testid="project-session-tree"]') === null, true);
-  assert.equal(container.querySelector('[data-fork-depth]') === null, true);
+  assert.ok(container.querySelector('[data-testid="recent-conversation-tree"]'));
+  assert.deepEqual(Array.from(container.querySelectorAll('[data-session-id]')).map((row) => row.getAttribute('data-session-id')),
+    ['root', 'child', 'unrelated']);
+  assert.equal(container.querySelector('[data-session-id="child"]')?.getAttribute('data-parent-session-id'), 'root');
+  assert.equal(container.querySelector('[data-session-id="child"]')?.getAttribute('data-fork-depth'), '1');
+  assert.equal(container.querySelector('[data-session-id="root"]')?.getAttribute('data-fork-branch'), 'true');
 });

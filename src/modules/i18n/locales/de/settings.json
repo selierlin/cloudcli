@@ -60,8 +60,7 @@
     },
     "tabs": {
       "settings": "Schnelleinstellungen",
-      "outline": "Gliederung",
-      "commands": "Befehle"
+      "outline": "Gliederung"
     },
     "outline": {
       "empty": "Noch keine Nachrichten",
@@ -85,23 +84,6 @@
     "pin": "Panel anheften",
     "unpin": "Panel lösen",
     "close": "Panel schließen",
-    "commands": {
-      "searchPlaceholder": "Befehle durchsuchen…",
-      "noProject": "Wähle ein Projekt, um seine Befehle zu sehen.",
-      "loading": "Befehle werden geladen…",
-      "empty": "Für dieses Projekt sind keine Befehle verfügbar.",
-      "noMatches": "Keine Befehle entsprechen deiner Suche.",
-      "loadError": "Befehle konnten nicht geladen werden.",
-      "groups": {
-        "frequent": "Häufig verwendet",
-        "projectSkills": "Projekt-Skills",
-        "userSkills": "Benutzer-Skills",
-        "otherSkills": "Skills",
-        "builtIn": "Integriert",
-        "custom": "Benutzerdefiniert"
-      },
-      "insertTitle": "{{command}} in den Chat einfügen"
-    },
     "experimental": {
       "cursorPaging": {
         "label": "Cursor-Paginierung (experimentell)",

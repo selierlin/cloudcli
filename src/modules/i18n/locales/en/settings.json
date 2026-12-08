@@ -78,8 +78,7 @@
     },
     "tabs": {
       "settings": "Quick Settings",
-      "outline": "Outline",
-      "commands": "Commands"
+      "outline": "Outline"
     },
     "outline": {
       "empty": "No messages yet",
@@ -112,23 +111,6 @@
     "unpin": "Unpin panel",
     "resizePanel": "Resize panel",
     "close": "Close panel",
-    "commands": {
-      "searchPlaceholder": "Search commands…",
-      "noProject": "Select a project to see its commands.",
-      "loading": "Loading commands…",
-      "empty": "No commands available for this project.",
-      "noMatches": "No commands match your search.",
-      "loadError": "Commands could not be loaded.",
-      "groups": {
-        "frequent": "Frequently Used",
-        "projectSkills": "Project Skills",
-        "userSkills": "User Skills",
-        "otherSkills": "Skills",
-        "builtIn": "Built-in",
-        "custom": "Custom"
-      },
-      "insertTitle": "Insert {{command}} into the chat"
-    },
     "experimental": {
       "cursorPaging": {
         "label": "Cursor paging (experimental)",

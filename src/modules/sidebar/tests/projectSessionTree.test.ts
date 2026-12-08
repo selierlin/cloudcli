@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 
 import type { SessionWithProvider } from '@/shared/types';
-import { buildProjectSessionTree } from '@/modules/sidebar/utils/projectSessionTree';
+import { buildSessionTree } from '@/modules/sidebar/utils/sessionTree';
 
 const session = (id: string, parent: string | null = null, overrides: Partial<SessionWithProvider> = {}): SessionWithProvider => ({
   id, summary: id, __provider: 'claude', forkedFromSessionId: parent, ...overrides,
 });
-const shape = (sessions: SessionWithProvider[]) => buildProjectSessionTree(sessions, 'project').map((row) => (
+const shape = (sessions: SessionWithProvider[]) => buildSessionTree(sessions, 'project').map((row) => (
   [row.session.id, row.parentId, row.depth, row.hasChildren]
 ));
 
@@ -24,7 +24,7 @@ test('a family follows its newest descendant, with parents first and siblings in
 
 test('off-page ancestors provide context without duplicating loaded rows or replacing their current titles', () => {
   const child = session('child', 'parent', { forkAncestors: [session('parent', 'root'), session('root')] });
-  const rows = buildProjectSessionTree([child, session('parent', 'root', { summary: 'Renamed parent' })], 'project');
+  const rows = buildSessionTree([child, session('parent', 'root', { summary: 'Renamed parent' })], 'project');
   assert.deepEqual(rows.map((row) => row.session.id), ['root', 'parent', 'child']);
   assert.equal(rows[1].session.summary, 'Renamed parent');
   assert.equal(rows[0].session.__projectId, 'project');
@@ -32,7 +32,7 @@ test('off-page ancestors provide context without duplicating loaded rows or repl
 });
 
 test('missing parents, self links, provider mismatches and cycles never hide or duplicate a session', () => {
-  const rows = buildProjectSessionTree([
+  const rows = buildSessionTree([
     session('orphan', 'missing', { forkAncestors: [session('disconnected')] }),
     session('self', 'self'), session('a', 'b'), session('b', 'a'),
     session('codex', 'a', { __provider: 'codex' }),
@@ -44,7 +44,7 @@ test('missing parents, self links, provider mismatches and cycles never hide or 
 });
 
 test('a manual filing nests across providers, unlike a fork lineage edge', () => {
-  const rows = buildProjectSessionTree([
+  const rows = buildSessionTree([
     session('claude-parent'),
     session('codex-child', null, { __provider: 'codex', parentSessionId: 'claude-parent' }),
   ], 'project');
@@ -56,14 +56,14 @@ test('a manual filing nests across providers, unlike a fork lineage edge', () =>
 
 test('unrelated sessions preserve flat order and object identities', () => {
   const input = [session('first'), session('second')];
-  const rows = buildProjectSessionTree(input, 'project');
+  const rows = buildSessionTree(input, 'project');
   assert.deepEqual(rows.map((row) => row.session), input);
   assert.equal(rows[0].session, input[0]);
   assert.ok(rows.every((row) => row.depth === 0 && !row.hasChildren));
 });
 
 test('the last sibling follows displayed family order rather than the raw page order', () => {
-  const rows = buildProjectSessionTree([
+  const rows = buildSessionTree([
     session('grandchild', 'older-child'), session('unrelated'), session('newer-child', 'root'),
     session('older-child', 'root'), session('root'),
   ], 'project');
@@ -74,7 +74,7 @@ test('the last sibling follows displayed family order rather than the raw page o
 
 test('deep fork chains are projected without recursive stack overflow', () => {
   const input = Array.from({ length: 5000 }, (_, index) => session(`s${index}`, index ? `s${index - 1}` : null)).reverse();
-  const rows = buildProjectSessionTree(input, 'project');
+  const rows = buildSessionTree(input, 'project');
   assert.equal(rows.length, input.length);
   assert.equal(rows[0].session.id, 's0');
   assert.equal(rows.at(-1)?.depth, 4999);
@@ -82,7 +82,7 @@ test('deep fork chains are projected without recursive stack overflow', () => {
 
 
 test('newest fork snapshot wins when siblings carry stale off-page ancestor metadata', () => {
-  const rows = buildProjectSessionTree([
+  const rows = buildSessionTree([
     session('new-fork', 'parent', { forkAncestors: [session('parent', null, { summary: 'Renamed parent', lastActivity: '2026-11-01' })] }),
     session('old-fork', 'parent', { forkAncestors: [session('parent', null, { summary: 'Old title', lastActivity: '2026-10-01' })] }),
   ], 'project');
@@ -92,7 +92,7 @@ test('newest fork snapshot wins when siblings carry stale off-page ancestor meta
 });
 
 test('a manually filed session hangs under its chosen parent, ahead of its fork lineage', () => {
-  const rows = buildProjectSessionTree([
+  const rows = buildSessionTree([
     session('child', 'fork-parent', { parentSessionId: 'unrelated' }),
     session('unrelated'), session('fork-parent'),
   ], 'project');
@@ -102,7 +102,7 @@ test('a manually filed session hangs under its chosen parent, ahead of its fork 
 });
 
 test('a manual filing that closes a loop is severed instead of looping forever', () => {
-  const rows = buildProjectSessionTree([
+  const rows = buildSessionTree([
     session('a', null, { parentSessionId: 'b' }),
     session('b', null, { parentSessionId: 'a' }),
   ], 'project');

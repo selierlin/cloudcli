@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useRef } from 'react';
 import type { MutableRefObject, ReactNode } from 'react';
 
+import type { SettingsMainTab } from '@/shared/types';
+
 export type PaletteOps = {
   openFile: (path: string) => void;
   // Opens a file in the editor side panel without changing the active tab
@@ -8,7 +10,8 @@ export type PaletteOps = {
   openFileInEditor: (path: string, line?: number | null) => void;
   // Directories cannot be read as text: they open in the file tree instead.
   openDirectory: (path: string) => void;
-  openSettings: (tab?: string) => void;
+  // No tab means "whichever section the user was on last time".
+  openSettings: (tab?: SettingsMainTab) => void;
   refreshProjects: () => Promise<void> | void;
   // Appends text to the chat composer and focuses it (used by the quick
   // settings Commands tab to hand a picked slash command to the composer).

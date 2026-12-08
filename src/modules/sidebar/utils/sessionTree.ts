@@ -1,4 +1,4 @@
-import type { SessionWithProvider } from '@/shared/types';
+import type { SessionTreeRow, SessionWithProvider } from '@/shared/types';
 
 type TreeNode = {
   session: SessionWithProvider;
@@ -8,13 +8,14 @@ type TreeNode = {
 };
 
 /**
- * SidebarProjectSessions alone uses this projection. Keep the shared session
- * list flat so Conversations, search and pagination retain their own ordering.
- * The input is newest first; a family's newest descendant determines its
- * position, and parents always precede children. Ancestor hints fill page gaps,
- * while actual page rows take precedence over their older context snapshots.
+ * Lays a session list out as parent/child rows. Both SidebarProjectSessions and
+ * SidebarRecentConversations use it, so their hierarchies read the same way.
+ * The input is in display order; a family's newest member determines its
+ * position, and parents always precede children. Ancestor hints fill page gaps
+ * (the Conversations feed carries none), while actual page rows take precedence
+ * over their older context snapshots.
  */
-export function buildProjectSessionTree(sessions: SessionWithProvider[], projectId: string) {
+export function buildSessionTree(sessions: SessionWithProvider[], projectId?: string): SessionTreeRow[] {
   const nodes = new Map<string, TreeNode>();
   sessions.forEach((session, rank) => {
     if (!nodes.has(session.id)) {
@@ -112,7 +113,7 @@ export function buildProjectSessionTree(sessions: SessionWithProvider[], project
   }
   roots.sort((a, b) => a.rank - b.rank);
 
-  const rows: { session: SessionWithProvider; parentId: string | null; depth: number; hasChildren: boolean; isLastSibling: boolean }[] = [];
+  const rows: SessionTreeRow[] = [];
   const stack = roots.map((node, index) => ({ node, depth: 0, isLastSibling: index === roots.length - 1 })).reverse();
   while (stack.length) {
     const { node, depth, isLastSibling } = stack.pop()!;

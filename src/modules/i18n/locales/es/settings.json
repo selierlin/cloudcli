@@ -77,8 +77,7 @@
     },
     "tabs": {
       "settings": "Ajustes rápidos",
-      "outline": "Esquema",
-      "commands": "Comandos"
+      "outline": "Esquema"
     },
     "outline": {
       "empty": "Aún no hay mensajes",
@@ -103,23 +102,6 @@
     "pin": "Fijar el panel abierto",
     "unpin": "Desfijar el panel",
     "close": "Cerrar el panel",
-    "commands": {
-      "searchPlaceholder": "Buscar comandos…",
-      "noProject": "Selecciona un proyecto para ver sus comandos.",
-      "loading": "Cargando comandos…",
-      "empty": "No hay comandos disponibles para este proyecto.",
-      "noMatches": "Ningún comando coincide con tu búsqueda.",
-      "loadError": "No se pudieron cargar los comandos.",
-      "groups": {
-        "frequent": "Usados con frecuencia",
-        "projectSkills": "Skills de proyecto",
-        "userSkills": "Skills de usuario",
-        "otherSkills": "Skills",
-        "builtIn": "Integrados",
-        "custom": "Personalizados"
-      },
-      "insertTitle": "Insertar {{command}} en el chat"
-    },
     "experimental": {
       "cursorPaging": {
         "label": "Paginación por cursor (experimental)",

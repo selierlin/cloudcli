@@ -89,29 +89,11 @@
       "toggleAndMove": "לחיצה לפתיחה/סגירה, גרירה להזזה"
     },
     "tabs": {
-      "settings": "הגדרות",
-      "commands": "פקודות"
+      "settings": "הגדרות"
     },
     "pin": "הצמדת הלוח כפתוח",
     "unpin": "ביטול הצמדת הלוח",
     "close": "סגירת הלוח",
-    "commands": {
-      "searchPlaceholder": "חיפוש פקודות…",
-      "noProject": "יש לבחור פרויקט כדי לראות את הפקודות שלו.",
-      "loading": "טוען פקודות…",
-      "empty": "אין פקודות זמינות לפרויקט הזה.",
-      "noMatches": "אין פקודות שתואמות לחיפוש.",
-      "loadError": "לא ניתן לטעון את הפקודות.",
-      "groups": {
-        "frequent": "בשימוש תכוף",
-        "projectSkills": "Skills של פרויקט",
-        "userSkills": "Skills של משתמש",
-        "otherSkills": "Skills",
-        "builtIn": "מובנות",
-        "custom": "מותאמות אישית"
-      },
-      "insertTitle": "הוספת {{command}} לצ'אט"
-    },
     "experimental": {
       "cursorPaging": {
         "label": "עימוד עם סמן (ניסיוני)",

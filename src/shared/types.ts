@@ -1713,8 +1713,8 @@ export type SessionOutlineItem = {
   snippet: string;
 };
 
-/** Which content area the quick settings panel is showing: 'settings' (preference toggles), 'outline' (the session's message outline) or 'commands' (slash-command list); persisted with the pin state and used by the tab bar and the panel view. */
-export type QuickSettingsTab = 'settings' | 'outline' | 'commands';
+/** Which content area the quick settings panel is showing: 'settings' (preference toggles) or 'outline' (the session's message outline); persisted with the pin state and used by the tab bar and the panel view. */
+export type QuickSettingsTab = 'settings' | 'outline';
 
 /** Inline style for the quick settings drag handle, produced by the drag hook from the stored handle position and applied by the handle component. */
 export type QuickSettingsHandleStyle = CSSProperties;
@@ -2105,6 +2105,22 @@ export type SessionWithProvider = ProjectSession & {
   __provider: LLMProvider;
 };
 
+/**
+ * One session flattened to its display row in a sidebar tree.
+ *
+ * Produced by the sidebar's tree builder and read by its shared tree renderer,
+ * which both the Projects and Conversations views use. `parentId` is null when
+ * the parent is not part of the same list (an unloaded page, an archived or
+ * deleted parent, or another pinned/unpinned section).
+ */
+export type SessionTreeRow = {
+  session: SessionWithProvider;
+  parentId: string | null;
+  depth: number;
+  hasChildren: boolean;
+  isLastSibling: boolean;
+};
+
 /** One archived session as returned by the archive API, carrying its own project identity because the owning project may itself be archived. */
 export type ArchivedSessionListItem = {
   sessionId: string;
@@ -2126,9 +2142,12 @@ export type RecentConversationListItem = Pick<
 > & {
   isPinned: boolean;
   /**
-   * App session this one is filed under, or null when it is top-level. The
-   * conversations view shows a "filed under …" reference line for a non-null
-   * value; it does not build a tree, so the parent may be off the current page.
+   * App session this one is filed under, or null when it is top-level.
+   *
+   * The conversations view nests the row under its parent when that parent is
+   * on the same pinned/unpinned page. An off-page or cross-section parent
+   * instead leaves the row top-level with a "derived from …" line, so the value
+   * may point at a session the current page did not return.
    */
   parentSessionId?: string | null;
   /**

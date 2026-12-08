@@ -26,13 +26,14 @@ import LoginLogSettingsTab from '@/modules/settings/tabs/LoginLogSettingsTab';
 import SharedTranscriptsSettingsTab from '@/modules/settings/tabs/SharedTranscriptsSettingsTab';
 import { useSettingsController } from '@/modules/settings/hooks/useSettingsController';
 import { useWebPush } from '@/modules/settings/hooks/useWebPush';
-import type { AgentSettingsProject } from '@/shared/types';
+import type { AgentSettingsProject, SettingsMainTab } from '@/shared/types';
 
 type SettingsProps = {
   isOpen: boolean;
   onClose: () => void;
   projects?: AgentSettingsProject[];
-  initialTab?: string;
+  /** The section to open on; null resumes whichever section the user last had open. */
+  initialTab?: SettingsMainTab | null;
 };
 
 type DesktopNotificationsState = {
@@ -44,7 +45,7 @@ type DesktopNotificationsState = {
 };
 
 /** Exported as the settings module's public entry point and rendered by the sidebar module as its settings dialog. */
-function Settings({ isOpen, onClose, projects = [], initialTab = 'appearance' }: SettingsProps) {
+function Settings({ isOpen, onClose, projects = [], initialTab = null }: SettingsProps) {
   const { t } = useTranslation('settings');
   const desktopNotificationsBridge = useMemo(() => (
     typeof window === 'undefined'

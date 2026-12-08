@@ -1,6 +1,6 @@
 import { api } from '@/shared/api';
 import { CODE_EDITOR_STORAGE_KEYS } from '@/shared/constants';
-import type { FontSettingsState, PastedUserTheme, QuickReply, SidebarSearchMode } from '@/shared/types';
+import type { FontSettingsState, PastedUserTheme, QuickReply, SettingsMainTab, SidebarSearchMode } from '@/shared/types';
 import { readLegacyProviderModelSettings } from '@/shared/providerModelSettings';
 import type { ProviderModelSettings } from '@/shared/providerModelSettings';
 
@@ -51,6 +51,13 @@ export type UserPreferences = {
   tasksEnabled: boolean;
   /** Which section the sidebar's mode strip is on, so a reload lands back on it. */
   sidebarSearchMode: SidebarSearchMode;
+  /**
+   * The settings dialog section the user was last on, so reopening Settings
+   * resumes there instead of resetting to the default. Only
+   * `@/modules/settings/hooks/useSettingsController` reads or writes it; a
+   * value this build no longer has falls back to the dialog's own default.
+   */
+  settingsLastTab: SettingsMainTab;
   claudePermissions: unknown;
   cursorPermissions: unknown;
   codexPermissions: unknown;
@@ -125,6 +132,9 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   // Never had a browser-local home. An empty legacy key leaves it unset, so the
   // server's copy wins and a fresh install starts on `projects`.
   sidebarSearchMode: '',
+  // Never had a browser-local home either: a fresh install opens the dialog on
+  // its own default tab, which the controller supplies.
+  settingsLastTab: '',
   claudePermissions: 'claude-settings',
   cursorPermissions: 'cursor-tools-settings',
   codexPermissions: 'codex-settings',

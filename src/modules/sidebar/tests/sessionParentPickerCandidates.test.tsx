@@ -13,7 +13,7 @@ import type { Project } from '@/shared/types';
 /**
  * The picker offers every top-level session of the same project. Manual filing
  * is a user choice, so it may cross providers; only the fork lineage stays
- * within one provider (see `buildProjectSessionTree`).
+ * within one provider (see `buildSessionTree`).
  */
 const t = ((key: string) => key) as unknown as TFunction;
 

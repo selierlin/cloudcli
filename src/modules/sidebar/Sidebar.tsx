@@ -9,7 +9,7 @@ import { useTaskMaster, useTasksSettings } from '@/modules/task-master';
 import { usePaletteOps } from '@/modules/command-palette';
 import { useBackgroundSessionIdSet, useBusySessionIdSet } from '@/shared/context/SessionProtectionContext';
 import { getPageTitle } from '@/shared/utils';
-import type { CreatedConversationSignal, LLMProvider, LoadingProgress, MCPServerStatus, Project, ProjectSession, SessionAttentionLevel, SidebarProjectListProps } from '@/shared/types';
+import type { CreatedConversationSignal, LLMProvider, LoadingProgress, MCPServerStatus, Project, ProjectSession, SessionAttentionLevel, SettingsMainTab, SidebarProjectListProps } from '@/shared/types';
 import SidebarCollapsed from '@/modules/sidebar/SidebarCollapsed';
 import SidebarContent from '@/modules/sidebar/SidebarContent';
 import SidebarModals from '@/modules/sidebar/SidebarModals';
@@ -34,7 +34,8 @@ type SidebarProps = {
   onRefresh: () => Promise<void> | void;
   onShowSettings: () => void;
   showSettings: boolean;
-  settingsInitialTab: string;
+  /** null resumes whichever Settings section the user was on last time. */
+  settingsInitialTab: SettingsMainTab | null;
   onCloseSettings: () => void;
   isMobile: boolean;
 };

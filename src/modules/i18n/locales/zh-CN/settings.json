@@ -80,8 +80,7 @@
     },
     "tabs": {
       "settings": "快捷设置",
-      "outline": "会话大纲",
-      "commands": "命令"
+      "outline": "会话大纲"
     },
     "outline": {
       "empty": "暂无消息",
@@ -114,24 +113,6 @@
     "unpin": "取消固定面板",
     "resizePanel": "调整面板宽度",
     "close": "关闭面板",
-    "commands": {
-      "searchPlaceholder": "搜索命令…",
-      "noProject": "选择一个项目以查看其命令。",
-      "loading": "正在加载命令…",
-      "empty": "此项目没有可用的命令。",
-      "noMatches": "没有与搜索匹配的命令。",
-      "loadError": "无法加载命令。",
-      "groups": {
-        "frequent": "常用命令",
-        "projectSkills": "项目级技能",
-        "userSkills": "用户级技能",
-        "otherSkills": "技能",
-        "builtIn": "内置",
-        "custom": "自定义",
-        "skills": "技能"
-      },
-      "insertTitle": "将 {{command}} 插入聊天"
-    },
     "darkMode": "深色模式",
     "experimental": {
       "cursorPaging": {

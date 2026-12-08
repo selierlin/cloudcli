@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 
-import { fireEvent, render } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { test, vi } from 'vitest';
 
 import type { LLMProvider, ProjectSession, RecentConversationListItem, SessionAttentionLevel, SidebarProjectListProps } from '@/shared/types';
 
 /**
- * The Conversations feed is flat, so a filed session carries a "derived from"
- * reference line instead of an indent. The line opens the parent, which may sit
- * off the current page; when its title cannot be resolved (the parent was
- * permanently deleted) the line degrades to plain text rather than a dead click.
+ * A filed session nests under its parent when that parent is on the same
+ * pinned/unpinned page. Only an absent parent (an unloaded page, another
+ * section, or a permanent delete) falls back to the "derived from" line, which
+ * opens the parent; a deleted parent degrades to plain text, not a dead click.
  */
 
 const { default: SidebarRecentConversations } = await import('@/modules/sidebar/SidebarRecentConversations');
@@ -107,26 +107,71 @@ test('a top-level session shows no reference line', () => {
   );
 });
 
-test('clicking the line opens the parent with its own row identity when it is on the page', () => {
-  const onConversationSelect = vi.fn();
-  const { container } = renderList(
-    [
-      conversation('parent', { projectId: 'project-1', provider: 'codex' as LLMProvider }),
-      conversation('child', {
-        projectId: 'project-1',
-        parentSessionId: 'parent',
-        parentTitle: 'Parent title',
-      }),
-    ],
-    onConversationSelect,
+test('a child whose parent is on the page nests under it and drops the reference line', () => {
+  const { container } = renderList([
+    conversation('parent', { projectId: 'project-1', provider: 'codex' as LLMProvider }),
+    conversation('child', {
+      projectId: 'project-1',
+      parentSessionId: 'parent',
+      parentTitle: 'Parent title',
+    }),
+  ]);
+
+  assert.deepEqual(
+    Array.from(container.querySelectorAll('[data-session-id]')).map((row) => row.getAttribute('data-session-id')),
+    ['parent', 'child'],
   );
+  assert.equal(container.querySelector('[data-session-id="child"]')?.getAttribute('data-fork-depth'), '1');
+  assert.equal(
+    container.querySelectorAll('[data-testid="conversation-parent-reference"]').length,
+    0,
+    'the indent already says where the row came from',
+  );
+});
 
-  const link = container.querySelector('[data-testid="conversation-parent-reference"] [role="button"]');
-  assert.ok(link);
-  fireEvent.click(link);
+test('a pinned child of an unpinned parent stays top-level and keeps its reference line', () => {
+  const { container } = renderList([
+    conversation('parent', { projectId: 'project-1' }),
+    conversation('child', {
+      projectId: 'project-1',
+      parentSessionId: 'parent',
+      parentTitle: 'Parent title',
+      isPinned: true,
+    }),
+  ]);
 
-  assert.equal(onConversationSelect.mock.calls.length, 1, 'the row itself must not also navigate');
-  assert.deepEqual(onConversationSelect.mock.calls[0], ['project-1', 'parent', 'codex']);
+  const pinnedTree = container.querySelector('[data-testid="pinned-conversation-tree"]');
+  assert.ok(pinnedTree);
+  assert.equal(pinnedTree.querySelector('[data-session-id="child"]')?.getAttribute('data-fork-depth'), '0');
+  assert.equal(
+    container.querySelectorAll('[data-testid="conversation-parent-reference"]').length,
+    2,
+    'the parent lives in the unpinned section, so both layouts still explain the filing',
+  );
+});
+
+test('collapsing a parent hides its children and the collapse survives a title update', () => {
+  const conversations = [
+    conversation('parent', { sessionTitle: 'Parent title' }),
+    conversation('child', { parentSessionId: 'parent', parentTitle: 'Parent title' }),
+  ];
+  const { container, rerender } = renderList(conversations);
+
+  fireEvent.click(screen.getByRole('button', { name: 'sessions.collapseForks' }));
+  assert.deepEqual(Array.from(container.querySelectorAll('[data-session-id]')).map((row) => row.getAttribute('data-session-id')), ['parent']);
+
+  rerender(<SidebarRecentConversations
+    conversations={[conversations[0], { ...conversations[1], sessionTitle: 'Renamed child' }]}
+    total={2} hasMore={false} isLoading={false} isLoadingMore={false} hasError={false}
+    selectedSession={null as unknown as ProjectSession | null}
+    activeSessions={new Set<string>()} backgroundSessionIds={new Set<string>()}
+    attentionSessions={new Map<string, SessionAttentionLevel>()} currentTime={NOW}
+    onConversationSelect={noop} onLoadMore={noop} onRetry={noop}
+    onRenameSession={noop} onTogglePinned={noop} onArchiveSession={noop} onDeleteSession={noop}
+    onRequestBatchArchive={noop} projects={[]} selectedProject={null} onNewSession={noop}
+    t={t}
+  />);
+  assert.deepEqual(Array.from(container.querySelectorAll('[data-session-id]')).map((row) => row.getAttribute('data-session-id')), ['parent']);
 });
 
 test('clicking the line falls back to the row identity when the parent is off the page', () => {

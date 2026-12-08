@@ -6,14 +6,16 @@ import type { TFunction } from 'i18next';
 import { ActionMenu, Button, Dialog, DialogContent, DialogTitle, LLMProviderLogo } from '@/shared/ui';
 import { SESSION_OWNERSHIP_DRAG_MIME } from '@/shared/constants';
 import { cn, formatCompactAge, isImeKeyEvent } from '@/shared/utils';
-import type { LLMProvider, Project, ProjectSession, RecentConversationListItem, SessionAttentionLevel } from '@/shared/types';
+import type { LLMProvider, Project, ProjectSession, RecentConversationListItem, SessionAttentionLevel, SessionWithProvider } from '@/shared/types';
 import { buildSessionOwnershipMenuItems } from '@/modules/sidebar/utils/sessionOwnershipMenuItems';
+import { buildSessionTree } from '@/modules/sidebar/utils/sessionTree';
 import { ActivitySlot, AttentionSlot, DraftSlot } from '@/modules/sidebar/SessionStatusIndicators';
 import { useCopyProviderSessionId } from '@/modules/sidebar/hooks/useCopyProviderSessionId';
 import { useDraftScopes } from '@/modules/sidebar/hooks/useDraftScopes';
 import { useSessionParentPicker } from '@/modules/sidebar/context/SessionParentPickerContext';
 import SessionOwnershipSheetActions from '@/modules/sidebar/SessionOwnershipSheetActions';
 import SidebarBatchSessionActions from '@/modules/sidebar/SidebarBatchSessionActions';
+import SidebarSessionTree from '@/modules/sidebar/SidebarSessionTree';
 
 type SidebarRecentConversationsProps = {
   conversations: RecentConversationListItem[];
@@ -62,6 +64,21 @@ const PROVIDER_LABELS: Record<LLMProvider, string> = {
   openclaw: 'OpenClaw',
 };
 
+/**
+ * Adapts a feed row to the session shape the shared tree builder reads. The
+ * feed carries no `forkedFromSessionId`; a fork is already filed under its
+ * source in `parentSessionId`, so that chain still nests the loaded families.
+ */
+const toTreeSession = (conversation: RecentConversationListItem): SessionWithProvider => ({
+  id: conversation.sessionId,
+  summary: conversation.sessionTitle,
+  __provider: conversation.provider,
+  __projectId: conversation.projectId ?? undefined,
+  parentSessionId: conversation.parentSessionId ?? null,
+  isPinned: conversation.isPinned,
+  lastActivity: conversation.lastActivity ?? undefined,
+});
+
 type RecentConversationRowProps = {
   conversation: RecentConversationListItem;
   isSelected: boolean;
@@ -72,6 +89,11 @@ type RecentConversationRowProps = {
   attentionLevel?: SessionAttentionLevel;
   /** True when this session owns children, which withholds "file under…" (one-level rule). */
   sessionOwnsChildren: boolean;
+  /**
+   * True when the session this one is filed under is drawn in the same tree, so
+   * the indent already says it and the "derived from" line would repeat it.
+   */
+  parentRendered: boolean;
   isManaging: boolean;
   isBatchSelected: boolean;
   currentTime: Date;
@@ -126,6 +148,7 @@ function RecentConversationRow({
   hasBackgroundWork,
   attentionLevel,
   sessionOwnsChildren,
+  parentRendered,
   isManaging,
   isBatchSelected,
   currentTime,
@@ -344,7 +367,7 @@ function RecentConversationRow({
             )}
           </span>
         </span>
-        {parentSessionId && (
+        {parentSessionId && !parentRendered && (
           <span
             className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] leading-3"
             data-testid="conversation-parent-reference"
@@ -849,10 +872,18 @@ export default function SidebarRecentConversations({
   };
 
   // Sessions that already own a child, so their row withholds "file under…"
-  // (the tree is one level deep). Derived from the loaded project payloads
-  // because a conversations row holds no session list of its own.
+  // (the tree is one level deep). Both sources are consulted: the feed is what
+  // this list nests rows from, so a child drawn here always protects its
+  // parent; the project payloads cover children that fell off their page. The
+  // project pages alone are not enough — a child on a later page would leave
+  // its parent looking childless while the tree below still nests it.
   const sessionsOwningChildren = useMemo(() => {
     const ids = new Set<string>();
+    for (const conversation of conversations) {
+      if (conversation.parentSessionId) {
+        ids.add(conversation.parentSessionId);
+      }
+    }
     for (const project of projects) {
       for (const session of project.sessions ?? []) {
         if (session.parentSessionId) {
@@ -861,7 +892,7 @@ export default function SidebarRecentConversations({
       }
     }
     return ids;
-  }, [projects]);
+  }, [conversations, projects]);
 
   // Running sessions can never be archived in bulk, so prune the selection as
   // sessions come and go (e.g. a session starts while manage mode is open).
@@ -892,8 +923,37 @@ export default function SidebarRecentConversations({
     setEditingSessionName('');
   };
 
-  const pinnedConversations = conversations.filter((conversation) => conversation.isPinned);
-  const unpinnedConversations = conversations.filter((conversation) => !conversation.isPinned);
+  const pinnedConversations = useMemo(
+    () => conversations.filter((conversation) => conversation.isPinned),
+    [conversations],
+  );
+  const unpinnedConversations = useMemo(
+    () => conversations.filter((conversation) => !conversation.isPinned),
+    [conversations],
+  );
+  const conversationById = useMemo(
+    () => new Map(conversations.map((conversation) => [conversation.sessionId, conversation])),
+    [conversations],
+  );
+  // The pinned and unpinned sections are separate forests on purpose: a parent
+  // in the other section is not drawn, so the child stays top-level there and
+  // keeps its "derived from" line instead of hanging under an invisible row.
+  const pinnedTreeRows = useMemo(
+    () => buildSessionTree(pinnedConversations.map(toTreeSession)),
+    [pinnedConversations],
+  );
+  const unpinnedTreeRows = useMemo(
+    () => buildSessionTree(unpinnedConversations.map(toTreeSession)),
+    [unpinnedConversations],
+  );
+  // One collapse column for both sections, so their rows share a left edge even
+  // when only one of them happens to contain a parent.
+  const treeHasForks = useMemo(
+    () => pinnedTreeRows.some((row) => row.hasChildren)
+      || unpinnedTreeRows.some((row) => row.hasChildren),
+    [pinnedTreeRows, unpinnedTreeRows],
+  );
+  const selectedSessionId = selectedSession?.id ?? null;
   const selectableSessionIds = conversations
     .filter((conversation) => !activeSessions.has(conversation.sessionId))
     .map((conversation) => conversation.sessionId);
@@ -992,18 +1052,21 @@ export default function SidebarRecentConversations({
     [conversations, onConversationSelect],
   );
 
-  const renderConversationRow = (conversation: RecentConversationListItem) => {
+  const renderConversationRow = (
+    conversation: RecentConversationListItem,
+    parentRendered: boolean,
+  ) => {
     const isSelected = String(selectedSession?.id ?? '') === conversation.sessionId;
     const hasBackgroundWork = backgroundSessionIds.has(conversation.sessionId);
     return (
       <RecentConversationRow
-        key={conversation.sessionId}
         conversation={conversation}
         isSelected={isSelected}
         isProcessing={activeSessions.has(conversation.sessionId) && !hasBackgroundWork}
         hasBackgroundWork={hasBackgroundWork}
         attentionLevel={attentionSessions.get(conversation.sessionId)}
         sessionOwnsChildren={sessionsOwningChildren.has(conversation.sessionId)}
+        parentRendered={parentRendered}
         isManaging={isManaging}
         isBatchSelected={selectedSessionIds.has(conversation.sessionId)}
         currentTime={currentTime}
@@ -1122,7 +1185,11 @@ export default function SidebarRecentConversations({
       onDragLeave={handleListDragLeave}
       onDrop={handleListDrop}
     >
-      <div className="flex items-center justify-between px-2 pb-1.5 pt-0.5">
+      {/* Sticky so the new-session and manage controls stay reachable while the
+          list scrolls. The opaque background keeps rows from showing through;
+          the negative margin cancels the list's `px-1` so the stuck header
+          covers the full width, with `px-3` restoring the original inset. */}
+      <div className="sticky top-0 z-10 -mx-1 flex items-center justify-between border-b border-border/30 bg-background px-3 pb-1.5 pt-0.5">
         <span className="text-[11px] font-medium text-muted-foreground">
           {t('recent.title', 'Recent conversations')}
         </span>
@@ -1148,9 +1215,17 @@ export default function SidebarRecentConversations({
             <Pin className="h-3 w-3" />
             {t('recent.pinnedTitle', 'Pinned conversations')}
           </div>
-          <div className="space-y-0.5">
-            {pinnedConversations.map(renderConversationRow)}
-          </div>
+          <SidebarSessionTree
+            rows={pinnedTreeRows}
+            revealSessionIds={[selectedSessionId, editingSessionId]}
+            renderRow={(session, { parentRendered }) => {
+              const conversation = conversationById.get(session.id);
+              return conversation ? renderConversationRow(conversation, parentRendered) : null;
+            }}
+            reserveForkColumn={treeHasForks}
+            t={t}
+            testId="pinned-conversation-tree"
+          />
         </div>
       )}
 
@@ -1161,9 +1236,17 @@ export default function SidebarRecentConversations({
               {t('recent.unpinnedTitle', 'Recent conversations')}
             </div>
           )}
-          <div className="space-y-0.5">
-            {unpinnedConversations.map(renderConversationRow)}
-          </div>
+          <SidebarSessionTree
+            rows={unpinnedTreeRows}
+            revealSessionIds={[selectedSessionId, editingSessionId]}
+            renderRow={(session, { parentRendered }) => {
+              const conversation = conversationById.get(session.id);
+              return conversation ? renderConversationRow(conversation, parentRendered) : null;
+            }}
+            reserveForkColumn={treeHasForks}
+            t={t}
+            testId="recent-conversation-tree"
+          />
         </div>
       )}
 

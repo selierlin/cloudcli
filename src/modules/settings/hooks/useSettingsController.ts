@@ -10,6 +10,7 @@ import {
 } from '@/shared/codeEditorSettings';
 import {
   readUserPreference,
+  writeUserPreference,
   writeUserPreferences,
 } from '@/shared/userSettings';
 import { useProviderAuthStatus } from '@/modules/provider-auth';
@@ -28,7 +29,8 @@ type ThemeContextValue = {
 
 type UseSettingsControllerArgs = {
   isOpen: boolean;
-  initialTab: string;
+  /** The section to open on; null resumes whichever section the user last had open. */
+  initialTab: SettingsMainTab | null;
 };
 
 type ClaudeSettingsStorage = {
@@ -91,6 +93,22 @@ const normalizeMainTab = (tab: string): SettingsMainTab => {
   }
 
   return KNOWN_MAIN_TABS.includes(tab as SettingsMainTab) ? (tab as SettingsMainTab) : 'agents';
+};
+
+/** The section a user with no remembered choice lands on. */
+const DEFAULT_SETTINGS_TAB: SettingsMainTab = 'appearance';
+
+/**
+ * The section this user had open last time, so reopening Settings resumes there.
+ *
+ * Only a section this build still has is honoured: a value written by an older
+ * or newer build would otherwise open the dialog on a tab that renders nothing.
+ */
+const readLastSettingsTab = (): SettingsMainTab => {
+  const stored = readUserPreference<string>('settingsLastTab', DEFAULT_SETTINGS_TAB);
+  return KNOWN_MAIN_TABS.includes(stored as SettingsMainTab)
+    ? (stored as SettingsMainTab)
+    : DEFAULT_SETTINGS_TAB;
 };
 
 const toCodexPermissionMode = (value: unknown): CodexPermissionMode => {
@@ -225,7 +243,9 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
   const { isDarkMode, toggleDarkMode } = useTheme() as ThemeContextValue;
   const closeTimerRef = useRef<number | null>(null);
 
-  const [activeTab, setActiveTab] = useState<SettingsMainTab>(() => normalizeMainTab(initialTab));
+  const [activeTab, setActiveTabState] = useState<SettingsMainTab>(() => (
+    initialTab === null ? readLastSettingsTab() : normalizeMainTab(initialTab)
+  ));
   const [saveStatus, setSaveStatus] = useState<'success' | 'error' | null>(null);
   // Auto-save stays disabled until the current dialog opening has finished
   // loading its persisted values, which must become the comparison baseline.
@@ -452,7 +472,14 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     let isCurrentOpening = true;
     setSettingsHydrated(false);
     lastAutoSavedKeyRef.current = null;
-    setActiveTab(normalizeMainTab(initialTab));
+    const openingTab = initialTab === null ? readLastSettingsTab() : normalizeMainTab(initialTab);
+    setActiveTabState(openingTab);
+    // An explicit target — the command palette, the browser panel, the editor —
+    // is where the user is now, so it becomes the section to resume on next time.
+    // Resuming a remembered section writes nothing: it is already stored.
+    if (initialTab !== null) {
+      writeUserPreference('settingsLastTab', openingTab);
+    }
     void loadSettings().finally(() => {
       if (isCurrentOpening) {
         setSettingsHydrated(true);
@@ -464,6 +491,14 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
       isCurrentOpening = false;
     };
   }, [initialTab, isOpen, loadSettings, refreshProviderAuthStatuses]);
+
+  // Switching sections is a user choice, so it is also the moment to remember
+  // it. The open effect above deliberately bypasses this setter: it is restoring
+  // a section rather than choosing one.
+  const setActiveTab = useCallback((tab: SettingsMainTab) => {
+    setActiveTabState(tab);
+    writeUserPreference('settingsLastTab', tab);
+  }, []);
 
   useEffect(() => {
     setNotificationSoundEnabled(notificationPreferences.channels.sound);

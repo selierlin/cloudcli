@@ -89,29 +89,11 @@
       "toggleAndMove": "Klik untuk membuka/menutup, seret untuk memindahkan"
     },
     "tabs": {
-      "settings": "Pengaturan",
-      "commands": "Perintah"
+      "settings": "Pengaturan"
     },
     "pin": "Sematkan panel",
     "unpin": "Lepas sematan panel",
     "close": "Tutup panel",
-    "commands": {
-      "searchPlaceholder": "Cari perintah…",
-      "noProject": "Pilih proyek untuk melihat perintahnya.",
-      "loading": "Memuat perintah…",
-      "empty": "Tidak ada perintah untuk proyek ini.",
-      "noMatches": "Tidak ada perintah yang cocok dengan pencarian Anda.",
-      "loadError": "Perintah tidak dapat dimuat.",
-      "groups": {
-        "frequent": "Sering digunakan",
-        "projectSkills": "Skill proyek",
-        "userSkills": "Skill pengguna",
-        "otherSkills": "Skill",
-        "builtIn": "Bawaan",
-        "custom": "Kustom"
-      },
-      "insertTitle": "Sisipkan {{command}} ke chat"
-    },
     "experimental": {
       "cursorPaging": {
         "label": "Penomoran halaman kursor (eksperimental)",

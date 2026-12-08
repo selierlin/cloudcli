@@ -6,14 +6,14 @@ import type { TFunction } from 'i18next';
 import { Button } from '@/shared/ui';
 import { Settings } from '@/modules/settings';
 import { VersionUpgradeModal } from '@/modules/version-upgrade';
-import type { BatchArchivedSessionDeleteConfirmation, BatchSessionArchiveConfirmation, InstallMode, PendingSidebarDeletion, Project, ReleaseInfo, SettingsProject } from '@/shared/types';
+import type { BatchArchivedSessionDeleteConfirmation, BatchSessionArchiveConfirmation, InstallMode, PendingSidebarDeletion, Project, ReleaseInfo, SettingsMainTab, SettingsProject } from '@/shared/types';
 import { normalizeProjectForSettings } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import { ProjectCreationWizard } from '@/modules/project-creation-wizard';
 
 type SidebarModalsProps = {
   projects: Project[];
   showSettings: boolean;
-  settingsInitialTab: string;
+  settingsInitialTab: SettingsMainTab | null;
   onCloseSettings: () => void;
   showNewProject: boolean;
   onCloseNewProject: () => void;
@@ -44,7 +44,7 @@ type TypedSettingsProps = {
   isOpen: boolean;
   onClose: () => void;
   projects: SettingsProject[];
-  initialTab: string;
+  initialTab: SettingsMainTab | null;
 };
 
 const SettingsComponent = Settings as (props: TypedSettingsProps) => JSX.Element;

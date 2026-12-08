@@ -1,5 +1,5 @@
 import type { KeyboardEvent } from 'react';
-import { ListTree, Settings2, Terminal, type LucideIcon } from 'lucide-react';
+import { ListTree, Settings2, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import type { QuickSettingsTab } from '@/shared/types';
@@ -14,7 +14,6 @@ type TabDefinition = {
 const TABS: TabDefinition[] = [
   { id: 'settings', labelKey: 'quickSettings.tabs.settings', icon: Settings2 },
   { id: 'outline', labelKey: 'quickSettings.tabs.outline', icon: ListTree },
-  { id: 'commands', labelKey: 'quickSettings.tabs.commands', icon: Terminal },
 ];
 
 type QuickSettingsTabsProps = {
@@ -22,7 +21,7 @@ type QuickSettingsTabsProps = {
   onSelectTab: (tab: QuickSettingsTab) => void;
 };
 
-/** Rendered by QuickSettingsPanelView under the header to switch between the Settings, Outline and Commands areas. */
+/** Rendered by QuickSettingsPanelView under the header to switch between the Settings and Outline areas. */
 export default function QuickSettingsTabs({ activeTab, onSelectTab }: QuickSettingsTabsProps) {
   const { t } = useTranslation('settings');
 

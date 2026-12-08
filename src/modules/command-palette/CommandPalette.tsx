@@ -30,7 +30,7 @@ import {
 import { useTheme } from '@/shared/context/ThemeContext';
 import { usePaletteOps } from '@/modules/command-palette/context/PaletteOpsContext';
 import { SETTINGS_MAIN_TABS } from '@/shared/constants';
-import type { AppTab, Project } from '@/shared/types';
+import type { AppTab, Project, SettingsMainTab } from '@/shared/types';
 import { useSessionsSource } from '@/modules/command-palette/hooks/useSessionsSource';
 import { useFilesSource } from '@/modules/command-palette/hooks/useFilesSource';
 import { useCommitsSource } from '@/modules/command-palette/hooks/useCommitsSource';
@@ -43,7 +43,7 @@ type Page = 'actions' | 'files' | 'sessions' | 'commits' | 'branches';
 type CommandPaletteProps = {
   selectedProject: Project | null;
   onStartNewChat: (project: Project) => void;
-  onOpenSettings: (tab?: string) => void;
+  onOpenSettings: (tab?: SettingsMainTab) => void;
   onShowTab?: (tab: AppTab) => void;
 };
 

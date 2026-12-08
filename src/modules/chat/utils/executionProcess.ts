@@ -1,4 +1,4 @@
-import type { ChatMessage } from '@/shared/types';
+import type { ChatMessage, TranscriptSegment } from '@/shared/types';
 import { getIntrinsicMessageKey } from '@/modules/chat/utils/messageKeys';
 import {
   isAssistantTextFocusCandidate,
@@ -70,6 +70,18 @@ export type ExecutionProcessOptions = {
 
 export { isAssistantTextFocusCandidate, isVisibleUserTurnStart };
 
+/**
+ * Superseded prose longer than this reads as an answer the reader still needs,
+ * so it stays visible even when a later follow-up supersedes it. Only short
+ * transition notes ("now I will run the tests") fold into the run as narration.
+ */
+const MAX_SUPERSEDED_ANSWER_LENGTH = 200;
+
+function isSubstantiveAnswer(segment: TranscriptSegment): boolean {
+  return segment.kind === 'answer'
+    && String(segment.message.content ?? '').trim().length > MAX_SUPERSEDED_ANSWER_LENGTH;
+}
+
 function uniqueAliases(disclosureKey: string, aliases: Array<string | undefined>): string[] {
   return [...new Set(aliases.filter((alias): alias is string => Boolean(alias && alias !== disclosureKey)))];
 }
@@ -88,8 +100,9 @@ function registerGroup(
  * vanguard — the newest answer segment, found by scanning from the tail —
  * remains outside as the visible prose, even while tool activity streams
  * after it; earlier segments keep their original order inside the run
- * instead of becoming a separate stage. Only a newer answer absorbs the
- * vanguard into the run as narration.
+ * instead of becoming a separate stage. A newer answer absorbs the vanguard
+ * into the run as narration only while it is a short transition note; a
+ * substantive answer stays visible.
  */
 export function deriveExecutionProcessProjection(
   messages: ChatMessage[],
@@ -110,7 +123,9 @@ export function deriveExecutionProcessProjection(
     }
     const vanguard = vanguardIndex >= 0 ? turn.segments[vanguardIndex] : undefined;
     const members = vanguard
-      ? turn.segments.filter((_, index) => index !== vanguardIndex)
+      ? turn.segments.filter((segment, index) => (
+          index !== vanguardIndex && !isSubstantiveAnswer(segment)
+        ))
       : turn.segments;
     if (members.length === 0) return;
 

@@ -89,29 +89,11 @@
       "toggleAndMove": "Clique para alternar, arraste para mover"
     },
     "tabs": {
-      "settings": "Configurações",
-      "commands": "Comandos"
+      "settings": "Configurações"
     },
     "pin": "Fixar painel aberto",
     "unpin": "Desfixar painel",
     "close": "Fechar painel",
-    "commands": {
-      "searchPlaceholder": "Pesquisar comandos…",
-      "noProject": "Selecione um projeto para ver seus comandos.",
-      "loading": "Carregando comandos…",
-      "empty": "Nenhum comando disponível para este projeto.",
-      "noMatches": "Nenhum comando corresponde à sua pesquisa.",
-      "loadError": "Os comandos não puderam ser carregados.",
-      "groups": {
-        "frequent": "Usados com frequência",
-        "projectSkills": "Skills do projeto",
-        "userSkills": "Skills do usuário",
-        "otherSkills": "Skills",
-        "builtIn": "Integrados",
-        "custom": "Personalizados"
-      },
-      "insertTitle": "Inserir {{command}} no chat"
-    },
     "experimental": {
       "cursorPaging": {
         "label": "Paginação por cursor (experimental)",

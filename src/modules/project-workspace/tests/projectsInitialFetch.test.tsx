@@ -104,7 +104,7 @@ test('an explicit refresh still reaches the server after the mount fetch', async
   assert.equal(projectsResponse.mock.calls.length, 2);
 });
 
-test('ordinary settings entry opens appearance while explicit targets remain available', async () => {
+test('an ordinary settings entry defers to the last section while explicit targets remain available', async () => {
   const { result } = await renderProjectsState();
 
   await waitFor(() => {
@@ -121,5 +121,25 @@ test('ordinary settings entry opens appearance while explicit targets remain ava
     result.current.sidebarSharedProps.onShowSettings();
   });
   assert.equal(result.current.showSettings, true);
-  assert.equal(result.current.settingsInitialTab, 'appearance');
+  // null, not a tab: the dialog resumes the section the user was on last time.
+  assert.equal(result.current.settingsInitialTab, null);
+});
+
+test('closing the dialog forgets the explicit tab it was opened with', async () => {
+  const { result } = await renderProjectsState();
+
+  await waitFor(() => {
+    assert.equal(result.current.isLoadingProjects, false);
+  });
+
+  act(() => {
+    result.current.openSettings('browser');
+  });
+  assert.equal(result.current.settingsInitialTab, 'browser');
+
+  act(() => {
+    result.current.sidebarSharedProps.onCloseSettings();
+  });
+  assert.equal(result.current.showSettings, false);
+  assert.equal(result.current.settingsInitialTab, null, 'a later open resumes the remembered section');
 });

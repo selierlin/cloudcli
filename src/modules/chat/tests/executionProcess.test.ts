@@ -105,6 +105,25 @@ describe('execution process projection', () => {
     expect(superseded.memberDisclosureKeys.get('answer')).toBeUndefined();
   });
 
+  it('keeps a substantive earlier answer visible instead of absorbing it as narration', () => {
+    const user = message({ id: 'u1', type: 'user', content: 'question' });
+    const progress = message({ id: 'progress', content: 'Deletion done, compiling now.' });
+    // A full answer, not a transition note: the later follow-up merely appends
+    // the compile result and must not hide it.
+    const answer = message({ id: 'answer', content: 'A'.repeat(3000) });
+    const followUp = message({ id: 'follow-up', content: 'Compile passed. '.repeat(40) });
+
+    const projection = deriveExecutionProcessProjection(
+      [user, progress, answer, followUp], keyFor, completedHistory,
+    );
+
+    const group = projection.groups.get('process:turn:message-user-u1');
+    expect(group?.memberKeys).toEqual(new Set(['progress']));
+    expect(group?.narrationKeys).toEqual(new Set(['progress']));
+    expect(projection.memberDisclosureKeys.get('answer')).toBeUndefined();
+    expect(projection.memberDisclosureKeys.get('follow-up')).toBeUndefined();
+  });
+
   it('keeps the last narration visible for a settled turn that ends on tool activity', () => {
     const user = message({ id: 'u1', type: 'user', content: 'question' });
     const narration = message({ id: 'narration', content: 'Running the tests now.' });

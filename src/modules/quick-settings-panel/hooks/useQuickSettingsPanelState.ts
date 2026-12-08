@@ -4,7 +4,7 @@ import type { QuickSettingsTab } from '@/shared/types';
 
 const PANEL_STATE_STORAGE_KEY = 'quickSettingsPanel';
 
-const QUICK_SETTINGS_TABS: QuickSettingsTab[] = ['settings', 'outline', 'commands'];
+const QUICK_SETTINGS_TABS: QuickSettingsTab[] = ['settings', 'outline'];
 
 /** The part of the panel state that survives a reload. */
 type StoredQuickSettingsPanelState = {
