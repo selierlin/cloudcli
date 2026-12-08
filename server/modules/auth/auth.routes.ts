@@ -27,9 +27,11 @@ function readHeader(req: express.Request, name: string): string | undefined {
  */
 function readDevice(req: express.Request): AuthDeviceInput {
   return {
-    id: readHeader(req, 'x-cloudcli-device-id'),
-    name: readHeader(req, 'x-cloudcli-device-name'),
-    platform: readHeader(req, 'x-cloudcli-device-platform') ?? null,
+    // These names are a wire contract with src/shared/api.ts; a mismatch is
+    // silent (the service just mints a fresh id), so keep them in step.
+    id: readHeader(req, 'x-device-id'),
+    name: readHeader(req, 'x-device-name'),
+    platform: readHeader(req, 'x-device-platform') ?? null,
     userAgent: readHeader(req, 'user-agent') ?? null,
     ip: req.ip ?? null,
   };

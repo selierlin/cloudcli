@@ -16,6 +16,7 @@
  *   node scripts/mint-auth-token.mjs --stdout         # print it (pipes, manual tests)
  */
 
+import crypto from 'node:crypto';
 import { readFile, mkdir, writeFile, chmod } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -68,15 +69,65 @@ function maskToken(token) {
   return `${token.slice(0, 12)}…${token.slice(-6)}`;
 }
 
+// Mirrors server/shared/secrets.ts: stored secrets are AES-256-GCM ciphertexts
+// prefixed with `enc:v1:`; plaintext rows from before the migration pass through.
+const CIPHERTEXT_PREFIX = 'enc:v1:';
+const MASTER_KEY_PATTERN = /^[0-9a-fA-F]{64}$/;
+
+function parseMasterKey(raw, source) {
+  const trimmed = raw.trim();
+  if (!MASTER_KEY_PATTERN.test(trimmed)) {
+    throw new Error(`Master key at ${source} must be 64 hex characters (32 bytes).`);
+  }
+  return Buffer.from(trimmed, 'hex');
+}
+
+async function readMasterKey() {
+  const inline = process.env.CLOUDCLI_MASTER_KEY;
+  if (inline) {
+    return parseMasterKey(inline, 'CLOUDCLI_MASTER_KEY');
+  }
+  const keyPath = process.env.CLOUDCLI_MASTER_KEY_FILE
+    || path.join(os.homedir(), '.cloudcli', 'master.key');
+  let raw;
+  try {
+    raw = await readFile(keyPath, 'utf8');
+  } catch {
+    throw new Error(
+      `Master key file not found at ${keyPath}. Create it with 64 hex characters, or set CLOUDCLI_MASTER_KEY.`,
+    );
+  }
+  return parseMasterKey(raw, keyPath);
+}
+
+async function decryptSecret(stored) {
+  if (!stored.startsWith(CIPHERTEXT_PREFIX)) {
+    return stored;
+  }
+  const [ivB64, tagB64, ciphertextB64] = stored.slice(CIPHERTEXT_PREFIX.length).split(':');
+  const decipher = crypto.createDecipheriv(
+    'aes-256-gcm',
+    await readMasterKey(),
+    Buffer.from(ivB64, 'base64'),
+  );
+  decipher.setAuthTag(Buffer.from(tagB64, 'base64'));
+  return Buffer.concat([
+    decipher.update(Buffer.from(ciphertextB64, 'base64')),
+    decipher.final(),
+  ]).toString('utf8');
+}
+
 async function main() {
   const databasePath = await resolveDatabasePath();
   // Writable: the minted token needs its device row to exist and be active.
   const database = new Database(databasePath, { fileMustExist: true });
-  let secret;
+  let storedSecret;
   let user;
   try {
-    secret = database.prepare('SELECT value FROM app_config WHERE key = ?').get('jwt_secret')?.value;
-    user = database.prepare('SELECT id, username FROM users WHERE is_active = 1 LIMIT 1').get();
+    storedSecret = database.prepare('SELECT value FROM app_config WHERE key = ?').get('jwt_secret')?.value;
+    user = database
+      .prepare('SELECT id, username, credential_revision FROM users WHERE is_active = 1 LIMIT 1')
+      .get();
     if (user) {
       const hasDeviceTable = database
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'auth_devices'")
@@ -101,14 +152,30 @@ async function main() {
     database.close();
   }
 
-  if (!secret) {
-    throw new Error(`No jwt_secret in ${databasePath}. Start CloudCLI once so it creates one.`);
-  }
   if (!user) {
     throw new Error(`No active user in ${databasePath}. Complete the setup screen first.`);
   }
 
-  const token = jwt.sign({ userId: user.id, username: user.username, did: DEVICE_ID }, secret, { expiresIn: TOKEN_TTL });
+  // The server prefers JWT_SECRET over the stored value and verifies against the
+  // decrypted secret; mirror both so a minted token passes the same checks.
+  let secret = process.env.JWT_SECRET;
+  if (!secret) {
+    if (!storedSecret) {
+      throw new Error(`No jwt_secret in ${databasePath}. Start CloudCLI once so it creates one.`);
+    }
+    secret = await decryptSecret(storedSecret);
+  }
+
+  const token = jwt.sign(
+    {
+      userId: user.id,
+      username: user.username,
+      rev: Number(user.credential_revision ?? 1),
+      did: DEVICE_ID,
+    },
+    secret,
+    { expiresIn: TOKEN_TTL },
+  );
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
   if (process.argv.includes('--stdout')) {
