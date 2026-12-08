@@ -20,12 +20,6 @@ type ProviderSkillsResponse = {
   };
 };
 
-type UseProjectSlashCommandsOptions = {
-  // False while the consumer is not showing the list: the fetch is skipped
-  // (and the previous list kept) until it becomes true again.
-  enabled?: boolean;
-};
-
 type UseProjectSlashCommandsResult = {
   commands: SlashCommand[];
   isLoading: boolean;
@@ -83,14 +77,11 @@ const mapSkillToSlashCommand = (skill: ProviderSkill): SlashCommand => ({
  * Used by the chat module (composer `/` menu) to load the slash commands —
  * built-in, provider skills and custom — available to a project. The fetch and
  * mapping live here; ordering and filtering stay with the consumer. Returns
- * the list in built-in → skills → custom order. Pass `enabled: false` while a
- * consumer is not showing the list so project switches do not cost a second
- * round-trip; re-enabling refetches.
+ * the list in built-in → skills → custom order.
  */
 export function useProjectSlashCommands(
   selectedProject: Project | null,
   provider: LLMProvider,
-  { enabled = true }: UseProjectSlashCommandsOptions = {},
 ): UseProjectSlashCommandsResult {
   // The fetched list, kept in state because it arrives asynchronously after
   // the project or provider changes and every consumer derives its view from it.
@@ -103,10 +94,6 @@ export function useProjectSlashCommands(
   const [error, setError] = useState(false);
 
   useEffect(() => {
-    if (!enabled) {
-      return undefined;
-    }
-
     let cancelled = false;
 
     const fetchCommands = async () => {
@@ -165,7 +152,7 @@ export function useProjectSlashCommands(
     return () => {
       cancelled = true;
     };
-  }, [enabled, selectedProject, provider]);
+  }, [selectedProject, provider]);
 
   return { commands, isLoading, error };
 }

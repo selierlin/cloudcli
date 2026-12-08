@@ -109,20 +109,20 @@ test('a failed skills request keeps the server commands', async () => {
   assert.equal(result.current.error, false);
 });
 
-test('a disabled consumer does not request until it is enabled', async () => {
+test('a project switch refetches for the new project', async () => {
   listCommands.mockResolvedValue(jsonResponse({ builtIn: [{ name: '/help' }], custom: [] }));
   listSkills.mockResolvedValue(jsonResponse({ data: { skills: [] } }));
 
   const { useProjectSlashCommands } = await import('@/shared/hooks/useProjectSlashCommands');
   const { result, rerender } = renderHook(
-    ({ enabled }: { enabled: boolean }) => useProjectSlashCommands(project, 'claude', { enabled }),
-    { initialProps: { enabled: false } },
+    ({ current }: { current: Project }) => useProjectSlashCommands(current, 'claude'),
+    { initialProps: { current: project } },
   );
 
-  assert.equal(listCommands.mock.calls.length, 0);
-  assert.deepEqual(result.current.commands, []);
-
-  rerender({ enabled: true });
   await waitFor(() => assert.equal(result.current.commands.length, 1));
-  assert.equal(listCommands.mock.calls.length, 1);
+  assert.deepEqual(listCommands.mock.calls[0], ['/work/triage-repo']);
+
+  rerender({ current: { ...project, projectId: 'p2', fullPath: '/work/other-repo' } });
+  await waitFor(() => assert.equal(listCommands.mock.calls.length, 2));
+  assert.deepEqual(listCommands.mock.calls[1], ['/work/other-repo']);
 });
