@@ -157,6 +157,7 @@ python3 scripts/ledger.py detail --run-id <run-id>            # 只看明细
 - 只由主代理写；子代理不得碰。并发只发生在「读」，不发生在「写」。
 - 子代理返回值必须是单个 JSON 对象，不允许夹带解释文字；不合格就重派一次，两次不合格标 `blocked`。
 - 按批推进：默认一批 5 条、最多 8 条进主上下文。超过就是自己制造膨胀。
+- **保留规则**：`_cleanup/` 只留**最近 10 个** run 目录 + **被 bank 条目引用过**的（`grep -rho --exclude-dir=_cleanup "_cleanup/[0-9A-Za-z][0-9A-Za-z-]*" ~/.memory-bank`）。更早的用 `trash` 移入废纸篓（不硬删），一次跑批收尾后清理即可；清理前先确认没有条目引用。
 
 完整契约、prompt 模板、恢复步骤见 `references/auto-run.md`。
 
