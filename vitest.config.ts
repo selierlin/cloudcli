@@ -26,6 +26,12 @@ export default defineConfig({
     setupFiles: ['./vitest.setup.ts'],
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
     restoreMocks: true,
+    // Several suites dynamically import `useProjectsState`, whose module graph
+    // reaches the chat barrel and evaluates the whole chat UI (xterm included)
+    // on first load — around five seconds on a loaded machine. That import cost
+    // is paid inside the first test, so the 5s default times out on suite-wide
+    // runs even though the test body itself is quick.
+    testTimeout: 15_000,
     // Node 26 ships a `localStorage` global that stays `undefined` unless
     // `--localstorage-file` is passed, and being an own accessor on globalThis
     // it wins over the one jsdom installs: the very first setup file line would

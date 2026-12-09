@@ -153,6 +153,19 @@ export const OPENCODE_PREDEFINED_MODELS: ProviderModelsDefinition = {
     { value: 'opencode-go/mimo-v2.5', label: 'MiMo V2.5' },
     { value: 'opencode-go/mimo-v2.5-pro', label: 'MiMo V2.5 Pro' },
     {
+      value: 'opencode-go/minimax-m3.1-flash',
+      label: 'MiniMax M3.1 Flash',
+      effort: {
+        values: [
+          { value: 'low' },
+          { value: 'medium' },
+          { value: 'high' },
+          { value: 'xhigh' },
+          { value: 'max' },
+        ],
+      },
+    },
+    {
       value: 'opencode-go/minimax-m3',
       label: 'MiniMax M3',
       effort: {

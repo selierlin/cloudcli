@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 
 import { render } from '@testing-library/react';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 
 import MessageComponent from '@/modules/chat/transcript/MessageComponent';
 import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
 import type { ChatMessage, DiffLine } from '@/shared/types';
+
+// The component tree now reaches the export renderer, which initializes i18n.
+// Keep this file on translation keys so its selectors stay stable.
+vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => {} },
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
 
 /**
  * A question's controls used to live inside its bubble, which made edit and

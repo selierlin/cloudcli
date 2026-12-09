@@ -71,6 +71,32 @@ test('a session filed under another hangs under it, ahead of any fork lineage', 
   assert.ok(rowIds(container).indexOf('unrelated') > rowIds(container).indexOf('root'));
 });
 
+test.each([false, true])('adding and removing forks preserves session cards in compact=%s', (isCompact) => {
+  compact.value = isCompact;
+  const initial = props({
+    sessions: [root, unrelated, { ...child, forkedFromSessionId: undefined }],
+    selectedSession: root,
+    activeSessions: new Set(['unrelated']),
+  });
+  const { container, rerender } = render(<SidebarProjectSessions {...initial} />);
+  const row = (id: string) => container.querySelector(`[data-session-id="${id}"]`)!;
+  const cards = () => [root, unrelated, child].map(({ id }) => row(id).lastElementChild!.outerHTML);
+  const before = cards();
+  const unrelatedCard = row(unrelated.id).lastElementChild!.outerHTML;
+  assert.equal(container.querySelector('[data-fork-connector]'), null);
+
+  rerender(<SidebarProjectSessions {...initial} sessions={[root, unrelated, child]} />);
+  assert.ok(container.querySelector('[data-fork-connector]'));
+  assert.deepEqual(cards(), before);
+  // The tree chrome may add a gutter beside a top-level row once a fork
+  // exists; the session card itself must stay byte-identical.
+  assert.equal(row(unrelated.id).lastElementChild!.outerHTML, unrelatedCard);
+
+  rerender(<SidebarProjectSessions {...initial} />);
+  assert.equal(container.querySelector('[data-fork-connector]'), null);
+  assert.deepEqual(cards(), before);
+});
+
 test.each([root, leaf])('the mobile fork tree archives $id without selecting or deleting it', async (session) => {
   compact.value = true;
   const onArchiveSession = vi.fn();

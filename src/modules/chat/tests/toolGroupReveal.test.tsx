@@ -7,6 +7,9 @@ import ToolGroupContainer from '@/modules/chat/transcript/ToolGroupContainer';
 import { groupConsecutiveTools, isToolGroupItem } from '@/modules/chat/utils/toolGrouping';
 
 vi.mock('react-i18next', () => ({
+  // ToolGroupContainer pulls in ExportDisclosure, which imports the i18n
+  // instance; its module-level initReactI18next.use() needs this stub.
+  initReactI18next: { type: '3rdParty', init: () => {} },
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 

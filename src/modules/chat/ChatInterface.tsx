@@ -60,6 +60,8 @@ type ChatInterfaceProps = {
   isActive: boolean;
   selectedProject: Project | null;
   selectedSession: ProjectSession | null;
+  /** The session id the route names, when it names one; see `routeSessionId` on the composer. */
+  routeSessionId?: string | null;
   ws: WebSocket | null;
   sendMessage: (message: unknown) => void;
   onFileOpen?: (filePath: string, diffInfo?: any) => void;
@@ -108,6 +110,7 @@ function ChatInterface({
   isActive,
   selectedProject,
   selectedSession,
+  routeSessionId = null,
   ws,
   sendMessage,
   onFileOpen,
@@ -313,7 +316,8 @@ function ChatInterface({
    * a divider where the clear happened, and the next message starts fresh.
    */
   const handleClearContext = useCallback(async () => {
-    const sessionId = currentSessionId || selectedSession?.id;
+    const sessionId = selectedSession?.id || currentSessionId;
+    if (routeSessionId && routeSessionId !== sessionId) return;
     if (!supportsContextClearing) {
       addMessage({ type: 'assistant', content: t('misc.clearContextUnsupported'), timestamp: Date.now() });
       return;
@@ -342,7 +346,7 @@ function ChatInterface({
       const message = error instanceof Error ? error.message : String(error);
       addMessage({ type: 'error', content: t('misc.clearContextFailed', { message }), timestamp: Date.now() });
     }
-  }, [addMessage, currentSessionId, requestLatestMessages, selectedSession?.id, setTokenBudget, supportsContextClearing, t]);
+  }, [addMessage, currentSessionId, requestLatestMessages, routeSessionId, selectedSession?.id, setTokenBudget, supportsContextClearing, t]);
 
   // The button asks first: unlike a typed `/clear`, a click can be a slip.
   const handleClearContextClick = useCallback(() => {
@@ -352,6 +356,7 @@ function ChatInterface({
   const {
     input,
     setInput,
+    submitDraftAction,
     textareaRef,
     inputHighlightRef,
     isTextareaExpanded,
@@ -439,6 +444,7 @@ function ChatInterface({
     setPendingPermissionRequests,
     resolvePermissionModeForProvider,
     supportsSideQuestions,
+    routeSessionId,
   });
 
   /* ---------------------------------------------------------------- */
@@ -834,26 +840,23 @@ function ChatInterface({
     t,
   ]);
 
+  const boundScheduleSessionId = selectedSession?.id || currentSessionId || null;
+  const scheduledSessionId = routeSessionId && routeSessionId !== boundScheduleSessionId ? null : boundScheduleSessionId;
   const { scheduledMessages, schedule: scheduleMessage, cancel: cancelScheduledMessage } =
-    useScheduledMessages(selectedSession?.id || currentSessionId || null, subscribe);
+    useScheduledMessages(scheduledSessionId, subscribe);
 
   /**
    * Hands the composer's current text to the server to send later, and clears
    * the box as a send would — the message has left the composer either way.
    */
   const handleScheduleMessage = useCallback(async (scheduledFor: Date) => {
-    const content = input.trim();
-    if (!content) return;
-
-    const scheduled = await scheduleMessage({
+    if (!scheduledSessionId || (routeSessionId && routeSessionId !== scheduledSessionId)) return;
+    await submitDraftAction(async (content) => Boolean(await scheduleMessage({
       content,
       scheduledFor,
       options: { model: currentProviderModel, effort: currentProviderEffort, permissionMode },
-    });
-    if (scheduled) {
-      setInput('');
-    }
-  }, [currentProviderEffort, currentProviderModel, input, permissionMode, scheduleMessage, setInput]);
+    })));
+  }, [currentProviderEffort, currentProviderModel, permissionMode, routeSessionId, scheduledSessionId, scheduleMessage, submitDraftAction]);
 
   const permissionContextValue = useMemo(() => ({
     pendingPermissionRequests,

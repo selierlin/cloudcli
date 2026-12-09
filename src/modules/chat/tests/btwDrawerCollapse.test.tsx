@@ -6,6 +6,9 @@ import type { BtwController } from '@/modules/chat/hooks/useBtwSession';
 import type { SideAskPlacement } from '@/modules/chat/hooks/useSideAskPlacement';
 
 vi.mock('react-i18next', () => ({
+  // ToolGroupContainer pulls in ExportDisclosure, which imports the i18n
+  // instance; its module-level initReactI18next.use() needs this stub.
+  initReactI18next: { type: '3rdParty', init: () => {} },
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 

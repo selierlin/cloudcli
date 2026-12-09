@@ -1,9 +1,10 @@
 import { Preferences } from '@capacitor/preferences';
 import { clsx, type ClassValue } from 'clsx';
+import type { i18n as I18n } from 'i18next';
 import { twMerge } from 'tailwind-merge';
 
-import type { CodeFontFamilyId, FontFamilyId, Project, ProjectSession, QuickSettingsTab, SavedServer, SessionStoreMode, SlashCommand, TerminalFontFamilyId, ThemeManifest } from '@/shared/types';
-import { CLOUDCLI_SERVER_NAME_KEY, SESSION_STORE_MODE_STORAGE_KEY } from '@/shared/constants';
+import type { CodeFontFamilyId, FontFamilyId, Plugin, Project, ProjectSession, QuickSettingsTab, SavedServer, SessionStoreMode, SlashCommand, TerminalFontFamilyId, ThemeManifest } from '@/shared/types';
+import { CLOUDCLI_SERVER_NAME_KEY, PLUGIN_TRANSLATION_KEYS, SESSION_STORE_MODE_STORAGE_KEY } from '@/shared/constants';
 import { applyFavicon } from '@/shared/favicon';
 
 //----------------- DEPLOYMENT MODE ------------
@@ -442,13 +443,20 @@ export const formatCompactAge = (
 const DEFAULT_PAGE_TITLE = 'CloudCLI UI';
 
 /**
- * Resolves the human-readable label for a session: the persisted `summary` (the custom
- * name the sessions API returns for every provider, Cursor included), else the `name` a
- * Cursor session object may carry locally, else the `title` some callers keep on the
- * object, else `fallback` when the caller supplied one, else the provider's placeholder.
- * The first two are the sidebar row's fields in the sidebar's order, so header, document
- * title, exports and sidebar agree whenever the session has a name; `title` only covers
- * objects built locally (the sessions API sends `summary`, never `title`).
+ * Reads a session's own name: the persisted `summary` (the custom name the sessions API
+ * returns for every provider, Cursor included), else the `name` a Cursor session object
+ * may carry locally, else ''. Used by `getSessionTitle` and by the spoken session name,
+ * which says nothing in place of a placeholder.
+ */
+export const getSessionOwnName = (session: ProjectSession): string =>
+  (session.summary as string) || (session.name as string) || '';
+
+/**
+ * Resolves the human-readable label for a session: its own name (`getSessionOwnName`),
+ * else the `title` some callers keep on locally built objects, else `fallback` when the
+ * caller supplied one, else the provider's placeholder. Reads the same fields in the
+ * same order as the sidebar row, so the header, document title and sidebar never
+ * disagree about a session's name.
  *
  * `fallback` is for surfaces that localize their own "untitled" wording (chat exports
  * and shares); omit it to keep the provider placeholder.
@@ -458,7 +466,7 @@ export const getSessionTitle = (
   fallback?: string,
 ): string => {
   const title =
-    (session?.summary as string) || (session?.name as string) || (session?.title as string);
+    (session ? getSessionOwnName(session) : '') || (session?.title as string) || '';
   if (fallback !== undefined) {
     return title || fallback;
   }
@@ -798,4 +806,27 @@ export function resolveSessionStoreMode(): SessionStoreMode {
   } catch {
     return 'turns';
   }
+}
+
+// ---------------------------
+
+//----------------- PLUGIN LOCALIZATION ------------
+
+/** Resolves the settings card text and workspace tab label from the same plugin translation. */
+export function getLocalizedPluginText(
+  plugin: Pick<Plugin, 'name' | 'displayName' | 'description'>,
+  i18n: Pick<I18n, 'resolvedLanguage' | 'language' | 'getFixedT'>,
+) {
+  const { displayName, description } = plugin;
+  const locale = i18n.resolvedLanguage ?? i18n.language;
+  if (locale === 'en' || !Object.prototype.hasOwnProperty.call(PLUGIN_TRANSLATION_KEYS, plugin.name)) {
+    return { name: displayName, description };
+  }
+
+  const translationKey = PLUGIN_TRANSLATION_KEYS[plugin.name as keyof typeof PLUGIN_TRANSLATION_KEYS];
+  const t = i18n.getFixedT(locale, 'settings', `pluginSettings.${translationKey}`);
+  return {
+    name: t('name', { defaultValue: displayName, fallbackLng: false }),
+    description: t('description', { defaultValue: description, fallbackLng: false }),
+  };
 }

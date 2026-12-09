@@ -132,7 +132,7 @@ test('OpenCode falls back to the curated catalog only when no providers are know
   const opencodeGoOptions = OPENCODE_PREDEFINED_MODELS.OPTIONS.filter(
     (option) => option.value.startsWith('opencode-go/'),
   );
-  assert.equal(opencodeGoOptions.length, 27);
+  assert.equal(opencodeGoOptions.length, 28);
   // Static rows carry no per-model subtitle data; the shared maps supply it.
   assert.ok(opencodeGoOptions.every((option) => option.description === undefined));
   const glmFlash = opencodeGoOptions.find(
@@ -145,6 +145,14 @@ test('OpenCode falls back to the curated catalog only when no providers are know
   assert.deepEqual(
     glmFlash?.effort?.values.map((value) => value.value),
     ['low', 'high', 'max'],
+  );
+  const minimaxFlash = opencodeGoOptions.find(
+    (option) => option.value === 'opencode-go/minimax-m3.1-flash',
+  );
+  assert.ok(minimaxFlash);
+  assert.deepEqual(
+    minimaxFlash?.effort?.values.map((value) => value.value),
+    ['low', 'medium', 'high', 'xhigh', 'max'],
   );
   assert.ok(
     opencodeGoOptions

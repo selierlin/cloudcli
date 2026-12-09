@@ -3,7 +3,8 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
 import type { ServerEvent,MarkSessionIdle,MarkSessionProcessing,PendingPermissionRequest,ProjectSession,LLMProvider,NormalizedMessage,GetSessionActivity,MarkSessionBackground,SideQuestionEvent,SteerOutcome } from '@/shared/types';
 import { showCompletionIndicator, showFailureIndicator } from '@/shared/favicon';
-import { playChatCompletionSound, playNotificationSound, triggerNotificationHaptic } from '@/shared/utils';
+import { triggerNotificationHaptic } from '@/shared/utils';
+import { playSessionNotification } from '@/shared/spokenSessionNames';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import type { StreamingBufferRegistry } from '@/modules/chat/utils/streamingBufferRegistry';
 import type { RevealPacer } from '@/modules/chat/utils/revealPacer';
@@ -250,6 +251,9 @@ export function useChatRealtimeHandlers({
 
       const activeViewSessionId = activeViewSessionIdRef.current;
       const sid = (typeof msg.sessionId === 'string' && msg.sessionId) || activeViewSessionId;
+      // The notification sound may name only the event's own session: the
+      // fallback to the viewed session above would name the wrong one.
+      const soundSessionId = (typeof msg.sessionId === 'string' && msg.sessionId) || undefined;
 
       // Record replay progress for every sequenced live event.
       if (sid && typeof msg.seq === 'number') {
@@ -319,7 +323,7 @@ export function useChatRealtimeHandlers({
             setPendingPermissionRequests(nextPendingPermissionRequests);
 
             if (hasPendingActionablePermissionRequests && !hadActionablePermissionRequests) {
-              void playNotificationSound();
+              void playSessionNotification({ event: 'attention', sessionId: soundSessionId });
             }
           }
 
@@ -588,7 +592,7 @@ export function useChatRealtimeHandlers({
           // and raises the red failure mark instead.
           if (msg.success !== false) {
             showCompletionIndicator();
-            void playChatCompletionSound();
+            void playSessionNotification({ event: 'finished', sessionId: soundSessionId });
             // 震动是 iOS 客户端的声音替代/补充，浏览器与桌面端在此为 no-op。
             void triggerNotificationHaptic();
           } else {
@@ -612,7 +616,7 @@ export function useChatRealtimeHandlers({
         case 'permission_request': {
           if (!msg.requestId) break;
           if (isActionablePermissionRequest({ toolName: msg.toolName })) {
-            void playNotificationSound();
+            void playSessionNotification({ event: 'attention', sessionId: soundSessionId });
             // 需要处理的请求用 warning 触感，与「完成」的 success 触感区分开。
             void triggerNotificationHaptic({ type: 'warning' });
           }

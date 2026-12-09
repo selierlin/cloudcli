@@ -50,6 +50,7 @@ import koChat from '@/modules/i18n/locales/ko/chat.json';
 import koCodeEditor from '@/modules/i18n/locales/ko/codeEditor.json';
 import koTasks from '@/modules/i18n/locales/ko/tasks.json';
 import koBrowser from '@/modules/i18n/locales/ko/browser.json';
+import koGit from '@/modules/i18n/locales/ko/git.json';
 
 import zhCommon from '@/modules/i18n/locales/zh-CN/common.json';
 import zhSettings from '@/modules/i18n/locales/zh-CN/settings.json';
@@ -218,6 +219,7 @@ i18n
         codeEditor: koCodeEditor,
         tasks: koTasks,
         browser: koBrowser,
+        git: koGit,
       },
       'zh-CN': {
         common: zhCommon,

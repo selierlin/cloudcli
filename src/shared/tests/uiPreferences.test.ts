@@ -40,6 +40,7 @@ test('a fresh install gets the documented defaults', () => {
     voiceOutputEnabled: false,
     keepProjectsExpanded: false,
     autoGenerateSessionTitles: true,
+    speakSessionNames: false,
   });
 });
 
