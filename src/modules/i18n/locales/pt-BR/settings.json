@@ -153,7 +153,10 @@
       "title": "Som",
       "description": "Tocar um tom curto quando uma execução de chat termina ou precisa de aprovação de ferramenta.",
       "enabled": "Ativado",
-      "test": "Testar som"
+      "test": "Testar som",
+      "speech": "Falar o nome do projeto e da sessão",
+      "speechHint": "Depois do som, o navegador diz qual era a sessão, para você saber onde olhar quando várias sessões estiverem em execução.",
+      "speechSample": "meu-projeto, Corrigir o login"
     },
     "events": {
       "title": "Tipos de evento",

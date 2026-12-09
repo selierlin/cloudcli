@@ -156,7 +156,10 @@
       "title": "Suono",
       "description": "Riproduci un breve tono quando termina un'esecuzione della chat.",
       "enabled": "Attivato",
-      "test": "Prova suono"
+      "test": "Prova suono",
+      "speech": "Pronuncia il nome del progetto e della sessione",
+      "speechHint": "Dopo il suono, il browser dice di quale sessione si tratta, così sai dove guardare quando sono in esecuzione molte sessioni.",
+      "speechSample": "il-mio-progetto, Correggi l'accesso"
     },
     "events": {
       "title": "Tipi di evento",

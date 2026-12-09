@@ -148,7 +148,10 @@
       "title": "Zvuk",
       "description": "Přehrát krátký tón, když běh chatu skončí nebo čeká na schválení nástroje.",
       "enabled": "Zapnuto",
-      "test": "Vyzkoušet zvuk"
+      "test": "Vyzkoušet zvuk",
+      "speech": "Vyslovovat název projektu a relace",
+      "speechHint": "Po tónu prohlížeč řekne, o kterou relaci šlo, abyste věděli, kam se podívat, když běží mnoho relací.",
+      "speechSample": "muj-projekt, Opravit přihlášení"
     },
     "events": {
       "title": "Typy událostí",

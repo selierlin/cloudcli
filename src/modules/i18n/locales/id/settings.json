@@ -153,7 +153,10 @@
       "title": "Suara",
       "description": "Putar nada singkat saat proses chat selesai atau memerlukan persetujuan tool.",
       "enabled": "Aktif",
-      "test": "Uji suara"
+      "test": "Uji suara",
+      "speech": "Ucapkan nama proyek dan sesi",
+      "speechHint": "Setelah nada, browser menyebutkan sesi mana yang dimaksud, sehingga Anda tahu harus melihat ke mana saat banyak sesi berjalan.",
+      "speechSample": "proyek-saya, Perbaiki login"
     },
     "events": {
       "title": "Jenis Event",

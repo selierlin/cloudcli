@@ -182,7 +182,10 @@
       "title": "Ses",
       "description": "Sohbet çalışması tamamlandığında kısa bir ton çal.",
       "enabled": "Etkin",
-      "test": "Sesi test et"
+      "test": "Sesi test et",
+      "speech": "Proje ve oturum adını söyle",
+      "speechHint": "Sesten sonra tarayıcı hangi oturum olduğunu söyler; böylece aynı anda birçok oturum çalışırken nereye bakacağınızı bilirsiniz.",
+      "speechSample": "projem, Giriş hatasını düzelt"
     },
     "events": {
       "title": "Etkinlik Türleri",

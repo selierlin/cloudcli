@@ -156,7 +156,10 @@
       "title": "Son",
       "description": "Jouer un court son lorsqu'une exécution de chat se termine.",
       "enabled": "Activé",
-      "test": "Tester le son"
+      "test": "Tester le son",
+      "speech": "Énoncer le nom du projet et de la session",
+      "speechHint": "Après le son, le navigateur indique de quelle session il s'agit, pour que vous sachiez où regarder lorsque plusieurs sessions s'exécutent.",
+      "speechSample": "mon-projet, Corriger la connexion"
     },
     "events": {
       "title": "Types d'événements",

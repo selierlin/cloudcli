@@ -156,7 +156,10 @@
       "title": "Ton",
       "description": "Spielt einen kurzen Ton ab, wenn ein Chat-Lauf abgeschlossen ist.",
       "enabled": "Aktiviert",
-      "test": "Ton testen"
+      "test": "Ton testen",
+      "speech": "Projekt- und Sitzungsnamen ansagen",
+      "speechHint": "Nach dem Ton sagt der Browser, welche Sitzung es war, damit du bei vielen gleichzeitig laufenden Sitzungen weißt, wo du nachsehen musst.",
+      "speechSample": "mein-projekt, Login-Fehler beheben"
     },
     "events": {
       "title": "Ereignistypen",
