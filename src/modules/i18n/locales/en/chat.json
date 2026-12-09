@@ -114,6 +114,7 @@
       "narration": "Process record",
       "execution": "Execution process",
       "inProgress": "Running",
+      "narrationCount": "{{count}} text replies",
       "toolCount": "{{count}} tool calls",
       "loadedToolCount": "{{count}} loaded tool calls",
       "attention": "needs attention",

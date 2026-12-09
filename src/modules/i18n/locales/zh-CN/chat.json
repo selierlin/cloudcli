@@ -107,6 +107,7 @@
       "narration": "过程记录",
       "execution": "执行过程",
       "inProgress": "执行中",
+      "narrationCount": "含 {{count}} 段正文",
       "toolCount": "{{count}} 次工具调用",
       "loadedToolCount": "已加载 {{count}} 次工具调用",
       "attention": "需要处理",

@@ -5,12 +5,15 @@ import ExecutionProcessSummary from "@/modules/chat/transcript/ExecutionProcessS
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (_key: string, options?: { defaultValue?: string }) =>
-      options?.defaultValue ?? "",
+    t: (_key: string, options?: { defaultValue?: string; count?: number }) =>
+      (options?.defaultValue ?? "").replace(
+        /\{\{count\}\}/g,
+        String(options?.count ?? ""),
+      ),
   }),
 }));
 
-const renderSummary = (collapsed: boolean) =>
+const renderSummary = (collapsed: boolean, narrationCount = 0) =>
   render(
     <ExecutionProcessSummary
       collapsed={collapsed}
@@ -18,6 +21,7 @@ const renderSummary = (collapsed: boolean) =>
       isActiveRun={false}
       isWindowTruncated={false}
       labelKind="execution"
+      narrationCount={narrationCount}
       provider="workbuddy"
       processEndKey="process:test"
       toolCount={17}
@@ -38,6 +42,18 @@ describe("execution process summary", () => {
     expect(logo.compareDocumentPosition(view.getByRole("button"))).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
+  });
+
+  it("reports folded prose on a collapsed summary so the reader knows to unfold", () => {
+    const view = renderSummary(true, 2);
+
+    expect(view.getByRole("button").textContent).toContain("2 text replies");
+  });
+
+  it("drops the folded-prose report once the process is open", () => {
+    const view = renderSummary(false, 2);
+
+    expect(view.getByRole("button").textContent).not.toContain("text replies");
   });
 
   it("keeps the harness header above the summary when the process is open", () => {
