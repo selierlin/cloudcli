@@ -299,9 +299,10 @@
       "serverName": "mon-serveur"
     },
     "validation": {
-      "missingType": "Champ requis manquant : type",
+      "missingType": "Champ requis manquant : type, command ou url",
       "stdioRequiresCommand": "Le type stdio nécessite un champ command",
       "httpRequiresUrl": "Le type {{type}} nécessite un champ url",
+      "multipleServers": "mcpServers ne doit contenir qu'un seul serveur",
       "invalidJson": "Format JSON invalide",
       "jsonHelp": "Collez la configuration de votre serveur MCP en format JSON. Exemples :",
       "jsonExampleStdio": "• stdio : {\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"@upstash/context7-mcp\"]}",

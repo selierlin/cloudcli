@@ -276,9 +276,10 @@
       "serverName": "my-server"
     },
     "validation": {
-      "missingType": "Chybí povinné pole: type",
+      "missingType": "Chybí povinné pole: type, command nebo url",
       "stdioRequiresCommand": "Typ stdio vyžaduje pole command",
       "httpRequiresUrl": "Typ {{type}} vyžaduje pole url",
+      "multipleServers": "mcpServers musí obsahovat právě jeden server",
       "invalidJson": "Neplatný formát JSON",
       "jsonHelp": "Vložte konfiguraci MCP serveru ve formátu JSON. Příklady formátů:",
       "jsonExampleStdio": "• stdio: {\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"@upstash/context7-mcp\"]}",

@@ -289,9 +289,10 @@
       "serverName": "my-server"
     },
     "validation": {
-      "missingType": "חסר שדה חובה: type",
+      "missingType": "חסר שדה חובה: type, command או url",
       "stdioRequiresCommand": "סוג stdio מחייב שדה command",
       "httpRequiresUrl": "סוג {{type}} מחייב שדה url",
+      "multipleServers": "mcpServers חייב להכיל שרת אחד בלבד",
       "invalidJson": "פורמט JSON לא תקין",
       "jsonHelp": "יש להדביק את תצורת שרת ה-MCP בפורמט JSON. דוגמאות:",
       "jsonExampleStdio": "• stdio: {\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"@upstash/context7-mcp\"]}",

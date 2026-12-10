@@ -19,9 +19,9 @@ import {
   formatKeyValueLines,
   getErrorMessage,
   getProjectPath,
-  isMcpTransport,
   parseKeyValueLines,
   parseListLines,
+  resolveJsonMcpServer,
 } from '@/modules/mcp/utils/mcpFormatting';
 
 type UseMcpServerFormArgs = {
@@ -194,34 +194,60 @@ export function useMcpServerForm({
     setFormData((prev) => ({ ...prev, transport: normalizeTransport(supportedTransports, transport) }));
   };
 
+  // The pasted JSON parsed once per keystroke, shared by validation, the test
+  // probe and the submit gate so all three agree on what the text means.
+  const jsonResolution = useMemo(() => {
+    if (formData.importMode !== 'json' || !formData.jsonInput.trim()) {
+      return null;
+    }
+
+    try {
+      return resolveJsonMcpServer(JSON.parse(formData.jsonInput) as unknown);
+    } catch {
+      return null;
+    }
+  }, [formData.importMode, formData.jsonInput]);
+
   const validateJsonInput = (value: string) => {
     if (!value.trim()) {
       setJsonValidationError('');
       return;
     }
 
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(value) as { type?: unknown; transport?: unknown; command?: unknown; url?: unknown };
-      const transportInput = parsed.transport || parsed.type;
-      if (!isMcpTransport(transportInput)) {
-        setJsonValidationError(t('mcpForm.validation.missingType'));
-      } else if (!supportedTransports.includes(transportInput)) {
-        setJsonValidationError(
-          unsupportedTransportMessage?.(transportInput) ?? t('mcpServers.errors.providerTransportUnsupported', {
-            provider,
-            transport: transportInput,
-            defaultValue: `${provider} does not support ${transportInput} MCP servers`,
-          }),
-        );
-      } else if (transportInput === 'stdio' && !parsed.command) {
-        setJsonValidationError(t('mcpForm.validation.stdioRequiresCommand'));
-      } else if ((transportInput === 'http' || transportInput === 'sse') && !parsed.url) {
-        setJsonValidationError(t('mcpForm.validation.httpRequiresUrl', { type: transportInput }));
-      } else {
-        setJsonValidationError('');
-      }
+      parsed = JSON.parse(value);
     } catch {
       setJsonValidationError(t('mcpForm.validation.invalidJson'));
+      return;
+    }
+
+    const resolution = resolveJsonMcpServer(parsed);
+    if (resolution.ok) {
+      setJsonValidationError(
+        supportedTransports.includes(resolution.transport)
+          ? ''
+          : unsupportedTransportMessage?.(resolution.transport) ?? t('mcpServers.errors.providerTransportUnsupported', {
+            provider,
+            transport: resolution.transport,
+            defaultValue: `${provider} does not support ${resolution.transport} MCP servers`,
+          }),
+      );
+      return;
+    }
+
+    switch (resolution.code) {
+      case 'missingCommand':
+        setJsonValidationError(t('mcpForm.validation.stdioRequiresCommand'));
+        return;
+      case 'missingUrl':
+        setJsonValidationError(t('mcpForm.validation.httpRequiresUrl', { type: resolution.transport }));
+        return;
+      case 'multipleServers':
+        setJsonValidationError(t('mcpForm.validation.multipleServers'));
+        return;
+      default:
+        setJsonValidationError(t('mcpForm.validation.missingType'));
     }
   };
 
@@ -230,6 +256,12 @@ export function useMcpServerForm({
     setFormData((prev) => ({ ...prev, jsonInput: value }));
     validateJsonInput(value);
   };
+
+  // The `mcpServers` key of a wrapped document, which stands in for a name the
+  // user did not type. Exposed so the form can drop the field's asterisk.
+  const nameFromJson = formData.importMode === 'json' && jsonResolution?.ok
+    ? jsonResolution.name
+    : undefined;
 
   const updateMultilineText = <K extends keyof MultilineFieldText>(key: K, value: MultilineFieldText[K]) => {
     if (key === 'headers') {
@@ -272,37 +304,27 @@ export function useMcpServerForm({
   // null when the current input is not an http/sse endpoint carrying a URL.
   const buildTestInput = (): McpTestConnectionInput | null => {
     if (formData.importMode === 'json') {
-      try {
-        const parsed = JSON.parse(formData.jsonInput) as {
-          type?: unknown;
-          transport?: unknown;
-          url?: unknown;
-          headers?: unknown;
-        };
-        const transport = parsed.transport ?? parsed.type;
-        if (
-          (transport !== 'http' && transport !== 'sse')
-          || typeof parsed.url !== 'string'
-          || !parsed.url.trim()
-        ) {
-          return null;
-        }
-
-        return {
-          transport,
-          url: parsed.url.trim(),
-          headers: parsed.headers && typeof parsed.headers === 'object'
-            ? Object.fromEntries(
-              Object.entries(parsed.headers as Record<string, unknown>).filter(
-                (entry): entry is [string, string] => typeof entry[1] === 'string',
-              ),
-            )
-            : undefined,
-          source: buildTestSource(),
-        };
-      } catch {
+      if (!jsonResolution?.ok || jsonResolution.transport === 'stdio') {
         return null;
       }
+
+      const { url, headers } = jsonResolution.config;
+      if (typeof url !== 'string' || !url.trim()) {
+        return null;
+      }
+
+      return {
+        transport: jsonResolution.transport,
+        url: url.trim(),
+        headers: headers && typeof headers === 'object'
+          ? Object.fromEntries(
+            Object.entries(headers as Record<string, unknown>).filter(
+              (entry): entry is [string, string] => typeof entry[1] === 'string',
+            ),
+          )
+          : undefined,
+        source: buildTestSource(),
+      };
     }
 
     if (formData.transport === 'stdio' || !formData.url.trim()) {
@@ -340,7 +362,9 @@ export function useMcpServerForm({
   };
 
   const canSubmit = useMemo(() => {
-    if (!formData.name.trim()) {
+    // In JSON mode the name may come from the pasted document's `mcpServers`
+    // key, so the name field only has to be filled in when the JSON has none.
+    if (!formData.name.trim() && !nameFromJson) {
       return false;
     }
 
@@ -357,7 +381,7 @@ export function useMcpServerForm({
     }
 
     return Boolean(formData.url.trim());
-  }, [formData, jsonValidationError]);
+  }, [formData, nameFromJson, jsonValidationError]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -386,6 +410,7 @@ export function useMcpServerForm({
     canTest,
     jsonValidationError,
     canSubmit,
+    nameFromJson,
     updateForm,
     updateScope,
     updateTransport,

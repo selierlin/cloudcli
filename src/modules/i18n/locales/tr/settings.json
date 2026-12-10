@@ -325,9 +325,10 @@
       "serverName": "benim-sunucum"
     },
     "validation": {
-      "missingType": "Zorunlu alan eksik: type",
+      "missingType": "Zorunlu alan eksik: type, command veya url",
       "stdioRequiresCommand": "stdio türü command alanı gerektirir",
       "httpRequiresUrl": "{{type}} türü url alanı gerektirir",
+      "multipleServers": "mcpServers tam olarak bir sunucu içermelidir",
       "invalidJson": "Geçersiz JSON formatı",
       "jsonHelp": "MCP sunucu yapılandırmanı JSON formatında yapıştır. Örnek formatlar:",
       "jsonExampleStdio": "• stdio: {\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"@upstash/context7-mcp\"]}",
