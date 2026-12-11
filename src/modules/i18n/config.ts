@@ -69,6 +69,8 @@ import jaChat from '@/modules/i18n/locales/ja/chat.json';
 import jaCodeEditor from '@/modules/i18n/locales/ja/codeEditor.json';
 import jaTasks from '@/modules/i18n/locales/ja/tasks.json';
 import jaBrowser from '@/modules/i18n/locales/ja/browser.json';
+// oxlint-disable-next-line importx/order -- ja locale imports follow the per-language block order
+import jaGit from '@/modules/i18n/locales/ja/git.json';
 
 import ruCommon from '@/modules/i18n/locales/ru/common.json';
 import ruSettings from '@/modules/i18n/locales/ru/settings.json';
@@ -241,6 +243,7 @@ i18n
         codeEditor: jaCodeEditor,
         tasks: jaTasks,
         browser: jaBrowser,
+        git: jaGit,
       },
       ru: {
         common: ruCommon,

@@ -88,6 +88,7 @@ function Harness({ initialTab }: { initialTab: AppTab }) {
         onMenuClick={() => {}}
         isLoading={false}
         onNavigateToSession={() => {}}
+        onNewSession={() => {}}
         onSessionEstablished={() => {}}
         onSessionForked={() => {}}
         onShowSettings={() => {}}

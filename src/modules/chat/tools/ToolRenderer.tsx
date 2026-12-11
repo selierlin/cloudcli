@@ -280,6 +280,7 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
       : false;
 
     const contentProps = displayConfig.getContentProps?.(parsedData, {
+      toolName,
       selectedProject,
       createDiff,
       onFileOpen

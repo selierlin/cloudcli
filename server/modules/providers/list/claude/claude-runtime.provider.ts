@@ -1241,7 +1241,12 @@ async function queryClaudeSDK(
   const { sessionId, sessionSummary } = options;
   // Callers pass the stable app session id; the SDK only understands the
   // provider-native id recorded on the session row.
-  const providerSessionId = context.resolveProviderSessionId(sessionId);
+  // An edit of the very first prompt has nothing to resume, so this run starts
+  // a new provider session and has to report its id like a brand-new chat,
+  // even though the session row still names the conversation being replaced.
+  const providerSessionId = options.resumeFromScratch
+    ? null
+    : context.resolveProviderSessionId(sessionId);
   // Provider-level custom settings file (claude --settings equivalent), read
   // once per run. Guarded so unit tests can pass a context without it.
   const settingsFile = (typeof context.resolveSettingsFile === 'function')

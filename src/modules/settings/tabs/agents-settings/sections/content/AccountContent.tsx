@@ -180,7 +180,10 @@ export default function AccountContent({ agent, authStatus, onLogin, onRecheck }
   // where to sign in instead of signing in.
   const desktopManaged = agent === 'workbuddy';
   const externallyManaged = desktopManaged && authStatus.installed;
-  const showLogin = !missingCli && hasInAppLogin && authStatus.method !== 'api_key';
+  // On Amazon Bedrock the CLI authenticates with AWS. The server's label names
+  // the provider and its credential source. A CLI login changes nothing there.
+  const usesBedrock = authStatus.method === 'bedrock';
+  const showLogin = !missingCli && hasInAppLogin && authStatus.method !== 'api_key' && !usesBedrock;
   // Providers without an interactive login explain where their credentials do
   // live instead of offering a button that only prints the same instructions.
   // A desktop-managed provider already says so in the detail line, and the
@@ -196,6 +199,10 @@ export default function AccountContent({ agent, authStatus, onLogin, onRecheck }
     statusDetail = t('agents.authStatus.checkingAuth');
   } else if (externallyManaged) {
     statusDetail = `${t('agents.externalAuth.available')} (${t('agents.externalAuth.managedByDesktop')})`;
+  } else if (authStatus.authenticated && usesBedrock) {
+    // The server's Bedrock label already names the provider and credential
+    // source; wrapping it in "logged in as" would misdescribe AWS auth.
+    statusDetail = authStatus.email ?? null;
   } else if (authStatus.authenticated && authStatus.email) {
     statusDetail = t('agents.authStatus.loggedInAs', { email: authStatus.email });
   } else if (authStatus.authenticated) {
@@ -222,7 +229,6 @@ export default function AccountContent({ agent, authStatus, onLogin, onRecheck }
         : authStatus.authenticated
           ? t('agents.authStatus.connected')
           : t('agents.authStatus.notConnected');
-
   return (
     <div className="space-y-6">
       <div className="mb-4 flex items-center gap-3">

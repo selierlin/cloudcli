@@ -1,17 +1,23 @@
 import { readFile } from 'node:fs/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
+import { ClaudeProviderAuth } from '@/modules/providers/list/claude/claude-auth.provider.js';
+import { bedrockModelsService } from '@/modules/providers/services/bedrock-models.service.js';
 import { providerSettingsSourceService } from '@/modules/providers/services/provider-settings-source.service.js';
 import { readClaudeSettingsEnv } from '@/shared/claude-settings.js';
 import { resolveChannelFromProfileFile } from '@/shared/model-descriptions.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
+  BedrockFoundationModel,
+  BedrockInferenceProfile,
+  BedrockTarget,
   ProviderCurrentActiveModel,
   ProviderModelOption,
   ProviderModelsDefinition,
 } from '@/shared/types.js';
 import {
   buildDefaultProviderCurrentActiveModel,
+  formatBedrockGeography,
   isPlaceholderProviderModel,
   stripAnsiSequences,
 } from '@/shared/utils.js';
@@ -419,6 +425,7 @@ export const applyClaudeModelMappings = (
   };
 
   return {
+    ...definition,
     OPTIONS: definition.OPTIONS.map((option) => {
       // `opusplan` plans with Opus and executes with Sonnet, so it shows every
       // one of the two aliases that has a configured mapping.
@@ -447,7 +454,6 @@ export const applyClaudeModelMappings = (
         option.value.endsWith('[1m]'),
       );
     }),
-    DEFAULT: definition.DEFAULT,
   };
 };
 type ClaudeInitEvent = {
@@ -555,17 +561,120 @@ const readClaudeSessionModelFromJsonl = async (
   return null;
 };
 
-export class ClaudeProviderModels implements IProviderModels {
-  async getSupportedModels(): Promise<ProviderModelsDefinition> {
-    // The catalog starts from the predefined aliases and is annotated with the
-    // alias → model mappings configured on the host (ANTHROPIC_MODEL and
-    // ANTHROPIC_DEFAULT_*_MODEL). Querying the SDK instead would start a real
-    // Claude Code session and leave a stray jsonl session file behind, so the
-    // predefined set is never replaced, only relabelled.
-    const definition = applyClaudeModelMappings(
-      CLAUDE_PREDEFINED_MODELS,
-      await resolveClaudeModelMappings(),
+/**
+ * Alias rows of the built-in catalog. Claude Code resolves each of them itself,
+ * on Amazon Bedrock through the ids pinned in its settings
+ * (`ANTHROPIC_DEFAULT_OPUS_MODEL` and its siblings). They stay listed there.
+ */
+const CLAUDE_ALIAS_MODEL_OPTIONS = CLAUDE_PREDEFINED_MODELS.OPTIONS.filter(
+  (option) => !CLAUDE_PINNED_MODEL_OPTIONS.includes(option),
+);
+
+/**
+ * The id the built-in catalog pins a release under, from Bedrock's foundation
+ * model id: `anthropic.claude-opus-4-6-v1` gives `claude-opus-4-6`.
+ */
+const toClaudePinnedModelId = (foundationModelId: string): string => (
+  foundationModelId.replace(/^anthropic\./, '').replace(/-v\d+(:\d+)?$/, '')
+);
+
+/**
+ * Builds the exact-version rows of a Bedrock catalog: one per inference
+ * profile whose foundation model Bedrock lists for Anthropic. That join drops
+ * the other vendors' profiles and the profiles of retired models, which
+ * Bedrock keeps listing. A row takes the effort control of the same release in
+ * the built-in catalog, and has none when the built-in catalog lacks the release.
+ *
+ * Releases follow the built-in catalog's order. The rest come after, newest first.
+ */
+const buildClaudeBedrockModelOptions = (
+  profiles: BedrockInferenceProfile[],
+  models: BedrockFoundationModel[],
+): ProviderModelOption[] => {
+  const modelsById = new Map(models.map((model) => [model.id, model]));
+  const newestProfileByModel = new Map<string, string>();
+  const rows = profiles.flatMap((profile) => {
+    const model = modelsById.get(profile.modelId);
+    if (!model) {
+      return [];
+    }
+
+    if (profile.createdAt > (newestProfileByModel.get(model.id) ?? '')) {
+      newestProfileByModel.set(model.id, profile.createdAt);
+    }
+    const pinnedIndex = CLAUDE_PINNED_MODEL_OPTIONS.findIndex(
+      (option) => option.value === toClaudePinnedModelId(model.id),
     );
+    return [{ profile, model, pinnedIndex: pinnedIndex === -1 ? Number.MAX_SAFE_INTEGER : pinnedIndex }];
+  });
+  rows.sort((left, right) => (
+    left.pinnedIndex - right.pinnedIndex
+    || (newestProfileByModel.get(right.model.id) ?? '').localeCompare(newestProfileByModel.get(left.model.id) ?? '')
+    || left.model.id.localeCompare(right.model.id)
+    || left.profile.id.localeCompare(right.profile.id)
+  ));
+
+  return rows.map(({ profile, model, pinnedIndex }) => {
+    const name = model.name.replace(/^Claude /, '');
+    const geography = formatBedrockGeography(profile.id, 'anthropic');
+    const description = [profile.description, model.legacy ? 'Legacy on Amazon Bedrock.' : '']
+      .filter(Boolean)
+      .join(' ');
+    const effort = CLAUDE_PINNED_MODEL_OPTIONS[pinnedIndex]?.effort;
+    return {
+      value: profile.id,
+      label: geography ? `${name} (${geography})` : name,
+      ...(description ? { description } : {}),
+      // Copied: the two profiles of one release must not share the arrays.
+      ...(effort ? { effort: structuredClone(effort) } : {}),
+    };
+  });
+};
+
+/** The neighbours this adapter reads Amazon Bedrock through, replaceable in tests. */
+type ClaudeProviderModelsDependencies = {
+  readBedrockTarget?: () => Promise<BedrockTarget | null>;
+  loadBedrockCatalog?: typeof bedrockModelsService.loadCatalog;
+  /** Resolves the host's alias → model overrides; tests inject an empty map. */
+  resolveModelMappings?: () => Promise<ClaudeModelMappings>;
+};
+
+export class ClaudeProviderModels implements IProviderModels {
+  private readonly readBedrockTarget: () => Promise<BedrockTarget | null>;
+  private readonly loadBedrockCatalog: typeof bedrockModelsService.loadCatalog;
+  private readonly resolveModelMappings: () => Promise<ClaudeModelMappings>;
+
+  constructor(dependencies: ClaudeProviderModelsDependencies = {}) {
+    this.readBedrockTarget = dependencies.readBedrockTarget
+      ?? (() => new ClaudeProviderAuth().readBedrockTarget());
+    this.loadBedrockCatalog = dependencies.loadBedrockCatalog ?? bedrockModelsService.loadCatalog;
+    this.resolveModelMappings = dependencies.resolveModelMappings ?? resolveClaudeModelMappings;
+  }
+
+  async getSupportedModels(): Promise<ProviderModelsDefinition> {
+    return this.readCatalog(false);
+  }
+
+  /** Lists Amazon Bedrock's Claude models again and returns the catalog built from them. */
+  async refreshSupportedModels(): Promise<ProviderModelsDefinition> {
+    return this.readCatalog(true);
+  }
+
+  /**
+   * The base catalog, annotated with the alias → model mappings configured on
+   * the host (ANTHROPIC_MODEL and ANTHROPIC_DEFAULT_*_MODEL), then grouped by
+   * the active settings profile's vendor. Querying the SDK instead would start
+   * a real Claude Code session and leave a stray jsonl session file behind, so
+   * the predefined set is never replaced, only relabelled.
+   */
+  private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
+    const base = await this.readBaseCatalog(refresh);
+    const mappings = await this.resolveModelMappings();
+    // No host override: answer the built-in (or Bedrock) catalog object itself,
+    // so callers comparing identity keep seeing the shared definition.
+    const definition = Object.keys(mappings).length === 0
+      ? base
+      : applyClaudeModelMappings(base, mappings);
     // Claude configures one vendor at a time; the active settings profile's
     // name is the vendor signal (`settings-wuanai-glm.json` -> group `wuanai`).
     const channel = resolveChannelFromProfileFile(
@@ -577,6 +686,35 @@ export class ClaudeProviderModels implements IProviderModels {
     return {
       ...definition,
       OPTIONS: definition.OPTIONS.map((option) => ({ ...option, group: channel })),
+    };
+  }
+
+  /**
+   * The built-in catalog, or while the CLI runs on Amazon Bedrock the alias
+   * rows followed by the models Bedrock lists. Until a listing has succeeded
+   * the built-in catalog stands in.
+   */
+  private async readBaseCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
+    const target = await this.readBedrockTarget();
+    if (!target) {
+      return CLAUDE_PREDEFINED_MODELS;
+    }
+
+    const { options, source } = await this.loadBedrockCatalog({
+      provider: 'claude',
+      target,
+      refresh,
+      build: async (bedrock) => ({
+        options: buildClaudeBedrockModelOptions(
+          await bedrock.listInferenceProfiles(),
+          await bedrock.listFoundationModels('Anthropic'),
+        ),
+      }),
+    });
+    return {
+      OPTIONS: options ? [...CLAUDE_ALIAS_MODEL_OPTIONS, ...options] : CLAUDE_PREDEFINED_MODELS.OPTIONS,
+      DEFAULT: CLAUDE_PREDEFINED_MODELS.DEFAULT,
+      BEDROCK: source,
     };
   }
 

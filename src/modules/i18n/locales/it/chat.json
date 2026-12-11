@@ -239,6 +239,14 @@
   "tasks": {
     "nextTaskPrompt": "Inizia l'attività successiva"
   },
+  "quote": {
+    "reply": "Cita nella risposta",
+    "replyInNewSession": "Cita in una nuova sessione",
+    "copy": "Copia",
+    "menuLabel": "Azioni per il testo selezionato",
+    "goToSource": "Vai al messaggio citato",
+    "untitledSource": "sessione precedente"
+  },
   "composer": {
     "permissionHeading": "Come approvare le azioni di {{provider}}?",
     "permissionCycleHint": "Premi Tab nel campo di testo per cambiare modalità",

@@ -10,7 +10,7 @@ import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessageP
 import { createMessageHistoryRefreshCoordinator } from '@/modules/chat/utils/messageHistoryRefreshCoordinator';
 import { createCachedDiffCalculator } from '@/modules/chat/utils/messageTransforms';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
-import { findSearchTargetIndex, resolveSearchWindowSize } from '@/modules/chat/utils/searchTargetLocator';
+import { findSearchTargetIndex, hasCertainQuoteSource, resolveSearchWindowSize } from '@/modules/chat/utils/searchTargetLocator';
 import { getTranscriptMessageKey } from '@/modules/chat/utils/messageKeys';
 import { writeTranscriptScroll } from '@/modules/chat/utils/transcriptScrollWrite';
 import { alignWindowStartToTurn, tailWindowStart } from '@/modules/chat/utils/transcriptWindow';
@@ -39,7 +39,8 @@ import { getErrorCode, isCapacitorNativeShell } from '@/shared/utils';
 import { NATIVE_FULL_TRANSCRIPT_MAX_BYTES } from '@/shared/constants';
 import { noteScrollWrite, noteTranscriptEvent } from '@/shared/debug/scrollDiagnostics';
 import type { SearchTarget } from '@/modules/chat/utils/searchTargetLocator';
-import { useSideQuestions } from '@/modules/chat/hooks/useSideQuestions';
+import { takePendingQuoteJump } from '@/modules/chat/utils/quoteReply';
+import { sideQuestionStore, useSideQuestions } from '@/modules/chat/hooks/useSideQuestions';
 import { mergeSideQuestions } from '@/modules/chat/utils/sideQuestions';
 
 const INITIAL_VISIBLE_MESSAGES = 100;
@@ -556,6 +557,7 @@ export function useChatSessionState({
   // State rather than a ref because resolving it widens the render window,
   // and it is cleared once the row is on screen or the retries run out.
   const [searchTarget, setSearchTarget] = useState<SearchTarget | null>(null);
+  const searchScrollActiveRef = useRef(false);
   // Identifies the row the pane must disclose (expand its process run and tool
   // group) before a landing or highlight step runs; the rising requestId lets
   // the pane distinguish a new request from a repeated one. Sidebar search and
@@ -2368,6 +2370,15 @@ export function useChatSessionState({
           ? { transcriptAnchorId: targetAnchorId }
           : {}),
       });
+      return;
+    }
+
+    // A quote whose source is in this session was clicked in another one; the
+    // jump was left waiting for this session to open.
+    const pendingQuoteJump = takePendingQuoteJump(selectedSession?.id);
+    if (pendingQuoteJump) {
+      searchScrollActiveRef.current = true;
+      setSearchTarget(pendingQuoteJump);
     }
   }, [claimTranscriptJump, selectedSession]);
 
@@ -2379,28 +2390,51 @@ export function useChatSessionState({
     setSearchTarget(null);
 
     const scrollToTarget = async () => {
-      if (!allMessagesLoadedRef.current && selectedSession && selectedProject) {
+      // A quote is usually taken from a reply still on screen, so the loaded
+      // page is tried first; a search hit can be anywhere and always needs
+      // the whole transcript. Only a reply that says all of the quote settles
+      // it: one that shares a part of it may be standing in for the real
+      // source further back.
+      const isLoadedQuoteSource = hasCertainQuoteSource(chatMessages, target);
+      // Whether the transcript will still be missing its older pages once
+      // this has run, which decides where side questions are drawn in it.
+      let hasOlderPages = hasMoreMessages;
+      if (!allMessagesLoadedRef.current && !isLoadedQuoteSource && selectedSession && selectedProject) {
           try {
-            // Open one bounded Turn window around the hit. The page carries
-            // independent older/newer cursors, so search never needs to pull
-            // the entire transcript into the browser.
-            const slot = await sessionStore.fetchFromServer(selectedSession.id, {
-              pageMode: 'turns',
-              seek: {
-                ...target,
-                beforeTurns: SEARCH_SEEK_BEFORE_TURNS,
-                afterTurns: SEARCH_SEEK_AFTER_TURNS,
-              },
-              canRequest: () => (
-                isActiveRef.current
-                && activeSessionIdRef.current === selectedSession.id
-              ),
-            });
+            // A quote has no seek anchor of its own and can be anywhere in the
+            // transcript, so it needs the whole transcript. A search hit has
+            // an anchor and only needs the bounded Turn window around it.
+            const canRequest = () => (
+              isActiveRef.current
+              && activeSessionIdRef.current === selectedSession.id
+            );
+            const slot = await sessionStore.fetchFromServer(
+              selectedSession.id,
+              target.quote !== undefined
+                ? {
+                  limit: null,
+                  offset: 0,
+                  ...(isCapacitorNativeShell() ? { maxBytes: NATIVE_FULL_TRANSCRIPT_MAX_BYTES } : {}),
+                  canRequest,
+                }
+                : {
+                  pageMode: 'turns',
+                  seek: {
+                    ...target,
+                    beforeTurns: SEARCH_SEEK_BEFORE_TURNS,
+                    afterTurns: SEARCH_SEEK_AFTER_TURNS,
+                  },
+                  canRequest,
+                },
+            );
             if (slot) {
+              // A full transcript has nothing older to fetch; a Turn window
+              // reports each direction independently.
               const loadedEveryDirection = !slot.hasMore && !slot.turnPageInfo?.newerCursor;
               const range = readLoadedRange(slot);
               setHasMoreMessages(range.hasOlder);
               setHasNewerMessages(range.hasNewer);
+              hasOlderPages = range.hasOlder;
               setTotalMessages(slot.total);
               setAllMessagesLoaded(loadedEveryDirection);
               allMessagesLoadedRef.current = loadedEveryDirection;
@@ -2415,9 +2449,24 @@ export function useChatSessionState({
       // Resolve the target against the loaded transcript rather than the DOM.
       // The store is the freshest source here: the `fetchFromServer` above has
       // landed but `chatMessages` is from the render that scheduled this effect.
-      const messagesForSearch = activeSessionIdRef.current
-        ? normalizedToChatMessages(sessionStore.getMessages(activeSessionIdRef.current))
+      const searchedSessionId = activeSessionIdRef.current;
+      let messagesForSearch = searchedSessionId
+        ? normalizedToChatMessages(sessionStore.getMessages(searchedSessionId))
         : chatMessages;
+      if (target.quote !== undefined && searchedSessionId) {
+        // A side question's answer can be quoted too, and the store holds only
+        // the session's own turns. They are merged in here, the way the
+        // transcript will draw them, rather than taken from `chatMessages`:
+        // that list predates the fetch above and leaves out the side
+        // questions older than the page that was loaded then. One list also
+        // lets a reply that says the whole quote win over one that shares a
+        // part of it, whichever of the two kinds each is.
+        messagesForSearch = mergeSideQuestions(
+          messagesForSearch,
+          sideQuestionStore.forSession(searchedSessionId),
+          { hasOlder: hasOlderPages, failedText: t('sideQuestion.failed') },
+        );
+      }
       const targetIndex = findSearchTargetIndex(messagesForSearch, target);
       if (targetIndex < 0) {
         // The target is not in the transcript at all. Scrolling somewhere
@@ -2858,6 +2907,46 @@ export function useChatSessionState({
     });
   }, [chatMessages, claimTranscriptJump, requestTranscriptReveal, selectedSession?.id]);
 
+  // Scrolls to the reply a quote in a later turn was taken from, and flashes
+  // it. Goes through the search jump because it needs the same things: the
+  // rest of the transcript when the reply is on an older page, a window wide
+  // enough to render it, and no scroll at all when nothing matches.
+  const revealQuoteSource = useCallback((quote: string, quotedAt?: ChatMessage['timestamp']) => {
+    searchScrollActiveRef.current = true;
+    setSearchTarget({ quote, quotedAt });
+  }, []);
+
+  /**
+   * Fetches the whole transcript into the store and returns it, without
+   * touching the render window.
+   *
+   * Export needs every message; the screen does not. Keeping those separate is
+   * why exporting a long conversation no longer silently produces a file
+   * containing only its last page.
+   */
+  const loadFullTranscript = useCallback(async (): Promise<ChatMessage[]> => {
+    const sessionId = activeSessionIdRef.current;
+    if (!sessionId) {
+      return [];
+    }
+
+    await sessionStore.fetchFromServer(sessionId, {
+      limit: null,
+      offset: 0,
+      ...(isCapacitorNativeShell() ? { maxBytes: NATIVE_FULL_TRANSCRIPT_MAX_BYTES } : {}),
+      canRequest: () => activeSessionIdRef.current === sessionId,
+    });
+
+    // The whole transcript is loaded (`limit: null`), so there is no older
+    // page left to protect a pair against: `hasOlder` is false here even
+    // though the live view may still have more pages pending.
+    return mergeSideQuestions(
+      normalizedToChatMessages(sessionStore.getMessages(sessionId)),
+      sideQuestionStore.forSession(sessionId),
+      { hasOlder: false, failedText: t('sideQuestion.failed') },
+    );
+  }, [sessionStore, t]);
+
   return {
     chatMessages,
     addMessage,
@@ -2883,6 +2972,8 @@ export function useChatSessionState({
     loadEarlierMessages,
     revealMessage,
     claimTranscriptJump,
+    revealQuoteSource,
+    loadFullTranscript,
     loadAllMessages,
     allMessagesLoaded,
     isLoadingAllMessages,

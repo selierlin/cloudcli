@@ -26,6 +26,7 @@ function ProjectMainRegion({
     registerOptimisticSession,
     registerForkedSession,
     handleProjectSelect,
+    handleNewSession,
     refreshProjectsSilently,
     renameSession,
     routeSessionId,
@@ -85,6 +86,7 @@ function ProjectMainRegion({
       onMenuClick={handleOpenSidebar}
       isLoading={isLoadingProjects}
       onNavigateToSession={handleNavigateToSession}
+      onNewSession={handleNewSession}
       onSessionEstablished={handleSessionEstablished}
       onSessionForked={handleSessionForked}
       onShowSettings={openSettings}

@@ -126,6 +126,8 @@ const paneProps = (
   createDiff: () => [],
   onGrantToolPermission: () => ({ success: false }),
   selectedProject: project,
+  onQuoteInReply: vi.fn(),
+  onOpenQuoteSource: vi.fn(),
 });
 
 const renderPane = (messages: ReturnType<typeof normalizedToChatMessages>) => (

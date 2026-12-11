@@ -28,6 +28,7 @@ type ProjectMainState = Pick<
   | 'registerForkedSession'
   | 'handleProjectSelect'
   | 'handleSessionSelect'
+  | 'handleNewSession'
   | 'refreshProjectsSilently'
   | 'renameSession'
 > & {
@@ -109,6 +110,7 @@ export function ProjectsStateProvider({
       registerForkedSession: state.registerForkedSession,
       handleProjectSelect: state.handleProjectSelect,
       handleSessionSelect: state.handleSessionSelect,
+      handleNewSession: state.handleNewSession,
       refreshProjectsSilently: state.refreshProjectsSilently,
       renameSession: state.renameSession,
       routeSessionId: sessionId ?? null,
@@ -117,6 +119,7 @@ export function ProjectsStateProvider({
       sessionId,
       state.activeTab,
       state.externalMessageUpdate,
+      state.handleNewSession,
       state.handleProjectSelect,
       state.handleSessionSelect,
       state.isLoadingProjects,

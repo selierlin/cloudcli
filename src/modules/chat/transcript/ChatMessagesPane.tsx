@@ -10,6 +10,7 @@ import type { BackgroundTaskSummary,
   TranscriptRevealRequest,
   ProviderModelActions,
   ProviderModelsDefinition,
+  QuoteReference,
 } from '@/shared/types';
 import { useAutoHideScrollbar } from '@/shared/hooks/useAutoHideScrollbar';
 import {
@@ -50,6 +51,7 @@ import UserMessageStickyHeader from '@/modules/chat/transcript/UserMessageSticky
 import { deriveUserMessageAnchors } from '@/modules/chat/utils/userMessageAnchors';
 import type { TranscriptJumpClaim } from '@/modules/chat/utils/transcriptJump';
 import { BackgroundTasksStrip } from '@/modules/chat/transcript/BackgroundTasksStrip';
+import QuoteSelectionMenu from '@/modules/chat/transcript/QuoteSelectionMenu';
 
 /**
  * How many of the newest rows mount with real content on the first commit,
@@ -249,6 +251,14 @@ type ChatMessagesPaneProps = {
   selectedExportRowKeys?: Set<string>;
   /** Adds or clears these rows; the turn entry passes its question and answers. */
   onToggleExportRows?: (messageKeys: string[]) => void;
+  /** Fetches the whole transcript for an export, which otherwise only sees the loaded page. */
+  onLoadFullTranscript?: () => Promise<ChatMessage[]>;
+  /** Puts text selected in a reply into the composer as a quote. */
+  onQuoteInReply: (selectedText: string) => void;
+  /** Starts a new session with the selected text quoted in its composer; absent when one cannot be started from here. */
+  onQuoteInNewSession?: (selectedText: string) => void;
+  /** Goes to the reply a quote in a sent message was taken from. */
+  onOpenQuoteSource: (reference: QuoteReference, message: ChatMessage) => void;
 };
 
 /**
@@ -318,6 +328,10 @@ function ChatMessagesPane({
   isExportSelecting = false,
   selectedExportRowKeys,
   onToggleExportRows,
+  onLoadFullTranscript,
+  onQuoteInReply,
+  onQuoteInNewSession,
+  onOpenQuoteSource,
   onFileOpen,
   onShowSettings,
   onGrantToolPermission,
@@ -918,6 +932,7 @@ function ChatMessagesPane({
                           onEditMessage={onEditMessage}
                           onForkFromMessage={onForkFromMessage}
                           onAskAsideFromMessage={onAskAsideFromMessage}
+                          onOpenQuoteSource={onOpenQuoteSource}
                           isExportSelecting={isExportSelecting}
                           isExportSelected={Boolean(selectedExportRowKeys?.has(messageKey))}
                           onSelectExportRow={handleSelectExportRow}
@@ -956,6 +971,11 @@ function ChatMessagesPane({
           <ScrollDiagnosticsPanel containerRef={scrollContainerRef} />
         </Suspense>
       )}
+      <QuoteSelectionMenu
+        containerRef={scrollContainerRef}
+        onQuoteInReply={onQuoteInReply}
+        onQuoteInNewSession={onQuoteInNewSession}
+      />
     </div>
   );
 }

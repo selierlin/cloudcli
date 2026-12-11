@@ -33,6 +33,13 @@ type ChatRun = {
    * that user's preferences (for example, whether to auto-generate a title).
    */
   userId: string | number | null;
+  /**
+   * Set when this run replaces the session's provider session instead of
+   * continuing it (an edit of the very first prompt). The row moves only once
+   * the new session announces itself, so a run that dies first leaves the
+   * conversation where it was.
+   */
+  replacesProviderSession: boolean;
   status: ChatRunStatus;
   lastSeq: number;
   events: NormalizedMessage[];
@@ -209,7 +216,11 @@ function recordProviderSessionId(run: ChatRun, providerSessionId: string): void 
   run.providerSessionId = providerSessionId;
 
   try {
-    sessionsDb.assignProviderSessionId(run.appSessionId, providerSessionId);
+    if (run.replacesProviderSession) {
+      sessionsDb.replaceProviderSession(run.appSessionId, providerSessionId);
+    } else {
+      sessionsDb.assignProviderSessionId(run.appSessionId, providerSessionId);
+    }
     // This mapping is announced the moment a run first reports its
     // provider-native id — i.e. as a new turn's content lands. It has no
     // transcript snapshot to diff against, so it is classified as content by
@@ -273,6 +284,7 @@ export const chatRunRegistry = {
       provider: input.provider,
       providerSessionId: input.providerSessionId,
       userId: input.userId,
+      replacesProviderSession: false,
       status: 'running',
       lastSeq: 0,
       events: [],
