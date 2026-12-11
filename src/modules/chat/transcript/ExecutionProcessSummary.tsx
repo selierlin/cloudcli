@@ -13,6 +13,8 @@ type ExecutionProcessSummaryProps = {
   isActiveRun: boolean;
   isWindowTruncated: boolean;
   labelKind: 'reasoning' | 'execution' | 'narration';
+  /** Prose rows the folded run hides, surfaced so the reader knows to unfold. */
+  narrationCount?: number;
   /** The process belongs to this harness even after its member rows unmount. */
   provider: LLMProvider;
   /** Matches the inert marker immediately after this process's final member. */
@@ -47,6 +49,7 @@ export default function ExecutionProcessSummary({
   isActiveRun,
   isWindowTruncated,
   labelKind,
+  narrationCount = 0,
   provider,
   processEndKey,
   toolCount,
@@ -180,6 +183,12 @@ export default function ExecutionProcessSummary({
     ? liveActivityLabel || t('transcript.executionProcess.inProgress', { defaultValue: 'Running' })
     : settledLabel;
   const details = [
+    collapsed && narrationCount > 0
+      ? t('transcript.executionProcess.narrationCount', {
+          count: narrationCount,
+          defaultValue: '{{count}} text replies',
+        })
+      : null,
     toolCount > 0
       ? t(isWindowTruncated
         ? 'transcript.executionProcess.loadedToolCount'

@@ -105,11 +105,11 @@ describe('execution process projection', () => {
     expect(superseded.memberDisclosureKeys.get('answer')).toBeUndefined();
   });
 
-  it('keeps a substantive earlier answer visible instead of absorbing it as narration', () => {
+  it('folds a long earlier answer as narration and reports it for unfolding', () => {
     const user = message({ id: 'u1', type: 'user', content: 'question' });
     const progress = message({ id: 'progress', content: 'Deletion done, compiling now.' });
-    // A full answer, not a transition note: the later follow-up merely appends
-    // the compile result and must not hide it.
+    // Length no longer decides visibility: a superseded answer of any size is
+    // folded, and the summary reports it so the reader knows to unfold.
     const answer = message({ id: 'answer', content: 'A'.repeat(3000) });
     const followUp = message({ id: 'follow-up', content: 'Compile passed. '.repeat(40) });
 
@@ -118,9 +118,9 @@ describe('execution process projection', () => {
     );
 
     const group = projection.groups.get('process:turn:message-user-u1');
-    expect(group?.memberKeys).toEqual(new Set(['progress']));
-    expect(group?.narrationKeys).toEqual(new Set(['progress']));
-    expect(projection.memberDisclosureKeys.get('answer')).toBeUndefined();
+    expect(group?.memberKeys).toEqual(new Set(['progress', 'answer']));
+    expect(group?.narrationKeys).toEqual(new Set(['progress', 'answer']));
+    expect(projection.memberDisclosureKeys.get('answer')).toBe('process:turn:message-user-u1');
     expect(projection.memberDisclosureKeys.get('follow-up')).toBeUndefined();
   });
 

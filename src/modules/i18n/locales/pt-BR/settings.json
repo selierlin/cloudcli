@@ -288,9 +288,10 @@
       "serverName": "meu-servidor"
     },
     "validation": {
-      "missingType": "Campo obrigatório ausente: type",
+      "missingType": "Campo obrigatório ausente: type, command ou url",
       "stdioRequiresCommand": "Tipo stdio requer um campo command",
       "httpRequiresUrl": "Tipo {{type}} requer um campo url",
+      "multipleServers": "mcpServers deve conter exatamente um servidor",
       "invalidJson": "Formato JSON inválido",
       "jsonHelp": "Cole sua configuração de servidor MCP em formato JSON. Formatos de exemplo:",
       "jsonExampleStdio": "• stdio: {\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"@upstash/context7-mcp\"]}",

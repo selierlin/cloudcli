@@ -529,9 +529,10 @@
       "serverName": "我的服务"
     },
     "validation": {
-      "missingType": "缺少必填字段：type",
+      "missingType": "缺少必填字段：type、command 或 url",
       "stdioRequiresCommand": "stdio 类型需要 command 字段",
       "httpRequiresUrl": "{{type}} 类型需要 url 字段",
+      "multipleServers": "mcpServers 中只能包含一个服务器",
       "invalidJson": "无效的 JSON 格式",
       "jsonHelp": "粘贴您的 MCP 服务器配置（JSON 格式）。示例格式：",
       "jsonExampleStdio": "• stdio: {\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"@upstash/context7-mcp\"]}",

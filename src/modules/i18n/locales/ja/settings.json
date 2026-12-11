@@ -325,9 +325,10 @@
       "serverName": "my-server"
     },
     "validation": {
-      "missingType": "必須フィールドがありません: type",
+      "missingType": "必須フィールドがありません: type、command、url のいずれか",
       "stdioRequiresCommand": "stdioタイプにはcommandフィールドが必要です",
       "httpRequiresUrl": "{{type}}タイプにはurlフィールドが必要です",
+      "multipleServers": "mcpServers にはサーバーを 1 つだけ含めてください",
       "invalidJson": "無効なJSON形式です",
       "jsonHelp": "MCPサーバー設定をJSON形式で貼り付けてください。例:",
       "jsonExampleStdio": "• stdio: {\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"@upstash/context7-mcp\"]}",

@@ -800,6 +800,7 @@ function ChatMessagesPane({
                             isActiveRun={executionGroup.isActiveRun}
                             isWindowTruncated={executionGroup.isWindowTruncated}
                             labelKind={executionGroup.labelKind}
+                            narrationCount={executionGroup.narrationKeys.size}
                             provider={provider}
                             processEndKey={executionGroup.disclosureKey}
                             toolCount={executionGroup.toolCount}
@@ -894,6 +895,7 @@ function ChatMessagesPane({
                           isActiveRun={executionGroup.isActiveRun}
                           isWindowTruncated={executionGroup.isWindowTruncated}
                           labelKind={executionGroup.labelKind}
+                          narrationCount={executionGroup.narrationKeys.size}
                           provider={provider}
                           processEndKey={executionGroup.disclosureKey}
                           toolCount={executionGroup.toolCount}

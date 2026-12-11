@@ -288,9 +288,10 @@
       "serverName": "my-server"
     },
     "validation": {
-      "missingType": "Kolom wajib tidak ada: type",
+      "missingType": "Kolom wajib tidak ada: type, command, atau url",
       "stdioRequiresCommand": "jenis stdio memerlukan kolom command",
       "httpRequiresUrl": "jenis {{type}} memerlukan kolom url",
+      "multipleServers": "mcpServers harus berisi tepat satu server",
       "invalidJson": "Format JSON tidak valid",
       "jsonHelp": "Tempel konfigurasi server MCP dalam format JSON. Contoh format:",
       "jsonExampleStdio": "• stdio: {\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"@upstash/context7-mcp\"]}",

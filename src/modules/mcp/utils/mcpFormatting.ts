@@ -93,6 +93,97 @@ export const getErrorMessage = (error: unknown): string => (
   error instanceof Error ? error.message : 'Unknown error'
 );
 
+/**
+ * Machine-readable outcome of reading one pasted MCP JSON document.
+ *
+ * The parser below and the form's live validation both go through this, so the
+ * red error under the textarea and the error thrown on submit can never
+ * disagree about what a given document means.
+ */
+export type McpJsonResolution =
+  | {
+    ok: true;
+    /** Name taken from the `mcpServers` key, when the document was wrapped. */
+    name?: string;
+    config: Record<string, unknown>;
+    transport: McpTransport;
+  }
+  | {
+    ok: false;
+    code: 'notAnObject' | 'multipleServers' | 'missingTransport' | 'missingCommand' | 'missingUrl';
+    transport?: McpTransport;
+  };
+
+/**
+ * Picks the transport from an explicit `type` / `transport`, falling back to the
+ * shape of the document: a `command` means stdio, a `url` means http. This is
+ * the same rule the server applies in `normalizeServerConfig`, so a document
+ * Claude Desktop accepts does not need a hand-added `type` here.
+ */
+const inferTransport = (config: Record<string, unknown>): McpTransport | undefined => {
+  const declared = readString(config.transport) ?? readString(config.type);
+  if (isMcpTransport(declared)) {
+    return declared;
+  }
+
+  if (readString(config.command)) {
+    return 'stdio';
+  }
+
+  if (readString(config.url)) {
+    return 'http';
+  }
+
+  return undefined;
+};
+
+/**
+ * Reads a pasted MCP JSON document into a single server definition.
+ *
+ * Accepts both the bare `{"command": ...}` object this app's own JSON mode
+ * renders and the `{"mcpServers": {"<name>": {...}}}` wrapper every
+ * Claude Desktop style config ships with. A wrapper holding several servers is
+ * rejected rather than silently importing the first — the form edits one server.
+ */
+export const resolveJsonMcpServer = (parsed: unknown): McpJsonResolution => {
+  if (!isRecord(parsed)) {
+    return { ok: false, code: 'notAnObject' };
+  }
+
+  let config: Record<string, unknown> = parsed;
+  let name: string | undefined;
+
+  if (isRecord(parsed.mcpServers)) {
+    const entries = Object.entries(parsed.mcpServers);
+    if (entries.length !== 1) {
+      return { ok: false, code: 'multipleServers' };
+    }
+
+    const [key, value] = entries[0];
+    if (!isRecord(value)) {
+      return { ok: false, code: 'notAnObject' };
+    }
+
+    config = value;
+    name = key;
+  }
+
+  const transport = inferTransport(config);
+  if (!transport) {
+    return { ok: false, code: 'missingTransport' };
+  }
+
+  if (transport === 'stdio' && !readString(config.command)) {
+    return { ok: false, code: 'missingCommand' };
+  }
+
+  if (transport !== 'stdio' && !readString(config.url)) {
+    return { ok: false, code: 'missingUrl', transport };
+  }
+
+  return { ok: true, name, config, transport };
+};
+
 const assertSupportedTransport = (
   provider: McpProvider,
   transport: McpTransport,
@@ -108,34 +199,34 @@ const assertSupportedTransport = (
   );
 };
 
+/** Submit-time wording for each {@link McpJsonResolution} failure. */
+const MCP_JSON_ERROR_MESSAGES: Record<
+  Exclude<McpJsonResolution, { ok: true }>['code'],
+  (transport?: McpTransport) => string
+> = {
+  notAnObject: () => 'JSON configuration must be an object',
+  multipleServers: () => 'mcpServers must contain exactly one server',
+  missingTransport: () => 'Missing required field: type, command or url',
+  missingCommand: () => 'stdio type requires a command field',
+  missingUrl: (transport) => `${transport ?? 'http'} type requires a url field`,
+};
+
 export const parseJsonMcpPayload = (
   provider: McpProvider,
   formData: McpFormState,
   options?: CreateMcpPayloadOptions,
 ): UpsertProviderMcpServerPayload => {
-  const parsed = JSON.parse(formData.jsonInput) as unknown;
-  if (!isRecord(parsed)) {
-    throw new Error('JSON configuration must be an object');
+  const resolution = resolveJsonMcpServer(JSON.parse(formData.jsonInput) as unknown);
+  if (!resolution.ok) {
+    throw new Error(MCP_JSON_ERROR_MESSAGES[resolution.code](resolution.transport));
   }
 
-  const transportInput = readString(parsed.transport) ?? readString(parsed.type);
-  const transport = isMcpTransport(transportInput) ? transportInput : undefined;
-  if (!transport) {
-    throw new Error('Missing required field: type');
-  }
+  const { config: parsed, transport } = resolution;
 
   assertSupportedTransport(provider, transport, options);
 
-  if (transport === 'stdio' && !readString(parsed.command)) {
-    throw new Error('stdio type requires a command field');
-  }
-
-  if ((transport === 'http' || transport === 'sse') && !readString(parsed.url)) {
-    throw new Error(`${transport} type requires a url field`);
-  }
-
   return {
-    name: formData.name.trim(),
+    name: formData.name.trim() || resolution.name || '',
     scope: formData.scope,
     workspacePath: formData.scope === 'user' ? undefined : formData.workspacePath,
     transport,

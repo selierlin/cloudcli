@@ -149,6 +149,7 @@ export default function McpServerFormModal({
     canTest,
     jsonValidationError,
     canSubmit,
+    nameFromJson,
     updateForm,
     updateScope,
     updateTransport,
@@ -173,6 +174,9 @@ export default function McpServerFormModal({
   const modalTitle = title ?? (isEditing ? t('mcpForm.title.edit') : t('mcpForm.title.add'));
   const addButtonLabel = submitLabel ?? t('mcpForm.actions.addServerTo', { provider: providerName });
   const showProjectSelector = formData.scope !== 'user';
+  // A wrapped JSON document names the server with its `mcpServers` key, so the
+  // name field only stays required when neither source has one.
+  const serverNameRequired = formData.importMode === 'form' || (!formData.name.trim() && !nameFromJson);
   const supportsHttpHeaders = formData.transport === 'http' || formData.transport === 'sse';
   const supportsWorkingDirectory = !isGlobalMode && MCP_SUPPORTS_WORKING_DIRECTORY[provider];
   const showCodexOnlyFields = provider === 'codex' && !isGlobalMode;
@@ -377,13 +381,13 @@ export default function McpServerFormModal({
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className={formData.importMode === 'json' ? 'md:col-span-2' : ''}>
               <label className="mb-2 block text-sm font-medium text-foreground">
-                {t('mcpForm.fields.serverName')} *
+                {t('mcpForm.fields.serverName')} {serverNameRequired && '*'}
               </label>
               <Input
                 value={formData.name}
                 onChange={(event) => updateForm('name', event.target.value)}
                 placeholder={t('mcpForm.placeholders.serverName')}
-                required
+                required={serverNameRequired}
               />
             </div>
 
@@ -431,6 +435,8 @@ export default function McpServerFormModal({
                 - stdio: {`{"type":"stdio","command":"npx","args":["@upstash/context7-mcp"]}`}
                 <br />
                 - http/sse: {`{"type":"http","url":"https://api.example.com/mcp"}`}
+                <br />
+                - Claude Desktop: {`{"mcpServers":{"my-server":{"command":"npx","args":["@upstash/context7-mcp"]}}}`}
               </p>
             </div>
           )}
