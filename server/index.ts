@@ -51,7 +51,6 @@ import {
     initializeSessionTitleGeneration,
     sessionTitleRoutes,
 } from './modules/session-titles/index.js';
-import { workbuddySwitchRoutes } from './modules/workbuddy-switch/index.js';
 // The shell service resolves the claude settings source per launch so terminal
 // runs match the chat-side relay/auth configuration.
 import { providerSettingsSourceService } from '@/modules/providers/index.js';
@@ -314,10 +313,6 @@ app.use('/api/browser-use', authenticateToken, parseAuthenticatedBody, browserUs
 app.use('/api/providers', authenticateToken, parseAuthenticatedBody, providerRoutes);
 // Manual "regenerate session title" action (protected).
 app.use('/api/session-titles', authenticateToken, parseAuthenticatedBody, sessionTitleRoutes);
-// Optional workbuddy-switch companion (protected). It signs WorkBuddy in as a
-// stored account, which also decides what the workbuddy provider sees, so it is
-// gated exactly like the other provider settings rather than trusted per-route.
-app.use('/api/workbuddy-switch', authenticateToken, parseAuthenticatedBody, workbuddySwitchRoutes);
 app.use('/api/scheduled-messages', authenticateToken, parseAuthenticatedBody, scheduledMessagesRoutes);
 // Scheduled tasks start a provider turn on demand, so the router receives the
 // same runtime gateway the chat websocket uses.

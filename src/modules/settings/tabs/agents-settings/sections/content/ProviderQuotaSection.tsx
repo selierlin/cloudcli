@@ -131,8 +131,8 @@ export default function ProviderQuotaSection({ agent }: ProviderQuotaSectionProp
 
   // Held back until the first read settles: providers with no quota source
   // answer null, and a placeholder would flash for every one of them. Either
-  // half is enough to render: codex reports rolling windows and WorkBuddy
-  // reports only a credit balance.
+  // half is enough to render: codex reports rolling windows and a prepaid
+  // balance.
   if (loading || !quota || (quota.windows.length === 0 && !quota.credits)) {
     return null;
   }

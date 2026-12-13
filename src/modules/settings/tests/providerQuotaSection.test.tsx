@@ -130,8 +130,8 @@ test('renders nothing when the reported snapshot has no windows', async () => {
 });
 
 /**
- * WorkBuddy bills against prepaid credits and reports no rolling window, so a
- * panel that waited for a window row would hide the only number it has.
+ * A provider may bill against prepaid credits and report no rolling window, so
+ * a panel that waited for a window row would hide the only number it has.
  */
 test('renders a credits-only snapshot without any window rows', async () => {
   respondWith({

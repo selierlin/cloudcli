@@ -6,10 +6,8 @@ import { beforeEach, test, vi } from 'vitest';
 import type { AgentContextByProvider, AgentProvider } from '@/shared/types';
 
 /**
- * Which providers get the provider-level quota panel. WorkBuddy reports a
- * balance per stored account in its own list, so the panel would only repeat
- * the signed-in account's figure under a name that changes with the switch;
- * every other provider still reads its quota here.
+ * The account category renders the provider-level quota panel for every
+ * provider; the panel itself stays hidden when the provider reports no quota.
  */
 
 const json = (body: unknown) => new Response(JSON.stringify(body), {
@@ -58,32 +56,6 @@ vi.mock('@/shared/api', async (importOriginal) => {
           },
         }),
       },
-      workbuddySwitch: {
-        status: async () => json({
-          success: true,
-          data: {
-            available: true,
-            version: '0.1.62',
-            running: false,
-            currentUid: 'uid-a',
-            accounts: [
-              {
-                id: 'a',
-                uid: 'uid-a',
-                nickname: 'Selier',
-                phoneNumber: null,
-                email: null,
-                expiresAt: null,
-                needsRelogin: false,
-                isEnterprise: false,
-              },
-            ],
-          },
-        }),
-        credits: async () => json({ success: true, data: { available: true, credits: [] } }),
-        progress: async () => json({ success: true, data: { running: false, progress: null } }),
-      },
-      runningSessions: async () => json({ success: true, data: { sessions: [] } }),
     },
   };
 });
@@ -158,22 +130,11 @@ beforeEach(() => {
   quotaCalls.length = 0;
 });
 
-test('skips the quota panel for WorkBuddy, whose balances live on the account rows', async () => {
+test('reads quota for WorkBuddy like any other provider', async () => {
   const { container } = await renderAccountCategory('workbuddy');
-
-  await waitFor(() => {
-    assert.match(container.textContent ?? '', /agents\.workbuddyAccounts\.title/);
-  });
-  const text = container.textContent ?? '';
-  assert.doesNotMatch(text, /agents\.quota\.title/);
-  assert.deepEqual(quotaCalls, []);
-});
-
-test('still reads quota for a provider that has no per-account balance list', async () => {
-  const { container } = await renderAccountCategory('opencode');
 
   await waitFor(() => {
     assert.match(container.textContent ?? '', /agents\.quota\.window/);
   });
-  assert.deepEqual(quotaCalls, ['opencode']);
+  assert.deepEqual(quotaCalls, ['workbuddy']);
 });
