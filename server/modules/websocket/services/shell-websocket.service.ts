@@ -756,7 +756,7 @@ export function handleShellConnection(
                       : provider === 'openclaw'
                           ? 'OpenClaw'
                       : provider === 'traecli'
-                          ? 'TRAE CLI'
+                          ? 'TRAE'
                     : 'Claude';
           welcomeMsg = hasSession && resumeSessionId
             ? `\x1b[36mResuming ${providerName} session ${resumeSessionId} in: ${projectPath}\x1b[0m\r\n`

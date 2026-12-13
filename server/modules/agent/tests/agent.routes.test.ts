@@ -781,13 +781,15 @@ test('Agent route maps permissionMode per provider and rejects modes a provider 
   assert.deepEqual(codexModes, ['acceptEdits']);
 });
 
-test('Agent route runs TRAE CLI with auto permissions so an unattended run never waits on approvals', async () => {
+test('Agent route runs TRAE CLI with auto permissions unless Full Access is requested', async () => {
   const traecliModes: (string | undefined)[] = [];
+  const traecliUnattended: (boolean | undefined)[] = [];
   const dependencies = createDependencies({
     fileSystem: { access: async () => undefined } as unknown as AgentDependencies['fileSystem'],
     models: { getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'm' }) } as unknown as AgentDependencies['models'],
-    queryTraecli: (async (_prompt: string, options: { permissionMode?: string }) => {
+    queryTraecli: (async (_prompt: string, options: { permissionMode?: string; unattended?: boolean }) => {
       traecliModes.push(options.permissionMode);
+      traecliUnattended.push(options.unattended);
     }) as unknown as AgentDependencies['queryTraecli'],
   });
   await withAgentServer(dependencies, async (baseUrl) => {
@@ -798,11 +800,15 @@ test('Agent route runs TRAE CLI with auto permissions so an unattended run never
     });
     assert.equal((await post({ provider: 'traecli' })).status, 200);
     assert.equal((await post({ provider: 'traecli', permissionMode: 'default' })).status, 200);
-    // `bypassPermissions` is not a TRAE CLI mode: it would be mapped to
-    // `default` and leave the run waiting on an approval nobody can give.
-    assert.equal((await post({ provider: 'traecli', permissionMode: 'bypassPermissions' })).status, 400);
+    // Full Access disables the sandbox and approval prompts, which is valid for
+    // an unattended run that must write outside the workspace.
+    assert.equal((await post({ provider: 'traecli', permissionMode: 'bypassPermissions' })).status, 200);
+    assert.equal((await post({ provider: 'traecli', permissionMode: 'plan' })).status, 200);
   });
-  assert.deepEqual(traecliModes, ['auto', 'default']);
+  assert.deepEqual(traecliModes, ['auto', 'default', 'bypassPermissions', 'plan']);
+  // An Agent API caller defaults to unattended, so the runtime must decline an
+  // approval request it raises in `default`/`plan` instead of waiting forever.
+  assert.deepEqual(traecliUnattended, [true, true, true, true]);
 });
 
 test('Agent capabilities list the permission modes per provider behind the same API key check', async () => {
@@ -810,7 +816,7 @@ test('Agent capabilities list the permission modes per provider behind the same 
     const body = await (await fetch(`${baseUrl}/api/agent/capabilities`)).json() as { permissionModes: Record<string, string[]> };
     assert.deepEqual(body.permissionModes.cursor, ['bypassPermissions']);
     assert.deepEqual(body.permissionModes.codex, ['bypassPermissions', 'acceptEdits']);
-    assert.deepEqual(body.permissionModes.traecli, ['auto', 'default']);
+    assert.deepEqual(body.permissionModes.traecli, ['auto', 'default', 'bypassPermissions', 'plan']);
     assert.ok(body.permissionModes.claude.includes('acceptEdits'));
   });
   await withAgentServer(createDependencies({ platformMode: false }), async (baseUrl) => {

@@ -92,7 +92,7 @@ const getProviderCommand = ({
   }
 
   if (provider === 'traecli') {
-    return 'echo "TRAE CLI authentication is managed by `traecli login` (personal accounts: `traecli --enable personal_user_login login --personal`). Log in, then retry."';
+    return 'echo "TRAE authentication is managed by `traecli login` (personal accounts: `traecli --enable personal_user_login login --personal`). Log in, then retry."';
   }
 
   return 'claude --dangerously-skip-permissions /login';
@@ -109,7 +109,7 @@ const getProviderTitle = (provider: LLMProvider) => {
   if (provider === 'zcode') return 'ZCode Login';
   if (provider === 'omp') return 'OMP Login';
   if (provider === 'openclaw') return 'OpenClaw Login';
-  if (provider === 'traecli') return 'TRAE CLI Login';
+  if (provider === 'traecli') return 'TRAE Login';
   return 'Claude CLI Login';
 };
 

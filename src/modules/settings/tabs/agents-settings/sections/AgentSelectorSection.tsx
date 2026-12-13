@@ -19,7 +19,7 @@ const AGENT_NAMES: Record<AgentProvider, string> = {
   zcode: 'ZCode',
   omp: 'OMP',
   openclaw: 'OpenClaw',
-  traecli: 'TRAE CLI',
+  traecli: 'TRAE',
 };
 
 /** Rendered by AgentsSettingsTab to pick which agent provider the tab is configuring. */

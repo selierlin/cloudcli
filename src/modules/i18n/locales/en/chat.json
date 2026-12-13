@@ -42,7 +42,7 @@
     "zcode": "ZCode",
     "omp": "OMP",
     "openclaw": "OpenClaw",
-    "traecli": "TRAE CLI"
+    "traecli": "TRAE"
   },
   "tools": {
     "settings": "Tool Settings",
@@ -354,7 +354,7 @@
       "zcode": "Ready to use ZCode with {{model}}. Start typing your message below.",
       "omp": "Ready to use OMP with {{model}}. Start typing your message below.",
       "openclaw": "Ready to use OpenClaw with {{model}}. Start typing your message below.",
-      "traecli": "Ready to use TRAE CLI with {{model}}. Start typing your message below."
+      "traecli": "Ready to use TRAE with {{model}}. Start typing your message below."
     },
     "pressToSearch": "Press <kbd>{{shortcut}}</kbd> to search sessions, files, and commits",
     "chooseModel": "Choose a model",

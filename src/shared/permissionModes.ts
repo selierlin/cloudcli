@@ -25,9 +25,12 @@ export const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = 
   // `default` routes OpenClaw's ACP permission requests to the chat UI;
   // `auto` answers them with the bridge's allow-once option.
   openclaw: ['default', 'auto'],
-  // `default` routes TRAE CLI's ACP permission requests to the chat UI;
-  // `auto` answers them with the CLI's allow-once option.
-  traecli: ['default', 'auto'],
+  // `default` and `auto` keep TRAE CLI's workspace-write sandbox; they differ
+  // only in whether ACP permission requests reach the chat UI (`default`) or
+  // are answered with the CLI's allow-once option (`auto`). `plan` maps to
+  // TRAE's own read-only plan mode. Full Access maps to TRAE's
+  // `bypass_permissions`, which removes the sandbox entirely.
+  traecli: ['default', 'auto', 'bypassPermissions', 'plan'],
 };
 
 /**

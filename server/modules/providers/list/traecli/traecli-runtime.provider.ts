@@ -41,11 +41,16 @@ function trimSessionMappings(sessionByApp: Map<string, string>): void {
   }
 }
 
+/** Permission modes CloudCLI's provider matrix exposes for TRAE CLI. */
+type TraecliPermissionMode = 'default' | 'auto' | 'bypassPermissions' | 'plan';
+
 type ActiveRun = {
   writer: ProviderRuntimeWriter;
   appSessionId: string;
   normalize: (raw: unknown, sessionId: string | null) => NormalizedMessage[];
-  permissionMode: 'default' | 'auto';
+  permissionMode: TraecliPermissionMode;
+  /** True when no tab or API caller can answer a prompt this run raises. */
+  unattended: boolean;
   toolCalls: Map<string, AcpToolCallUpdate>;
   runId: string;
   textIndex: number;
@@ -190,11 +195,19 @@ function handleAcpPermissionRequest(
     return;
   }
 
-  if (run.permissionMode === 'auto') {
+  if (run.permissionMode === 'auto' || run.permissionMode === 'bypassPermissions') {
     const option = selectPermissionOption(request.options, true);
     respond(option
       ? { outcome: 'selected', optionId: option.optionId }
       : { outcome: 'cancelled' });
+    return;
+  }
+
+  // `default` and `plan` normally forward the request to the session's tab. An
+  // unattended run has no tab to answer it, and waiting would hold the turn
+  // until the ACP prompt timeout (an hour), so decline instead of hanging.
+  if (run.unattended) {
+    respond({ outcome: 'cancelled' });
     return;
   }
 
@@ -203,7 +216,7 @@ function handleAcpPermissionRequest(
     requestId: randomUUID(),
     appSessionId: run.appSessionId,
     acpSessionId,
-    toolName: toolCall?.toolName ?? 'TRAE CLI permission',
+    toolName: toolCall?.toolName ?? 'TRAE permission',
     input: toolCall?.input,
     context: {
       options: request.options,
@@ -368,17 +381,41 @@ async function ensureAcpServer(): Promise<AcpServerState> {
 }
 
 /**
- * Maps the model (and optional effort) picked in CloudCLI onto the ACP
- * session's advertised config options.
+ * Maps a CloudCLI permission mode onto the ACP `mode` config value.
  *
- * TRAE CLI exposes its model list as an ACP `model` config option; the values
- * are the CLI's own ids, which is what the provider catalog reports. A model
- * the session does not advertise is left alone rather than rejected, so a
- * stale saved selection cannot block the turn.
+ * TRAE CLI advertises `default` (Workspace Edit), `auto`, `plan` and
+ * `bypass_permissions`, but its ACP server does not apply the advertised
+ * default to the thread unless the client sets it explicitly. Without this
+ * call the thread keeps the headless read-only policy, so commands cannot
+ * create temp sockets or cache files even though the UI says "Workspace Edit".
+ *
+ * `auto` keeps CloudCLI's "answer permission requests automatically" meaning,
+ * so it stays on the workspace-write default instead of switching to TRAE's own
+ * auto reviewer. `plan` maps to TRAE's read-only plan mode. `bypassPermissions`
+ * is the one mode that removes the sandbox.
+ */
+function resolveTraecliAcpMode(permissionMode: TraecliPermissionMode): string {
+  if (permissionMode === 'bypassPermissions') {
+    return 'bypass_permissions';
+  }
+
+  return permissionMode === 'plan' ? 'plan' : 'default';
+}
+
+/**
+ * Applies the permission mode, model and optional effort picked in CloudCLI to
+ * the ACP session's advertised config options.
+ *
+ * The mode comes first because it decides the sandbox policy for the turn. TRAE
+ * CLI exposes its model list as an ACP `model` config option; the values are
+ * the CLI's own ids, which is what the provider catalog reports. A model the
+ * session does not advertise is left alone rather than rejected, so a stale
+ * saved selection cannot block the turn.
  */
 async function applyTraecliConfig(
   client: AcpClient,
   acpSessionId: string,
+  permissionMode: TraecliPermissionMode,
   model: string | null,
   effort: string | null,
 ): Promise<void> {
@@ -387,9 +424,18 @@ async function applyTraecliConfig(
     return;
   }
 
-  const setOption = async (candidateIds: string[], value: string | null): Promise<void> => {
+  // `absent` means the harness advertises no such option; `unsupported` means
+  // it advertises the option but not the value we need; `failed` means the set
+  // request was rejected. Only the permission mode acts on the last two: a
+  // sandbox that silently keeps the previous turn's policy is not a cosmetic
+  // miss the way an unapplied model selection is.
+  type SetOptionResult = 'set' | 'absent' | 'unsupported' | 'failed';
+  const setOption = async (
+    candidateIds: string[],
+    value: string | null,
+  ): Promise<SetOptionResult> => {
     if (!value) {
-      return;
+      return 'absent';
     }
     for (const raw of options) {
       const option = readObjectRecord(raw);
@@ -402,18 +448,30 @@ async function applyTraecliConfig(
         .map((choice) => readOptionalString(readObjectRecord(choice)?.value))
         .filter((choice): choice is string => choice !== null);
       if (values.length > 0 && !values.includes(value)) {
-        return;
+        return 'unsupported';
       }
       try {
         await client.setConfigOption(acpSessionId, id, value);
+        return 'set';
       } catch {
-        // A harness that rejects the option keeps its own default; the turn
-        // proceeds instead of failing on a cosmetic selection.
+        return 'failed';
       }
-      return;
     }
+    return 'absent';
   };
 
+  const appliedMode = await setOption(['mode'], resolveTraecliAcpMode(permissionMode));
+  if (appliedMode === 'unsupported' || appliedMode === 'failed') {
+    // `plan` is the one mode whose guarantee (no file is modified) is lost if
+    // the harness silently keeps an earlier mode, which may be Full Access.
+    // Fail the turn rather than run it under the wrong policy.
+    if (permissionMode === 'plan') {
+      throw new Error(`TRAE CLI did not accept plan mode for this session (${appliedMode}).`);
+    }
+    console.warn(
+      `[TRAE CLI] Permission mode "${permissionMode}" was not applied (${appliedMode}); the session keeps its previous mode.`,
+    );
+  }
   await setOption(['model', 'model_id', 'modelSelector'], model);
   await setOption(['effort', 'reasoning_effort', 'thinking'], effort);
 }
@@ -433,6 +491,14 @@ export const traecliRuntime: IProviderRuntime = {
     const userId = writer.userId ?? null;
     const model = typeof options.model === 'string' && options.model ? options.model : null;
     const effort = typeof options.effort === 'string' && options.effort ? options.effort : null;
+    const permissionMode: TraecliPermissionMode = options.permissionMode === 'auto'
+      || options.permissionMode === 'bypassPermissions'
+      || options.permissionMode === 'plan'
+      ? options.permissionMode
+      : 'default';
+    // Callers that cannot answer an interactive prompt (the agent API and
+    // scheduled turns) mark the run; an absent flag means a tab is attached.
+    const unattended = options.unattended === true;
 
     let server: AcpServerState | null = null;
     let acpSessionId: string | null = null;
@@ -473,9 +539,31 @@ export const traecliRuntime: IProviderRuntime = {
         server.sessionByApp.set(appSessionId, acpSessionId);
         trimSessionMappings(server.sessionByApp);
       }
-      // Applied on every turn, so changing the model mid-conversation reaches
-      // the same ACP session a reused mapping would otherwise leave untouched.
-      await applyTraecliConfig(server.client, acpSessionId, model, effort);
+
+      // A single ACP session can drive only one turn at a time; reject a second
+      // run instead of silently replacing the in-flight run's stream writer.
+      // Checked before the config below so a rejected request cannot change the
+      // mode/model of the turn that is already running.
+      if (activeRuns.has(acpSessionId)) {
+        writer.send(createNormalizedMessage({
+          kind: 'error',
+          content: 'This session already has a running task.',
+          sessionId: appSessionId,
+          provider: 'traecli',
+        }));
+        writer.send(createCompleteMessage({
+          provider: 'traecli',
+          sessionId: appSessionId,
+          actualSessionId: acpSessionId,
+          exitCode: 1,
+        }));
+        return;
+      }
+
+      // Applied on every turn, so changing the permission mode or model
+      // mid-conversation reaches the same ACP session a reused mapping would
+      // otherwise leave untouched.
+      await applyTraecliConfig(server.client, acpSessionId, permissionMode, model, effort);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       writer.send(createNormalizedMessage({
@@ -493,29 +581,12 @@ export const traecliRuntime: IProviderRuntime = {
       return;
     }
 
-    // A single ACP session can drive only one turn at a time; reject a second
-    // run instead of silently replacing the in-flight run's stream writer.
-    if (activeRuns.has(acpSessionId)) {
-      writer.send(createNormalizedMessage({
-        kind: 'error',
-        content: 'This session already has a running task.',
-        sessionId: appSessionId,
-        provider: 'traecli',
-      }));
-      writer.send(createCompleteMessage({
-        provider: 'traecli',
-        sessionId: appSessionId,
-        actualSessionId: acpSessionId,
-        exitCode: 1,
-      }));
-      return;
-    }
-
     activeRuns.set(acpSessionId, {
       writer,
       appSessionId,
       normalize: (raw, sessionId) => context.normalizeMessage(raw, sessionId),
-      permissionMode: options.permissionMode === 'auto' ? 'auto' : 'default',
+      permissionMode,
+      unattended,
       toolCalls: new Map(),
       runId: randomUUID().replace(/-/g, '').slice(0, 12),
       textIndex: 0,

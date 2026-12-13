@@ -59,7 +59,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   pi: 'Pi',
   zcode: 'ZCode',
   openclaw: 'OpenClaw',
-  traecli: 'TRAE CLI',
+  traecli: 'TRAE',
 };
 
 const recentEventKeys = new Map<string, number>();

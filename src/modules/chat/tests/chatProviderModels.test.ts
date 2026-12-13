@@ -88,10 +88,21 @@ test('a provider with no stored model falls back to its own default, not another
   });
 
   const models = result.current.providerModels;
+  // `default` is a legitimate shared fallback: Claude's SDK alias and TRAE
+  // CLI's "let the CLI pick its configured model" sentinel. Every other
+  // provider must have a value of its own, which is what catches the old
+  // copy-pasted slot this test was written for.
+  const sentinelProviders = Object.entries(models)
+    .filter(([, model]) => model === 'default')
+    .map(([provider]) => provider)
+    .sort();
+  assert.deepEqual(sentinelProviders, ['claude', 'traecli']);
+
+  const distinctModels = Object.values(models).filter((model) => model !== 'default');
   assert.equal(
-    new Set(Object.values(models)).size,
-    Object.keys(models).length,
-    'each provider must have a distinct default model',
+    new Set(distinctModels).size,
+    distinctModels.length,
+    'each other provider must have its own default model',
   );
 });
 

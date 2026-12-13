@@ -1712,8 +1712,8 @@ export type OmpPermissionMode = 'default' | 'readonly';
 /** Permission mode persisted for the OpenClaw ACP gateway: ask in chat or auto-answer allow-once. */
 export type OpenclawPermissionMode = 'default' | 'auto';
 
-/** Permission mode persisted for the TRAE CLI ACP gateway: ask in chat or auto-answer allow-once. */
-export type TraecliPermissionMode = 'default' | 'auto';
+/** Permission mode persisted for the TRAE CLI ACP gateway: ask in chat, auto-answer allow-once, plan-only, or TRAE's Full Access. */
+export type TraecliPermissionMode = 'default' | 'auto' | 'bypassPermissions' | 'plan';
 
 /** Permission mode persisted for the OpenCode agent, mirroring its `--agent plan` / `--auto` / `OPENCODE_PERMISSION` controls. */
 export type OpenCodePermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan';

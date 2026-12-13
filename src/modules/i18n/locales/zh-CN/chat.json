@@ -42,7 +42,7 @@
     "zcode": "ZCode",
     "omp": "OMP",
     "openclaw": "OpenClaw",
-    "traecli": "TRAE CLI"
+    "traecli": "TRAE"
   },
   "tools": {
     "settings": "工具设置",
@@ -330,7 +330,7 @@
       "zcode": "准备好使用带有 {{model}} 的 ZCode。请在下方开始输入您的消息。",
       "omp": "准备好使用带有 {{model}} 的 OMP。请在下方开始输入您的消息。",
       "openclaw": "准备好使用带有 {{model}} 的 OpenClaw。请在下方开始输入您的消息。",
-      "traecli": "准备好使用带有 {{model}} 的 TRAE CLI。请在下方开始输入您的消息。"
+      "traecli": "准备好使用带有 {{model}} 的 TRAE。请在下方开始输入您的消息。"
     },
     "pressToSearch": "按 <kbd>{{shortcut}}</kbd> 搜索会话、文件和提交",
     "chooseModelDescriptionCustomOnly": "{{providers, list}} 仅列出您的模型",

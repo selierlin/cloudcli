@@ -58,7 +58,7 @@ const MODEL_PROVIDER_LABELS = {
   zcode: "ZCode",
   omp: "OMP",
   openclaw: "OpenClaw",
-  traecli: "TRAE CLI",
+  traecli: "TRAE",
 };
 
 const readModelProvider = (value) => {

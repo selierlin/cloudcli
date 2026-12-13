@@ -160,9 +160,13 @@ const toOpenclawPermissionMode = (value: unknown): OpenclawPermissionMode => (
   value === 'auto' ? 'auto' : 'default'
 );
 
-const toTraecliPermissionMode = (value: unknown): TraecliPermissionMode => (
-  value === 'auto' ? 'auto' : 'default'
-);
+const toTraecliPermissionMode = (value: unknown): TraecliPermissionMode => {
+  if (value === 'auto' || value === 'bypassPermissions' || value === 'plan') {
+    return value;
+  }
+
+  return 'default';
+};
 
 const toOpenCodePermissionMode = (value: unknown): OpenCodePermissionMode => {
   if (value === 'acceptEdits' || value === 'bypassPermissions' || value === 'plan') {
@@ -585,6 +589,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
   const setDshPermissionMode = usePermissionModeSetter<DshPermissionMode>('dsh', setDshPermissionModeState);
   const setOmpPermissionMode = usePermissionModeSetter<OmpPermissionMode>('omp', setOmpPermissionModeState);
   const setOpenclawPermissionMode = usePermissionModeSetter<OpenclawPermissionMode>('openclaw', setOpenclawPermissionModeState);
+  const setTraecliPermissionMode = usePermissionModeSetter<TraecliPermissionMode>('traecli', setTraecliPermissionModeState);
   const setOpenCodePermissionMode = usePermissionModeSetter<OpenCodePermissionMode>('opencode', setOpenCodePermissionModeState);
 
   // Clear save status after 2 seconds
@@ -637,7 +642,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     openclawPermissionMode,
     setOpenclawPermissionMode,
     traecliPermissionMode,
-    setTraecliPermissionMode: setTraecliPermissionModeState,
+    setTraecliPermissionMode,
     opencodePermissionMode,
     setOpenCodePermissionMode,
     providerAuthStatus,

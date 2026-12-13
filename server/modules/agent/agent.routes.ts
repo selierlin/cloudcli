@@ -21,14 +21,16 @@ const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode', 'dsh', 'wo
  *     request for approval could never be answered;
  *   - opencode: `default` asks in the session's tab;
  *   - traecli: `auto` answers the CLI's ACP permission requests with allow-once (the unattended default);
- *     `default` forwards them to the session's tab;
+ *     `default` forwards them to the session's tab (an unattended run declines them, since no tab can
+ *     answer); `plan` runs the CLI's read-only plan mode; `bypassPermissions` switches the session to
+ *     Full Access (sandbox and approval prompts disabled);
  *   - cursor: its CLI cannot ask, so bypass is the only mode.
  */
 export const AGENT_PERMISSION_MODES: Readonly<Record<string, readonly string[]>> = {
   claude: ['bypassPermissions', 'default', 'acceptEdits', 'plan'],
   codex: ['bypassPermissions', 'acceptEdits'],
   opencode: ['bypassPermissions', 'default'],
-  traecli: ['auto', 'default'],
+  traecli: ['auto', 'default', 'bypassPermissions', 'plan'],
   cursor: ['bypassPermissions'],
 };
 
@@ -776,15 +778,18 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                                   claude: bypassPermissions | default | acceptEdits | plan
    *                                   codex: bypassPermissions | acceptEdits (workspace-write sandbox, never asks)
    *                                   opencode: bypassPermissions | default;  cursor: bypassPermissions
-   *                                   Claude default/acceptEdits and OpenCode default show approval requests in
-   *                                   the session's tab.
+   *                                   traecli: auto | default | bypassPermissions | plan
+   *                                   Claude default/acceptEdits, OpenCode default and TRAE CLI
+   *                                   default/plan show approval requests in the session's tab (and are
+   *                                   declined when `unattended` is true).
    *
-   * @param {boolean} unattended - (Optional) Whether nobody will answer the run's MCP elicitation forms.
-   *                              Claude only. Default: true
-   *                              - true: a form an MCP server sends mid-call is declined at once
-   *                              - false: the form is shown in any tab that opens the session and
-   *                                waits for an answer there, as in a chat turn. Pass it when a person
-   *                                will watch the run in the UI.
+   * @param {boolean} unattended - (Optional) Whether nobody will answer prompts raised mid-run.
+   *                              Claude and TRAE CLI. Default: true
+   *                              - true: an MCP elicitation form (Claude) or ACP permission request
+   *                                (TRAE CLI) is declined at once
+   *                              - false: it is shown in any tab that opens the session and waits for
+   *                                an answer there, as in a chat turn. Pass it when a person will watch
+   *                                the run in the UI.
    *
    * @param {boolean} cleanup - (Optional) Auto-cleanup project directory after completion.
    *                           Default: true
@@ -1326,10 +1331,12 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
           cwd: finalProjectPath,
           sessionId: appSessionId,
           model: model || providerModels?.DEFAULT,
-          // `bypassPermissions` is not a TRAE CLI mode: the runtime would map it
-          // to `default`, which forwards approval requests to a tab nobody is
-          // watching and leaves an unattended run pending. `auto` answers them.
-          permissionMode
+          // `auto` keeps the workspace-write sandbox and answers approval
+          // requests; `bypassPermissions` is TRAE's Full Access (no sandbox).
+          permissionMode,
+          // An API caller has no tab to answer an approval request raised in
+          // `default`/`plan`, so the runtime declines it instead of waiting.
+          unattended
         }, run.writer);
       }
 

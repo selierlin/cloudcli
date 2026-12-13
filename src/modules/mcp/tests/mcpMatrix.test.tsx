@@ -206,7 +206,7 @@ test('disables the harnesses that cannot speak sse', async () => {
 
   // cursor, codex, opencode, pi, dsh and traecli do not accept sse.
   assert.equal(disabledLabels.length, 6);
-  for (const name of ['Cursor', 'Codex', 'OpenCode', 'Pi', 'DeepSeek', 'TRAE CLI']) {
+  for (const name of ['Cursor', 'Codex', 'OpenCode', 'Pi', 'DeepSeek', 'TRAE']) {
     const label = disabledLabels.find((candidate) => candidate.includes(name));
     assert.ok(label, `expected a disabled ${name} cell`);
     assert.match(label, /mcpMatrix\.disabled\.transport/);
@@ -571,10 +571,10 @@ test('enables every harness a row can reach, leaving the refused and already-on 
     ['1', 'codex', true],
     ['1', 'opencode', true],
     ['1', 'dsh', true],
-    ['1', 'workbuddy', true],
     ['1', 'pi', true],
-    ['1', 'zcode', true],
+    ['1', 'workbuddy', true],
     ['1', 'traecli', true],
+    ['1', 'zcode', true],
   ]);
 });
 

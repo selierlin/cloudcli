@@ -146,12 +146,12 @@ export const MCP_PROVIDER_NAMES: Record<McpProvider, string> = {
   codex: 'Codex',
   opencode: 'OpenCode',
   dsh: 'DeepSeek Harness',
-  workbuddy: 'WorkBuddy',
   pi: 'Pi',
-  zcode: 'ZCode',
   omp: 'OMP',
   openclaw: 'OpenClaw',
-  traecli: 'TRAE CLI',
+  workbuddy: 'WorkBuddy',
+  traecli: 'TRAE',
+  zcode: 'ZCode',
 };
 
 /** Scopes each provider can install an MCP server into; drives the scope selector and validation. */
@@ -222,15 +222,15 @@ export const MCP_ADD_BLOCKED_REASON: Record<McpProvider, McpAddBlockedReason | n
   // so app-managed writes are allowed; the block coexists with the user's own
   // entries, which stay read-only.
   dsh: null,
-  workbuddy: null,
   pi: null,
-  zcode: null,
   // OMP has native MCP support, but it configures its servers in its own files
   // rather than through CloudCLI, which is what `harnessManaged` reports.
   omp: 'harnessManaged',
   // OpenClaw likewise keeps `mcp.servers` in its own `openclaw.json`.
   openclaw: 'harnessManaged',
+  workbuddy: null,
   traecli: null,
+  zcode: null,
 };
 
 /** Whether a provider honours an MCP server's working-directory setting; the form hides the field when it does not. */

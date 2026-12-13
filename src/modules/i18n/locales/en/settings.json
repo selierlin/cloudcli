@@ -1076,15 +1076,21 @@
     },
     "traecli": {
       "permissionMode": "Permission Mode",
-      "description": "Controls how CloudCLI answers TRAE CLI permission requests",
+      "description": "Controls TRAE's sandbox and how CloudCLI answers its permission requests",
       "modes": {
         "default": {
           "title": "Ask each time",
-          "description": "Show each TRAE CLI permission request in the chat composer for an Allow once or Deny decision."
+          "description": "Runs TRAE in its workspace-write sandbox. Permission requests are shown in the chat composer for an Allow once or Deny decision; an unattended run declines them, since no one can answer."
         },
         "auto": {
-          "description": "Answer TRAE CLI permission requests with Allow once. This does not change TRAE CLI's own approval policy.",
+          "description": "Runs TRAE in its workspace-write sandbox and answers permission requests with Allow once. This does not change TRAE's own approval policy.",
           "title": "Auto-answer"
+        },
+        "bypassPermissions": {
+          "description": "Switches TRAE to Full Access: the sandbox and approval prompts are removed for this session."
+        },
+        "plan": {
+          "description": "Runs TRAE's read-only plan mode: it analyses and proposes a plan without changing files."
         }
       }
     },

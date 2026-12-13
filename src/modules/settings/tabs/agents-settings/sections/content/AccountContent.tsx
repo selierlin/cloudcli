@@ -111,8 +111,8 @@ const agentConfig: Record<AgentProvider, AgentVisualConfig> = {
     buttonClass: 'bg-sky-600 hover:bg-sky-700 active:bg-sky-800',
   },
   traecli: {
-    name: 'TRAE CLI',
-    description: 'TRAE coding agent CLI',
+    name: 'TRAE',
+    description: 'TRAE coding agent',
     bgClass: 'bg-violet-50 dark:bg-violet-900/20',
     borderClass: 'border-violet-200 dark:border-violet-800',
     textClass: 'text-violet-900 dark:text-violet-100',

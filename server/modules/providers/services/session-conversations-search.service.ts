@@ -1170,7 +1170,7 @@ async function parseCodexSessionMatches(
     sessionSummary: toSummaryText(
       session.custom_name,
       latestUserMessageText,
-      provider === 'traecli' ? 'TRAE CLI Session' : 'Codex Session',
+      provider === 'traecli' ? 'TRAE Session' : 'Codex Session',
     ),
     isArchived: session.isArchived,
     matches,

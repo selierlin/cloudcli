@@ -28,12 +28,12 @@ const PROVIDERS: Array<{ id: LLMProvider; label: string }> = [
   { id: 'cursor', label: 'Cursor' },
   { id: 'opencode', label: 'OpenCode' },
   { id: 'dsh', label: 'DeepSeek Harness' },
-  { id: 'workbuddy', label: 'WorkBuddy' },
   { id: 'pi', label: 'Pi' },
-  { id: 'zcode', label: 'ZCode' },
   { id: 'omp', label: 'OMP' },
   { id: 'openclaw', label: 'OpenClaw' },
-  { id: 'traecli', label: 'TRAE CLI' },
+  { id: 'workbuddy', label: 'WorkBuddy' },
+  { id: 'traecli', label: 'TRAE' },
+  { id: 'zcode', label: 'ZCode' },
 ];
 
 type ModelLibraryPanelProps = {

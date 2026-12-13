@@ -22,7 +22,7 @@ export function getChatProviderLabel(provider: string, t: ChatProviderTranslator
     case 'openclaw':
       return t('messageTypes.openclaw', { defaultValue: 'OpenClaw' });
     case 'traecli':
-      return t('messageTypes.traecli', { defaultValue: 'TRAE CLI' });
+      return t('messageTypes.traecli', { defaultValue: 'TRAE' });
     default:
       return t('messageTypes.claude');
   }

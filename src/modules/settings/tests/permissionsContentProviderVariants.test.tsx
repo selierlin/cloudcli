@@ -132,3 +132,14 @@ test('openclaw\'s second card reports the auto mode', () => {
   fireEvent.click(options[1]);
   assert.deepEqual([...new Set(changes)], ['auto']);
 });
+
+test('traecli offers all four TRAE modes, including plan and Full Access', () => {
+  render(<PermissionsContent agent="traecli" permissionMode="default" onPermissionModeChange={() => {}} />);
+
+  assert.ok(screen.getByText('permissions.traecli.permissionMode'));
+  assert.ok(screen.getByText(/permissions\.traecli\.modes\.default\.title/));
+  assert.ok(screen.getByText(/permissions\.traecli\.modes\.auto\.title/));
+  assert.ok(screen.getByText(/permissions\.modes\.plan\.title/));
+  assert.ok(screen.getByText(/permissions\.modes\.bypassPermissions\.title/));
+  assert.equal(modeTitles(), 4);
+});

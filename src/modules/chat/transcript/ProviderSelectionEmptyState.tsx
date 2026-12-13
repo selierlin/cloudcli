@@ -38,12 +38,12 @@ const PROVIDER_META: { id: LLMProvider; name: string }[] = [
   { id: "cursor", name: "Cursor" },
   { id: "opencode", name: "OpenCode" },
   { id: "dsh", name: "DeepSeek Harness" },
-  { id: "workbuddy", name: "WorkBuddy" },
   { id: "pi", name: "Pi" },
-  { id: "zcode", name: "ZCode" },
   { id: "omp", name: "OMP" },
   { id: "openclaw", name: "OpenClaw" },
-  { id: "traecli", name: "TRAE CLI" },
+  { id: "workbuddy", name: "WorkBuddy" },
+  { id: "traecli", name: "TRAE" },
+  { id: "zcode", name: "ZCode" },
 ];
 
 const MOD_KEY =
@@ -117,7 +117,7 @@ function getProviderDisplayName(p: LLMProvider) {
   if (p === "zcode") return "ZCode";
   if (p === "omp") return "OMP";
   if (p === "openclaw") return "OpenClaw";
-  if (p === "traecli") return "TRAE CLI";
+  if (p === "traecli") return "TRAE";
   return "Claude";
 }
 
@@ -578,7 +578,7 @@ export default function ProviderSelectionEmptyState({
                 }),
                 traecli: t("providerSelection.readyPrompt.traecli", {
                   model: currentModelLabel,
-                  defaultValue: "Ready with TRAE CLI {{model}}",
+                  defaultValue: "Ready with TRAE {{model}}",
                 }),
               }[provider]
             }

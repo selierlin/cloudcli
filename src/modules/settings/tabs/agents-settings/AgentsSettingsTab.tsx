@@ -78,7 +78,7 @@ export default function AgentsSettingsTab({
   ), [selectedAgent]);
 
   const visibleAgents = useMemo<AgentProvider[]>(() => {
-    return ['claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw', 'traecli'];
+    return ['claude', 'cursor', 'codex', 'opencode', 'dsh', 'pi', 'omp', 'openclaw', 'workbuddy', 'traecli', 'zcode'];
   }, []);
 
   const agentContextById = useMemo<AgentContextByProvider>(() => {

@@ -74,7 +74,7 @@ const providerCards = [
   },
   {
     provider: 'traecli' as const,
-    title: 'TRAE CLI',
+    title: 'TRAE',
     connectedClassName: 'bg-violet-100 dark:bg-violet-800/50 border-violet-300 dark:border-violet-600',
     iconContainerClassName: 'bg-violet-100 dark:bg-violet-800',
     loginButtonClassName: 'bg-violet-700 hover:bg-violet-800 dark:bg-violet-700 dark:hover:bg-violet-600',

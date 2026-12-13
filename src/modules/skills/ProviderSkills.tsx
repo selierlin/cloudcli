@@ -60,7 +60,7 @@ const PROVIDER_NAMES: Record<SkillsProvider, string> = {
   zcode: 'ZCode',
   omp: 'OMP',
   openclaw: 'OpenClaw',
-  traecli: 'TRAE CLI',
+  traecli: 'TRAE',
 };
 
 const PROVIDER_SKILL_PATHS: Record<Exclude<SkillsProvider, 'opencode'>, string> = {
