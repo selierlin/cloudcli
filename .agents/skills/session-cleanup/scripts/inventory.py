@@ -27,6 +27,9 @@ SHARED_DB_PROVIDERS = {
 
 
 def turns_and_first(path, provider):
+    # traecli 的 rollout jsonl 与 codex 同构，extract 直接按 codex 解析。
+    if provider == "traecli":
+        provider = extract.detect_provider(path)
     try:
         turns = extract.parse_jsonl(path, provider)
     except Exception as e:  # noqa: BLE001
