@@ -205,7 +205,7 @@ const explicitPath = args.find((arg) => !arg.startsWith('--'));
 const files = explicitPath ? [path.resolve(explicitPath)] : findLogs(args.includes('--all') ? 5 : 1);
 if (files.length === 0) {
   console.log(`未找到 DSH session log。请先使用 DSH，或设置 DSH_SESSIONS_ROOT；当前目录：${sessionsRoot()}`);
-  console.log(`也可指定文件：node check-dsh-format.mjs /absolute/path/to/${LOG_NAME_HINT}`);
+  console.log(`也可指定文件：node .agents/skills/compat-check/scripts/check-dsh-format.mjs /absolute/path/to/${LOG_NAME_HINT}`);
   process.exitCode = 1;
 } else {
   let compatible = true;

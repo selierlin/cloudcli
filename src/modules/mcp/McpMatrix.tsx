@@ -27,9 +27,9 @@ import {
   type McpCatalogCellWrite,
 } from '@/modules/mcp/hooks/useMcpCatalog';
 import {
-  MCP_MATRIX_PROVIDERS,
   getCellDisabledReason,
   getCellState,
+  getMatrixProviders,
   getSearchText,
   type McpMatrixDisabledReason,
 } from '@/modules/mcp/utils/mcpMatrixRules';
@@ -117,8 +117,17 @@ const toFormServer = (entry: McpCatalogEntry): ProviderMcpServer => ({
   ...entry.config,
 });
 
-/** Used by the settings dialog's MCP tab to show one catalog of user-scope servers against every harness they can be projected into. */
-export default function McpMatrix() {
+/**
+ * Used by the settings dialog's MCP tab to show one catalog of user-scope servers against every installed harness they can be projected into.
+ *
+ * `installedProviders` is null while the install probe is unanswered, in which
+ * case every capable harness keeps its column.
+ */
+export default function McpMatrix({
+  installedProviders = null,
+}: {
+  installedProviders?: ReadonlySet<McpProvider> | null;
+}) {
   const { t } = useTranslation('settings');
   const {
     entries,
@@ -164,6 +173,13 @@ export default function McpMatrix() {
 
   const isNarrowedBySearch = searchQuery.trim().length > 0;
 
+  // Columns are the harnesses installed on this machine: an uninstalled harness
+  // has no config to write, so its column would be noise the user cannot act on.
+  const matrixProviders = useMemo(
+    () => getMatrixProviders(installedProviders),
+    [installedProviders],
+  );
+
   // One label per entry × harness, so the cell's hover text and accessible name
   // state the exact pair the user is looking at.
   const describeCell = (entry: McpCatalogEntry, provider: McpProvider, write?: McpCatalogCellWrite): string => {
@@ -205,7 +221,7 @@ export default function McpMatrix() {
   /** Sets one value across a row's harnesses, skipping the ones that refuse it. */
   const handleRowBatch = (entry: McpCatalogEntry, enabled: boolean) => {
     setActionError(null);
-    void applyBatch(MCP_MATRIX_PROVIDERS.map((provider) => ({ entry, provider })), enabled);
+    void applyBatch(matrixProviders.map((provider) => ({ entry, provider })), enabled);
   };
 
   const describeOutcomeFailures = (outcomes: McpCatalogProjectionOutcome[]): string => outcomes
@@ -434,7 +450,7 @@ export default function McpMatrix() {
                 >
                   {t('mcpMatrix.serverColumn')}
                 </th>
-                {MCP_MATRIX_PROVIDERS.map((provider) => {
+                {matrixProviders.map((provider) => {
                   const columnDisabled = visibleEntries.every(
                     (entry) => getCellDisabledReason(entry, provider) !== null,
                   );
@@ -515,7 +531,7 @@ export default function McpMatrix() {
                         </button>
                       )}
                     </th>
-                  {MCP_MATRIX_PROVIDERS.map((provider) => {
+                  {matrixProviders.map((provider) => {
                     const write = cellWrites[getMcpCellKey(entry.id, provider)];
                     const disabled = getCellDisabledReason(entry, provider) !== null;
                     return (

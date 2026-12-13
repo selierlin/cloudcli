@@ -20,7 +20,8 @@ export type LLMProvider =
   | 'pi'
   | 'zcode'
   | 'omp'
-  | 'openclaw';
+  | 'openclaw'
+  | 'traecli';
 
 /** Where a background task — a spawned agent, a workflow run or a backgrounded command — stands. */
 export type BackgroundTaskStatus = 'running' | 'completed' | 'failed' | 'stopped';

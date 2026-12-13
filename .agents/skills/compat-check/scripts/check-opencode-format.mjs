@@ -18,11 +18,11 @@
  *     真实 DB 里只出现了 5 个）。
  *
  * 用法：
- *   node check-opencode-format.mjs                    # 最新会话
- *   node check-opencode-format.mjs <sessionId>         # 指定会话
- *   node check-opencode-format.mjs --all              # 最近 5 个会话
- *   node check-opencode-format.mjs /path/to/opencode.db
- *   node check-opencode-format.mjs --no-binary        # 跳过二进制契约提取
+ *   node .agents/skills/compat-check/scripts/check-opencode-format.mjs                    # 最新会话
+ *   node .agents/skills/compat-check/scripts/check-opencode-format.mjs <sessionId>         # 指定会话
+ *   node .agents/skills/compat-check/scripts/check-opencode-format.mjs --all              # 最近 5 个会话
+ *   node .agents/skills/compat-check/scripts/check-opencode-format.mjs /path/to/opencode.db
+ *   node .agents/skills/compat-check/scripts/check-opencode-format.mjs --no-binary        # 跳过二进制契约提取
  */
 import fs from 'node:fs';
 import os from 'node:os';

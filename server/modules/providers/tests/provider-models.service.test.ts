@@ -438,6 +438,7 @@ test('allowed effort levels come from the provider, not from the built-in models
     zcode: [],
     omp: ['low', 'medium', 'high', 'xhigh', 'max'],
     openclaw: [],
+    traecli: [],
   };
   for (const [provider, levels] of Object.entries(expectedLevels) as Array<[LLMProvider, string[]]>) {
     assert.deepEqual((await service.getProviderModels(provider)).EFFORT_LEVELS, levels, provider);

@@ -128,6 +128,7 @@ const queryPi = providerRuntimeService.getRunner('pi');
 const queryZcode = providerRuntimeService.getRunner('zcode');
 const queryOmp = providerRuntimeService.getRunner('omp');
 const queryOpenclaw = providerRuntimeService.getRunner('openclaw');
+const queryTraecli = providerRuntimeService.getRunner('traecli');
 const gitRoutes = createGitModule({
     queryClaude,
     queryCursor,
@@ -143,6 +144,7 @@ const agentRoutes = createAgentModule({
     queryZcode,
     queryOmp,
     queryOpenclaw,
+    queryTraecli,
 });
 
 // Single WebSocket server that handles chat, shell, and plugin proxy paths.

@@ -73,6 +73,7 @@ test('a mode means the same thing in every harness, so it is named the same ever
     'dsh',
     'omp',
     'openclaw',
+    'traecli',
   ] as const;
 
   for (const provider of providers) {

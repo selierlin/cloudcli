@@ -442,6 +442,7 @@ const parseProvider = (value: unknown): LLMProvider => {
     || normalized === 'zcode'
     || normalized === 'omp'
     || normalized === 'openclaw'
+    || normalized === 'traecli'
   ) {
     return normalized;
   }

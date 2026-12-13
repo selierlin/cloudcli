@@ -438,4 +438,5 @@ export const PROVIDER_LABELS: Record<LLMProvider, string> = {
   zcode: 'ZCode',
   omp: 'OMP',
   openclaw: 'OpenClaw',
+  traecli: 'TRAE CLI',
 };

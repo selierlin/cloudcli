@@ -537,6 +537,8 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                                                   ? t('messageTypes.omp', { defaultValue: 'OMP' })
                                                   : provider === 'openclaw'
                                                       ? t('messageTypes.openclaw', { defaultValue: 'OpenClaw' })
+                                                      : provider === 'traecli'
+                                                          ? t('messageTypes.traecli', { defaultValue: 'TRAE CLI' })
                                                       : t('messageTypes.claude'))}
               </div>
             </div>

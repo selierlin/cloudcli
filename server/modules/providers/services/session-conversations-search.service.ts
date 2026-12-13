@@ -9,7 +9,7 @@ import { isClaudeNonTurnMessageRow, stripAnsiSequences } from '@/shared/utils.js
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 
 type AnyRecord = Record<string, any>;
-type SearchableProvider = 'claude' | 'codex' | 'pi' | 'omp' | 'workbuddy';
+type SearchableProvider = 'claude' | 'codex' | 'pi' | 'omp' | 'workbuddy' | 'traecli';
 
 type SearchSnippetHighlight = {
   start: number;
@@ -100,7 +100,7 @@ type ProjectBucket = {
   sessions: SearchableSessionRow[];
 };
 
-const SUPPORTED_PROVIDERS = new Set<SearchableProvider>(['claude', 'codex', 'pi', 'omp', 'workbuddy']);
+const SUPPORTED_PROVIDERS = new Set<SearchableProvider>(['claude', 'codex', 'pi', 'omp', 'workbuddy', 'traecli']);
 const MAX_MATCHES_PER_SESSION = 2;
 const RIPGREP_FILE_CHUNK_SIZE = 40;
 const RIPGREP_CHUNK_CONCURRENCY = 6;
@@ -120,6 +120,15 @@ const INTERNAL_CONTENT_PREFIXES = [
 const CODEX_INTERNAL_CONTENT_PREFIXES = [
   '<environment_context>',
   '<cwd>',
+  // TRAE CLI shares Codex's rollout envelope and injects its own standing
+  // instructions block at the top of each thread.
+  '<user_instructions>',
+  '<system-reminder>',
+  '# AGENTS.md instructions for ',
+  '# CLAUDE.md instructions for ',
+  // A skill expansion is a user row holding the whole SKILL.md; it is not a
+  // user utterance, so it must neither match nor become the session summary.
+  '<skill>',
 ] as const;
 
 function normalizeComparablePath(inputPath: string): string {
@@ -1047,6 +1056,9 @@ function isVisibleCodexUserMessage(payload: AnyRecord | null | undefined): boole
 async function parseCodexSessionMatches(
   session: SearchableSessionRow,
   runtime: SearchRuntime,
+  // TRAE CLI is a Codex-derived CLI and writes the same rollout envelope;
+  // only the provider tag and the empty-summary label differ.
+  provider: 'codex' | 'traecli' = 'codex',
 ): Promise<SessionConversationResult | null> {
   const matches: SessionConversationMatch[] = [];
   let latestUserMessageText: string | null = null;
@@ -1141,7 +1153,7 @@ async function parseCodexSessionMatches(
         snippet,
         highlights,
         timestamp: entry.timestamp ? String(entry.timestamp) : null,
-        provider: 'codex',
+        provider,
       });
     }
   } catch {
@@ -1154,8 +1166,12 @@ async function parseCodexSessionMatches(
 
   return {
     sessionId: session.session_id,
-    provider: 'codex',
-    sessionSummary: toSummaryText(session.custom_name, latestUserMessageText, 'Codex Session'),
+    provider,
+    sessionSummary: toSummaryText(
+      session.custom_name,
+      latestUserMessageText,
+      provider === 'traecli' ? 'TRAE CLI Session' : 'Codex Session',
+    ),
     isArchived: session.isArchived,
     matches,
   };
@@ -1411,6 +1427,9 @@ async function parseSessionMatches(
   }
   if (session.provider === 'codex') {
     return parseCodexSessionMatches(session, runtime);
+  }
+  if (session.provider === 'traecli') {
+    return parseCodexSessionMatches(session, runtime, 'traecli');
   }
   if (session.provider === 'pi' || session.provider === 'omp') {
     return parseSingleSessionTranscriptMatches(

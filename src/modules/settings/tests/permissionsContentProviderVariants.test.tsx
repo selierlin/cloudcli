@@ -88,7 +88,7 @@ test('opencode has a permissions panel of its own', () => {
 });
 
 test('each provider is named by its own copy, never codex\'s', () => {
-  const providers = ['codex', 'workbuddy', 'opencode', 'zcode', 'pi', 'dsh', 'omp', 'openclaw'] as const;
+  const providers = ['codex', 'workbuddy', 'opencode', 'zcode', 'pi', 'dsh', 'omp', 'openclaw', 'traecli'] as const;
 
   for (const agent of providers) {
     const { unmount } = render(

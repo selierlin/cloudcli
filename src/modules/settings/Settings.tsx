@@ -26,7 +26,7 @@ import LoginLogSettingsTab from '@/modules/settings/tabs/LoginLogSettingsTab';
 import SharedTranscriptsSettingsTab from '@/modules/settings/tabs/SharedTranscriptsSettingsTab';
 import { useSettingsController } from '@/modules/settings/hooks/useSettingsController';
 import { useWebPush } from '@/modules/settings/hooks/useWebPush';
-import type { AgentSettingsProject, SettingsMainTab } from '@/shared/types';
+import type { AgentSettingsProject, McpProvider, SettingsMainTab } from '@/shared/types';
 
 type SettingsProps = {
   isOpen: boolean;
@@ -79,6 +79,8 @@ function Settings({ isOpen, onClose, projects = [], initialTab = null }: Setting
     setOmpPermissionMode,
     openclawPermissionMode,
     setOpenclawPermissionMode,
+    traecliPermissionMode,
+    setTraecliPermissionMode,
     opencodePermissionMode,
     setOpenCodePermissionMode,
     providerAuthStatus,
@@ -92,6 +94,19 @@ function Settings({ isOpen, onClose, projects = [], initialTab = null }: Setting
     isOpen,
     initialTab
   });
+
+  // The harnesses the MCP matrix may show a column for. Null until every install
+  // probe has answered, so the matrix keeps its columns instead of collapsing
+  // them and then re-adding the ones that turn out to be installed.
+  const installedMcpProviders = useMemo<ReadonlySet<McpProvider> | null>(() => {
+    const statuses = Object.values(providerAuthStatus);
+    if (statuses.some((status) => status.loading)) {
+      return null;
+    }
+    return new Set(
+      statuses.filter((status) => status.installed).map((status) => status.provider),
+    );
+  }, [providerAuthStatus]);
 
   const {
     permission: pushPermission,
@@ -315,6 +330,8 @@ function Settings({ isOpen, onClose, projects = [], initialTab = null }: Setting
                   onOmpPermissionModeChange={setOmpPermissionMode}
                   openclawPermissionMode={openclawPermissionMode}
                   onOpenclawPermissionModeChange={setOpenclawPermissionMode}
+                  traecliPermissionMode={traecliPermissionMode}
+                  onTraecliPermissionModeChange={setTraecliPermissionMode}
                   opencodePermissionMode={opencodePermissionMode}
                   onOpenCodePermissionModeChange={setOpenCodePermissionMode}
                   projects={projects}
@@ -326,7 +343,7 @@ function Settings({ isOpen, onClose, projects = [], initialTab = null }: Setting
 
               {activeTab === 'browser' && <BrowserUseSettingsTab />}
 
-              {activeTab === 'mcp' && <McpMatrix />}
+              {activeTab === 'mcp' && <McpMatrix installedProviders={installedMcpProviders} />}
 
               {activeTab === 'notifications' && (
                 <NotificationsSettingsTab

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 
 import type { IProviderSkills } from '@/shared/interfaces.js';
 import type {
@@ -96,14 +96,33 @@ export abstract class SkillsProvider implements IProviderSkills {
     const workspacePath = resolveWorkspacePath(options?.workspacePath);
     const sources = await this.getSkillSources(workspacePath);
     const skills: ProviderSkill[] = [];
+    // A provider may expose the same root twice: several CLIs have their
+    // `skills` directory symlinked to `~/.agents/skills` while also listing
+    // `~/.agents/skills` as a fallback resource directory. Roots can also hold
+    // different copies of a bundled skill with the same declared name (for
+    // example `~/.trae/skills/.system/skill-creator` and the shared
+    // `~/.agents/skills/.system/skill-creator`); the CLI resolves those by name,
+    // so the first source in rank order wins here too.
+    const seenSkillPaths = new Set<string>();
+    const seenSkillNames = new Set<string>();
 
     for (const source of sources) {
       const skillFiles = await findProviderSkillMarkdownFiles(source.rootDir, {
         recursive: source.recursive,
       });
       for (const skillPath of skillFiles) {
+        const resolvedSkillPath = await realpath(skillPath).catch(() => skillPath);
+        if (seenSkillPaths.has(resolvedSkillPath)) {
+          continue;
+        }
+        seenSkillPaths.add(resolvedSkillPath);
         try {
           const definition = await readProviderSkillMarkdownDefinition(skillPath);
+          const skillName = `${source.scope}:${definition.name}`;
+          if (seenSkillNames.has(skillName)) {
+            continue;
+          }
+          seenSkillNames.add(skillName);
           const command = source.commandForSkill
             ? source.commandForSkill(definition.name)
             : `${source.commandPrefix ?? '/'}${definition.name}`;

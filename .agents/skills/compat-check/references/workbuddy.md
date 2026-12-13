@@ -1,10 +1,6 @@
----
-name: workbuddy-compat-check
-description: 检查 WorkBuddy 或 CodeBuddy 升级后，CloudCLI 的会话解析器是否仍与实际写入的 JSONL transcript 格式一致。解析最新会话并与项目读取逻辑比对，识别会错误渲染、展示注入上下文或丢失的新结构。用于 WorkBuddy/CodeBuddy 升级、用户提示被注入上下文替代、消息或工具事件缺失/空白，或兼容性复核；不用于新增 AI Provider（见 providers/README.md）或 CodeX、Claude 格式问题。
-disable-model-invocation: true
----
-
 # WorkBuddy / CodeBuddy transcript 格式兼容性检查
+
+> 统一入口与通用流程见 `../SKILL.md`；本文件只记录 workbuddy 的格式基线、项目读取位置与适配指引。
 
 cloudcli 只**读取** WorkBuddy（`~/.workbuddy`）与 CodeBuddy CLI（`~/.codebuddy`）写下的历史会话
 transcript（`projects/<encoded-cwd>/<session-id>.jsonl`），从不写入。WorkBuddy 引擎升级可能改变
@@ -91,13 +87,13 @@ transcript 结构 —— 项目解析器不认识新结构时，消息会**渲�
 
 ## Workflow
 
-1. 确认本次针对 WorkBuddy / CodeBuddy（CodeX 用 `codex-compat-check`，Claude 用 `claude-compat-check`）。
+1. 先确认真实样本可用（脚本默认取最新会话；没有样本不代表兼容）。
 2. 运行检查脚本（在仓库根目录）：
 
 ```bash
-node .claude/skills/workbuddy-compat-check/check-workbuddy-format.mjs          # 最新会话
-node .claude/skills/workbuddy-compat-check/check-workbuddy-format.mjs --all    # 最近 5 个
-node .claude/skills/workbuddy-compat-check/check-workbuddy-format.mjs <路径>    # 指定会话
+node .agents/skills/compat-check/scripts/check-workbuddy-format.mjs          # 最新会话
+node .agents/skills/compat-check/scripts/check-workbuddy-format.mjs --all    # 最近 5 个
+node .agents/skills/compat-check/scripts/check-workbuddy-format.mjs <路径>    # 指定会话
 ```
 
 3. 解读报告：
@@ -108,7 +104,7 @@ node .claude/skills/workbuddy-compat-check/check-workbuddy-format.mjs <路径>  
    - `已评估` / `已适配` → 已知无影响，忽略。
    - 空文件 / transient workspace / 子代理文件 → 同步器本就不索引，跳过后续对照。
 4. 若发现真实变化：按「适配指引」改 `readTranscript` / `normalizeMessage` / `extractUserPrompt`，加单测验证。
-5. 把新确认的类型更新进本 SKILL.md 的「格式基线」，并同步脚本的 KNOWN_* 常量。
+5. 把新确认的类型更新进本文件 的「格式基线」，并同步脚本的 KNOWN_* 常量。
 
 ## 适配指引（参考现有读取模式）
 

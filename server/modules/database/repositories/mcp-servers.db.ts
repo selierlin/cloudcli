@@ -28,6 +28,7 @@ type McpServerRow = {
   enabled_zcode: number;
   enabled_omp: number;
   enabled_openclaw: number;
+  enabled_traecli: number;
   created_at: string;
   updated_at: string;
 };
@@ -58,6 +59,7 @@ const ENABLED_COLUMN_BY_PROVIDER: Record<LLMProvider, keyof McpServerRow> = {
   zcode: 'enabled_zcode',
   omp: 'enabled_omp',
   openclaw: 'enabled_openclaw',
+  traecli: 'enabled_traecli',
 };
 
 const parseServerConfig = (raw: string): McpCatalogConfig => {

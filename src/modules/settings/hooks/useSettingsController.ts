@@ -14,7 +14,7 @@ import {
   writeUserPreferences,
 } from '@/shared/userSettings';
 import { useProviderAuthStatus } from '@/modules/provider-auth';
-import type { AgentProvider, ClaudePermissionsState, CodeEditorSettingsState, CodexPermissionMode, CursorPermissionsState, DshPermissionMode, LLMProvider, NotificationPreferencesState, OpenCodePermissionMode, OpenclawPermissionMode, OmpPermissionMode, PermissionMode, PiPermissionMode, SettingsMainTab, WorkbuddyPermissionMode, ZcodePermissionMode } from '@/shared/types';
+import type { AgentProvider, ClaudePermissionsState, CodeEditorSettingsState, CodexPermissionMode, CursorPermissionsState, DshPermissionMode, LLMProvider, NotificationPreferencesState, OpenCodePermissionMode, OpenclawPermissionMode, OmpPermissionMode, PermissionMode, PiPermissionMode, SettingsMainTab, TraecliPermissionMode, WorkbuddyPermissionMode, ZcodePermissionMode } from '@/shared/types';
 
 const DEFAULT_CURSOR_PERMISSIONS: CursorPermissionsState = {
   allowedCommands: [],
@@ -71,6 +71,10 @@ type OmpSettingsStorage = {
 
 type OpenclawSettingsStorage = {
   permissionMode?: OpenclawPermissionMode;
+};
+
+type TraecliSettingsStorage = {
+  permissionMode?: TraecliPermissionMode;
 };
 
 type OpenCodeSettingsStorage = {
@@ -153,6 +157,10 @@ const toOmpPermissionMode = (value: unknown): OmpPermissionMode => {
 };
 
 const toOpenclawPermissionMode = (value: unknown): OpenclawPermissionMode => (
+  value === 'auto' ? 'auto' : 'default'
+);
+
+const toTraecliPermissionMode = (value: unknown): TraecliPermissionMode => (
   value === 'auto' ? 'auto' : 'default'
 );
 
@@ -274,6 +282,8 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
   const [ompPermissionMode, setOmpPermissionModeState] = useState<OmpPermissionMode>('default');
   /** OpenClaw's stored default mode, edited by the openclaw permission panel and used as the composer's fallback for OpenClaw chats. */
   const [openclawPermissionMode, setOpenclawPermissionModeState] = useState<OpenclawPermissionMode>('default');
+  /** TRAE CLI's stored default mode, edited by the traecli permission panel and used as the composer's fallback for TRAE CLI chats. */
+  const [traecliPermissionMode, setTraecliPermissionModeState] = useState<TraecliPermissionMode>('default');
   /** OpenCode's stored default mode; OpenCode had a composer picker but no permission panel, so the setting had nowhere to be edited. */
   const [opencodePermissionMode, setOpenCodePermissionModeState] = useState<OpenCodePermissionMode>('default');
 
@@ -316,6 +326,8 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
       setOmpPermissionModeState(toOmpPermissionMode(savedOmpSettings.permissionMode));
       const savedOpenclawSettings = readUserPreference<OpenclawSettingsStorage>('openclawPermissions', {});
       setOpenclawPermissionModeState(toOpenclawPermissionMode(savedOpenclawSettings.permissionMode));
+      const savedTraecliSettings = readUserPreference<TraecliSettingsStorage>('traecliPermissions', {});
+      setTraecliPermissionModeState(toTraecliPermissionMode(savedTraecliSettings.permissionMode));
       const savedOpenCodeSettings = readUserPreference<OpenCodeSettingsStorage>('opencodePermissions', {});
       setOpenCodePermissionModeState(toOpenCodePermissionMode(savedOpenCodeSettings.permissionMode));
 
@@ -407,6 +419,9 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
         openclawPermissions: {
           permissionMode: openclawPermissionMode,
         },
+        traecliPermissions: {
+          permissionMode: traecliPermissionMode,
+        },
         opencodePermissions: {
           permissionMode: opencodePermissionMode,
         },
@@ -436,6 +451,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     dshPermissionMode,
     ompPermissionMode,
     openclawPermissionMode,
+    traecliPermissionMode,
     opencodePermissionMode,
     cursorPermissions.allowedCommands,
     cursorPermissions.disallowedCommands,
@@ -522,6 +538,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     dshPermissionMode,
     ompPermissionMode,
     openclawPermissionMode,
+    traecliPermissionMode,
     notificationPreferences,
   ]);
 
@@ -619,6 +636,8 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     setOmpPermissionMode,
     openclawPermissionMode,
     setOpenclawPermissionMode,
+    traecliPermissionMode,
+    setTraecliPermissionMode: setTraecliPermissionModeState,
     opencodePermissionMode,
     setOpenCodePermissionMode,
     providerAuthStatus,

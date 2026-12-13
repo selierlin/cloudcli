@@ -72,6 +72,13 @@ const providerCards = [
     iconContainerClassName: 'bg-sky-100 dark:bg-sky-800',
     loginButtonClassName: 'bg-sky-700 hover:bg-sky-800 dark:bg-sky-700 dark:hover:bg-sky-600',
   },
+  {
+    provider: 'traecli' as const,
+    title: 'TRAE CLI',
+    connectedClassName: 'bg-violet-100 dark:bg-violet-800/50 border-violet-300 dark:border-violet-600',
+    iconContainerClassName: 'bg-violet-100 dark:bg-violet-800',
+    loginButtonClassName: 'bg-violet-700 hover:bg-violet-800 dark:bg-violet-700 dark:hover:bg-violet-600',
+  },
 ];
 
 /** Rendered by Onboarding as its second step, listing every CLI provider the user can log into. */

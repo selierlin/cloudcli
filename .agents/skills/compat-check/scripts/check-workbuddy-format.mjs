@@ -9,9 +9,9 @@
  * <user_query> 提取失效 / 事件字段改名等）。
  *
  * 用法：
- *   node check-workbuddy-format.mjs                  # 自动找最新会话
- *   node check-workbuddy-format.mjs <jsonl路径>       # 检查指定会话
- *   node check-workbuddy-format.mjs --all            # 最近 5 个会话
+ *   node .agents/skills/compat-check/scripts/check-workbuddy-format.mjs                  # 自动找最新会话
+ *   node .agents/skills/compat-check/scripts/check-workbuddy-format.mjs <jsonl路径>       # 检查指定会话
+ *   node .agents/skills/compat-check/scripts/check-workbuddy-format.mjs --all            # 最近 5 个会话
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -332,7 +332,7 @@ const explicitPath = args.find((a) => !a.startsWith('--') && a.endsWith('.jsonl'
   if (files.length === 0) {
     console.log('未找到任何 WorkBuddy transcript 会话文件。');
     console.log('请先使用 WorkBuddy / CodeBuddy 进行一个会话，或指定路径：');
-    console.log('  node check-workbuddy-format.mjs <transcript.jsonl>');
+    console.log('  node .agents/skills/compat-check/scripts/check-workbuddy-format.mjs <transcript.jsonl>');
     process.exit(1);
   }
 

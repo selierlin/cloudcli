@@ -29,6 +29,7 @@ const EXPECTED_COLUMNS = [
   'enabled_zcode',
   'enabled_omp',
   'enabled_openclaw',
+  'enabled_traecli',
   'created_at',
   'updated_at',
 ];
@@ -44,6 +45,7 @@ const allDisabled = {
   zcode: false,
   omp: false,
   openclaw: false,
+  traecli: false,
 };
 
 const withDatabase = async (

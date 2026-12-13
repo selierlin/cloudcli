@@ -58,6 +58,7 @@ function createDependencies(
     queryZcode: unexpectedProviderCall as AgentDependencies['queryZcode'],
     queryOmp: unexpectedProviderCall as AgentDependencies['queryOmp'],
     queryOpenclaw: unexpectedProviderCall as AgentDependencies['queryOpenclaw'],
+    queryTraecli: unexpectedProviderCall as AgentDependencies['queryTraecli'],
     GithubClient: class {} as unknown as AgentDependencies['GithubClient'],
     audit: { record: () => undefined },
     ...overrides,
@@ -780,11 +781,36 @@ test('Agent route maps permissionMode per provider and rejects modes a provider 
   assert.deepEqual(codexModes, ['acceptEdits']);
 });
 
+test('Agent route runs TRAE CLI with auto permissions so an unattended run never waits on approvals', async () => {
+  const traecliModes: (string | undefined)[] = [];
+  const dependencies = createDependencies({
+    fileSystem: { access: async () => undefined } as unknown as AgentDependencies['fileSystem'],
+    models: { getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'm' }) } as unknown as AgentDependencies['models'],
+    queryTraecli: (async (_prompt: string, options: { permissionMode?: string }) => {
+      traecliModes.push(options.permissionMode);
+    }) as unknown as AgentDependencies['queryTraecli'],
+  });
+  await withAgentServer(dependencies, async (baseUrl) => {
+    const post = (body: Record<string, unknown>) => fetch(`${baseUrl}/api/agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ projectPath: '/home/test/project', message: 'Run', stream: false, ...body }),
+    });
+    assert.equal((await post({ provider: 'traecli' })).status, 200);
+    assert.equal((await post({ provider: 'traecli', permissionMode: 'default' })).status, 200);
+    // `bypassPermissions` is not a TRAE CLI mode: it would be mapped to
+    // `default` and leave the run waiting on an approval nobody can give.
+    assert.equal((await post({ provider: 'traecli', permissionMode: 'bypassPermissions' })).status, 400);
+  });
+  assert.deepEqual(traecliModes, ['auto', 'default']);
+});
+
 test('Agent capabilities list the permission modes per provider behind the same API key check', async () => {
   await withAgentServer(createDependencies(), async (baseUrl) => {
     const body = await (await fetch(`${baseUrl}/api/agent/capabilities`)).json() as { permissionModes: Record<string, string[]> };
     assert.deepEqual(body.permissionModes.cursor, ['bypassPermissions']);
     assert.deepEqual(body.permissionModes.codex, ['bypassPermissions', 'acceptEdits']);
+    assert.deepEqual(body.permissionModes.traecli, ['auto', 'default']);
     assert.ok(body.permissionModes.claude.includes('acceptEdits'));
   });
   await withAgentServer(createDependencies({ platformMode: false }), async (baseUrl) => {

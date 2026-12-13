@@ -60,6 +60,7 @@ const PROVIDER_NAMES: Record<SkillsProvider, string> = {
   zcode: 'ZCode',
   omp: 'OMP',
   openclaw: 'OpenClaw',
+  traecli: 'TRAE CLI',
 };
 
 const PROVIDER_SKILL_PATHS: Record<Exclude<SkillsProvider, 'opencode'>, string> = {
@@ -72,6 +73,7 @@ const PROVIDER_SKILL_PATHS: Record<Exclude<SkillsProvider, 'opencode'>, string> 
   zcode: '~/.zcode/skills/<skill-name>/SKILL.md',
   omp: '~/.omp/agent/skills/<skill-name>/SKILL.md',
   openclaw: '~/.openclaw/skills/<skill-name>/SKILL.md',
+  traecli: '~/.trae/skills/<skill-name>/SKILL.md',
 };
 
 const SCOPE_BADGE_CLASSES: Record<SkillsScope, string> = {

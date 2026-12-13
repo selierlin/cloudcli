@@ -56,7 +56,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 const ALL_PROVIDERS: McpProvider[] = [
-  'claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw',
+  'claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw', 'traecli',
 ];
 
 /** Builds a catalog entry with every harness switch off unless named. */
@@ -97,9 +97,9 @@ function respondToggle(updated: McpCatalogEntry, outcomes: McpCatalogProjectionO
   });
 }
 
-async function renderMatrix() {
+async function renderMatrix(installedProviders?: ReadonlySet<McpProvider> | null) {
   const { default: McpMatrix } = await import('@/modules/mcp/McpMatrix');
-  const { container } = render(<McpMatrix />);
+  const { container } = render(<McpMatrix installedProviders={installedProviders} />);
 
   await waitFor(() => {
     assert.ok(!container.textContent?.includes('mcpMatrix.loading'), 'matrix should finish loading');
@@ -164,6 +164,18 @@ test('renders one column per harness that has a user scope', async () => {
   assert.ok(!body.includes('OpenClaw'), 'OpenClaw should not have a column');
 });
 
+test('hides the columns of harnesses that are not installed', async () => {
+  const container = await renderMatrix(new Set<McpProvider>(['claude', 'codex']));
+  const body = Array.from(container.querySelectorAll('thead th'))
+    .map((th) => th.textContent ?? '')
+    .join('|');
+
+  assert.ok(body.includes('Claude'));
+  assert.ok(body.includes('Codex'));
+  assert.ok(!body.includes('ZCode'), 'an uninstalled harness should have no column');
+  assert.ok(!body.includes('Pi'), 'an uninstalled harness should have no column');
+});
+
 test('reads the catalog from the api', async () => {
   await renderMatrix();
   assert.equal(mocks.mcpCatalog.mock.calls.length, 1);
@@ -183,7 +195,7 @@ test('shows on/off cells for every harness that accepts a stdio entry', async ()
 
   assert.deepEqual(labelsInState(row, 'on'), ['mcpMatrix.cell.on:{"name":"notion","provider":"Claude"}']);
   // Every other harness has a user scope and speaks stdio, DSH included.
-  assert.equal(labelsInState(row, 'off').length, 7);
+  assert.equal(labelsInState(row, 'off').length, 8);
   assert.equal(labelsInState(row, 'disabled').length, 0);
 });
 
@@ -192,9 +204,9 @@ test('disables the harnesses that cannot speak sse', async () => {
   const row = rowFor(container, 'sentry');
   const disabledLabels = labelsInState(row, 'disabled');
 
-  // cursor, codex, opencode, pi and dsh do not accept sse.
-  assert.equal(disabledLabels.length, 5);
-  for (const name of ['Cursor', 'Codex', 'OpenCode', 'Pi', 'DeepSeek']) {
+  // cursor, codex, opencode, pi, dsh and traecli do not accept sse.
+  assert.equal(disabledLabels.length, 6);
+  for (const name of ['Cursor', 'Codex', 'OpenCode', 'Pi', 'DeepSeek', 'TRAE CLI']) {
     const label = disabledLabels.find((candidate) => candidate.includes(name));
     assert.ok(label, `expected a disabled ${name} cell`);
     assert.match(label, /mcpMatrix\.disabled\.transport/);
@@ -553,7 +565,7 @@ test('enables every harness a row can reach, leaving the refused and already-on 
   // notion is already on for claude, so only the other harnesses are written.
   selectMenuItem(container, 'mcpMatrix.row.menuLabel:{"name":"notion"}', 'mcpMatrix.row.enableAll');
 
-  await waitFor(() => assert.equal(mocks.mcpCatalogToggle.mock.calls.length, 7));
+  await waitFor(() => assert.equal(mocks.mcpCatalogToggle.mock.calls.length, 8));
   assert.deepEqual(toggleCalls(), [
     ['1', 'cursor', true],
     ['1', 'codex', true],
@@ -562,6 +574,7 @@ test('enables every harness a row can reach, leaving the refused and already-on 
     ['1', 'workbuddy', true],
     ['1', 'pi', true],
     ['1', 'zcode', true],
+    ['1', 'traecli', true],
   ]);
 });
 
@@ -1112,7 +1125,7 @@ test('locks a cloudcli-managed entry to only its per-harness switches', async ()
 
   // The per-harness cell is still switchable.
   assert.equal(cellFor(row, 'Claude').getAttribute('data-state'), 'on');
-  assert.equal(labelsInState(row, 'off').length, 7);
+  assert.equal(labelsInState(row, 'off').length, 8);
 
   // The row menu keeps the batch switches but drops delete.
   fireEvent.click(buttonFor(container, 'mcpMatrix.row.menuLabel:{"name":"cloudcli-browser"}'));

@@ -1,10 +1,6 @@
----
-name: pi-compat-check
-description: 检查 Pi CLI（pi.dev / @earendil-works/pi-coding-agent）升级后，CloudCLI 的会话解析器是否仍与实际写入的 JSONL transcript 格式一致。解析最新会话并与项目读取逻辑比对，识别会错误渲染、丢失分支或静默丢失消息的新结构。用于 Pi 升级、历史消息缺失/空白、树形 parentId 回溯断裂、compaction 语义变化，或兼容性复核；不用于新增 AI Provider（见 providers/README.md）或 CodeX、Claude、WorkBuddy 格式问题。
-disable-model-invocation: true
----
-
 # Pi transcript 格式兼容性检查
+
+> 统一入口与通用流程见 `../SKILL.md`；本文件只记录 pi 的格式基线、项目读取位置与适配指引。
 
 cloudcli 只**读取** Pi CLI（`pi`，npm 包 `@earendil-works/pi-coding-agent`）写下的历史会话
 transcript（`~/.pi/agent/sessions/<encoded-cwd>/<ISO时间戳>_<uuid>.jsonl`），从不写入。Pi 引擎升级
@@ -133,13 +129,13 @@ provider 丢弃 Anthropic thinking 时标红）、`thoughtSignature?` + `namespa
 
 ## Workflow
 
-1. 确认本次针对 Pi（CodeX 用 `codex-compat-check`，Claude 用 `claude-compat-check`，WorkBuddy 用 `workbuddy-compat-check`，DSH 用 `dsh-compat-check`）。
+1. 先确认真实样本可用（脚本默认取最新会话；没有样本不代表兼容）。
 2. 运行检查脚本（在仓库根目录）：
 
 ```bash title=运行-pi-格式检查
-node .claude/skills/pi-compat-check/check-pi-format.mjs          # 最新会话
-node .claude/skills/pi-compat-check/check-pi-format.mjs --all    # 最近 5 个
-node .claude/skills/pi-compat-check/check-pi-format.mjs <路径>    # 指定会话
+node .agents/skills/compat-check/scripts/check-pi-format.mjs          # 最新会话
+node .agents/skills/compat-check/scripts/check-pi-format.mjs --all    # 最近 5 个
+node .agents/skills/compat-check/scripts/check-pi-format.mjs <路径>    # 指定会话
 ```
 
 3. 解读报告：
@@ -154,7 +150,7 @@ node .claude/skills/pi-compat-check/check-pi-format.mjs <路径>    # 指定会�
    - `已评估` / `已适配` → 已知无影响，忽略。
    - 空文件 / 坏行 → readTranscript 本就不读这些行，跳过后续对照。
 4. 若发现真实变化：按「适配指引」改 `normalizePiAgentMessage` / `readTranscript` / 同步器，加单测验证。
-5. 把新确认的类型更新进本 SKILL.md 的「格式基线」，并同步脚本的 KNOWN_* 常量。
+5. 把新确认的类型更新进本文件 的「格式基线」，并同步脚本的 KNOWN_* 常量。
 
 ## 适配指引（参考现有读取模式）
 

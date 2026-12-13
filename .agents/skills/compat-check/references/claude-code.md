@@ -1,10 +1,6 @@
----
-name: claude-compat-check
-description: 检查 Claude Code 升级后，CloudCLI 的会话解析器是否仍与实际写入的 JSONL 格式一致。解析最新会话并与项目的 normalizeMessage 基线比对，识别会错误渲染或丢失的新结构。用于 Claude 升级、Claude 会话消息缺失/空白、出现未知原始文本气泡或兼容性复核；不用于新增 AI Provider（见 providers/README.md）或 CodeX、WorkBuddy 格式问题。
-disable-model-invocation: true
----
-
 # Claude Code 会话格式兼容性检查
+
+> 统一入口与通用流程见 `../SKILL.md`；本文件只记录 claude 的格式基线、项目读取位置与适配指引。
 
 cloudcli 只**读取** Claude Code 写下的历史会话文件（`~/.claude/projects/<encoded-cwd>/<session-id>.jsonl`），
 从不写入。Claude Code 升级可能改变 transcript 的 JSONL 结构 —— 项目解析器不认识新结构时，消息会
@@ -47,6 +43,8 @@ cloudcli 只**读取** Claude Code 写下的历史会话文件（`~/.claude/proj
 | `summary` | 搜索服务取摘要（含 `leafUuid`/`parentUuid` 关联） |
 | `content_block_delta` / `content_block_stop` | 实时流式事件（非历史） |
 | `mode` / `permission-mode` / `system` / `attachment` / `file-history-snapshot` / `file-history-delta` / `queue-operation` / `atis-latch` / `agent-name` / `cost-state` / `started` / `result` | 无 `message.role`，normalize 返回空，不展示（已确认无影响）。`system` 带 `subtype: "compact_boundary"`（`content: "Conversation compacted"` + `compactMetadata`）是自动压缩摘要边界，resume 用，项目不读不展示 |
+| `api-request` / `api-request-shape` / `tools-used` | API 请求诊断 / 请求结构哈希 / 工具清单，元数据，无 `message.role`，不展示 |
+| `api-request-blob` | 请求体快照，带 `message.role`，但 `isClaudeNonTurnMessageRow` 按 `type !== 'user'/'assistant'` 在读取前就过滤掉了（2026-12-13 评估，已确认无影响） |
 
 **content block 类型**（`message.content` 数组元素的 `type`）：`text` / `tool_use` / `tool_result` /
 `thinking` / `image`（image 是 user 附件 base64，`part.source.type === 'base64'`）。
@@ -90,13 +88,13 @@ cloudcli 只**读取** Claude Code 写下的历史会话文件（`~/.claude/proj
 
 ## Workflow
 
-1. 确认本次针对 Claude Code（CodeX 用 `codex-compat-check`，其他 provider 不用本 skill）。
+1. 先确认真实样本可用（脚本默认取最新会话；没有样本不代表兼容）。
 2. 运行检查脚本（在仓库根目录）：
 
 ```bash
-node .claude/skills/claude-compat-check/check-claude-format.mjs          # 最新会话
-node .claude/skills/claude-compat-check/check-claude-format.mjs --all    # 最近 5 个
-node .claude/skills/claude-compat-check/check-claude-format.mjs <路径>    # 指定会话
+node .agents/skills/compat-check/scripts/check-claude-format.mjs          # 最新会话
+node .agents/skills/compat-check/scripts/check-claude-format.mjs --all    # 最近 5 个
+node .agents/skills/compat-check/scripts/check-claude-format.mjs <路径>    # 指定会话
 ```
 
 3. 解读报告：
@@ -105,7 +103,7 @@ node .claude/skills/claude-compat-check/check-claude-format.mjs <路径>    # �
    - `潜在未过滤注入内容` 🆕 → isInternalContent 前缀覆盖不到的 `<...>` 注入。
    - `已评估` / `已适配` → 已知无影响，忽略。
 4. 若发现真实变化：按「适配指引」改 `normalizeMessage` / 前缀列表 / 前端渲染，加单测验证。
-5. 把新确认的类型更新进本 SKILL.md 的「格式基线」，并同步脚本的 KNOWN_* 常量。
+5. 把新确认的类型更新进本文件 的「格式基线」，并同步脚本的 KNOWN_* 常量。
 
 ## 适配指引（参考 normalizeMessage 现有模式）
 

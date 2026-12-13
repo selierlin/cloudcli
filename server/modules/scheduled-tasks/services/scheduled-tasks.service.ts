@@ -33,7 +33,7 @@ export const DEFAULT_SCHEDULED_TASK_PROJECT_PATH = path.join(homedir(), '.cloudc
 
 /** Keep in sync with `LLMProvider`; the list exists so a typo is a 400, not a failed run later. */
 const SUPPORTED_PROVIDERS = new Set<LLMProvider>([
-  'claude', 'codex', 'cursor', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw',
+  'claude', 'codex', 'cursor', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw', 'traecli',
 ]);
 
 export type ScheduledTask = {

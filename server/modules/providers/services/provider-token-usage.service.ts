@@ -19,6 +19,7 @@ import {
   type OpenclawTranscriptEventRow,
 } from '@/modules/providers/list/openclaw/openclaw-sessions.provider.js';
 import { getZcodeDatabasePath } from '@/modules/providers/list/zcode/zcode-models.provider.js';
+import { readTraecliThread } from '@/modules/providers/list/traecli/traecli-models.provider.js';
 
 type SessionRow = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
 
@@ -849,6 +850,26 @@ export function createProviderTokenUsageService(
         // id, so a missing/mis-shaped store simply reports empty usage rather
         // than throwing (sessions can predate an install move).
         return readOpenclawTokenUsage(providerSessionId);
+      }
+
+      if (session.provider === 'traecli') {
+        // A thread's rollout carries the same `token_count` envelope Codex
+        // uses; the indexed path is preferred, with the threads store as the
+        // fallback for a session whose first scan has not landed yet.
+        const rolloutPath = session.jsonl_path && dependencies.fileExists(session.jsonl_path)
+          ? session.jsonl_path
+          : readTraecliThread(providerSessionId)?.rolloutPath;
+        if (!rolloutPath || !dependencies.fileExists(rolloutPath)) {
+          return emptyCodexTokenUsage();
+        }
+
+        const tail = await dependencies.readTextFileTail(rolloutPath, TOKEN_USAGE_TAIL_BYTES);
+        const tailUsage = findCodexTokenUsage(tail.content);
+        if (tailUsage || tail.isComplete) {
+          return tailUsage ?? emptyCodexTokenUsage();
+        }
+        return findCodexTokenUsage(await dependencies.readTextFile(rolloutPath))
+          ?? emptyCodexTokenUsage();
       }
 
       if (session.provider === 'codex') {

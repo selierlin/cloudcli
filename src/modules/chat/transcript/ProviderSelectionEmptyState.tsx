@@ -43,6 +43,7 @@ const PROVIDER_META: { id: LLMProvider; name: string }[] = [
   { id: "zcode", name: "ZCode" },
   { id: "omp", name: "OMP" },
   { id: "openclaw", name: "OpenClaw" },
+  { id: "traecli", name: "TRAE CLI" },
 ];
 
 const MOD_KEY =
@@ -116,6 +117,7 @@ function getProviderDisplayName(p: LLMProvider) {
   if (p === "zcode") return "ZCode";
   if (p === "omp") return "OMP";
   if (p === "openclaw") return "OpenClaw";
+  if (p === "traecli") return "TRAE CLI";
   return "Claude";
 }
 
@@ -573,6 +575,10 @@ export default function ProviderSelectionEmptyState({
                 openclaw: t("providerSelection.readyPrompt.openclaw", {
                   model: currentModelLabel,
                   defaultValue: "Ready with OpenClaw {{model}}",
+                }),
+                traecli: t("providerSelection.readyPrompt.traecli", {
+                  model: currentModelLabel,
+                  defaultValue: "Ready with TRAE CLI {{model}}",
                 }),
               }[provider]
             }

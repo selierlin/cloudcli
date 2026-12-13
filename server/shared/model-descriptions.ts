@@ -204,6 +204,7 @@ export const MODEL_CHANNELS: Record<string, string> = {
   openrouter: 'OpenRouter',
   opencode: 'OpenCode Zen',
   'opencode-go': 'OpenCode Go',
+  trae: 'TRAE',
   'volcano-ark': 'Volcano Ark',
   workbuddy: 'WorkBuddy',
 };

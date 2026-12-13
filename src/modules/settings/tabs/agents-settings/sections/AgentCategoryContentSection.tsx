@@ -1,4 +1,4 @@
-import type { AgentCategory, AgentContextByProvider, AgentProvider, AgentSettingsProject, ClaudePermissionsState, CodexPermissionMode, CursorPermissionsState, DshPermissionMode, LLMProvider, McpProject, OpenCodePermissionMode, OpenclawPermissionMode, OmpPermissionMode, PermissionMode, PiPermissionMode, SkillsProject, WorkbuddyPermissionMode, ZcodePermissionMode } from '@/shared/types';
+import type { AgentCategory, AgentContextByProvider, AgentProvider, AgentSettingsProject, ClaudePermissionsState, CodexPermissionMode, CursorPermissionsState, DshPermissionMode, LLMProvider, McpProject, OpenCodePermissionMode, OpenclawPermissionMode, OmpPermissionMode, PermissionMode, PiPermissionMode, SkillsProject, TraecliPermissionMode, WorkbuddyPermissionMode, ZcodePermissionMode } from '@/shared/types';
 import { McpServers } from '@/modules/mcp';
 import { ProviderSkills } from '@/modules/skills';
 import AccountContent from '@/modules/settings/tabs/agents-settings/sections/content/AccountContent';
@@ -31,6 +31,8 @@ type AgentCategoryContentSectionProps = {
   onOmpPermissionModeChange: (value: OmpPermissionMode) => void;
   openclawPermissionMode: OpenclawPermissionMode;
   onOpenclawPermissionModeChange: (value: OpenclawPermissionMode) => void;
+  traecliPermissionMode: TraecliPermissionMode;
+  onTraecliPermissionModeChange: (value: TraecliPermissionMode) => void;
   opencodePermissionMode: OpenCodePermissionMode;
   onOpenCodePermissionModeChange: (value: OpenCodePermissionMode) => void;
   projects: AgentSettingsProject[];
@@ -61,6 +63,8 @@ export default function AgentCategoryContentSection({
   onOmpPermissionModeChange,
   openclawPermissionMode,
   onOpenclawPermissionModeChange,
+  traecliPermissionMode,
+  onTraecliPermissionModeChange,
   opencodePermissionMode,
   onOpenCodePermissionModeChange,
   projects,
@@ -77,6 +81,7 @@ export default function AgentCategoryContentSection({
     dsh: dshPermissionMode,
     omp: ompPermissionMode,
     openclaw: openclawPermissionMode,
+    traecli: traecliPermissionMode,
     opencode: opencodePermissionMode,
   };
 
@@ -88,6 +93,7 @@ export default function AgentCategoryContentSection({
     dsh: (mode) => onDshPermissionModeChange(mode as DshPermissionMode),
     omp: (mode) => onOmpPermissionModeChange(mode as OmpPermissionMode),
     openclaw: (mode) => onOpenclawPermissionModeChange(mode as OpenclawPermissionMode),
+    traecli: (mode) => onTraecliPermissionModeChange(mode as TraecliPermissionMode),
     opencode: (mode) => onOpenCodePermissionModeChange(mode as OpenCodePermissionMode),
   };
 

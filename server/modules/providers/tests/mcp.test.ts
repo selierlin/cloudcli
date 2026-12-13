@@ -265,6 +265,145 @@ test('providerMcpService handles codex MCP TOML config and capability validation
 });
 
 /**
+ * TRAE CLI is Codex-derived and keeps its MCP servers in
+ * `~/.trae/traecli.toml`; only the user scope and stdio/streamable-HTTP
+ * transports are supported. Fields the CLI owns on an entry must survive an
+ * edit made through CloudCLI.
+ */
+test('providerMcpService handles traecli MCP TOML config and capability validation', { concurrency: false }, async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-mcp-traecli-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await fs.mkdir(path.join(tempRoot, '.trae'), { recursive: true });
+  await fs.mkdir(workspacePath, { recursive: true });
+  const previousTraeHome = process.env.TRAE_HOME;
+  delete process.env.TRAE_HOME;
+
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  try {
+    const configPath = path.join(tempRoot, '.trae', 'traecli.toml');
+    // TRAE CLI's own tuning fields must not be dropped by an edit here.
+    await fs.writeFile(
+      configPath,
+      [
+        '[mcp_servers.trae-native]',
+        'command = "node"',
+        'args = ["native.js"]',
+        'tool_timeout_sec = 120',
+        '',
+        '[model]',
+        'name = "DeepSeek-V4.1-Flash"',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    await providerMcpService.upsertProviderMcpServer('traecli', {
+      name: 'trae-user-stdio',
+      scope: 'user',
+      transport: 'stdio',
+      command: 'python',
+      args: ['server.py'],
+      env: { API_KEY: 'x' },
+      envVars: ['API_KEY'],
+      cwd: '/tmp',
+    });
+
+    await providerMcpService.upsertProviderMcpServer('traecli', {
+      name: 'trae-user-http',
+      scope: 'user',
+      transport: 'http',
+      url: 'https://trae.example.com/mcp',
+      headers: { 'X-Custom-Header': 'value' },
+      envHttpHeaders: { 'X-API-Key': 'MY_API_KEY_ENV' },
+      bearerTokenEnvVar: 'MY_API_TOKEN',
+    });
+
+    const config = TOML.parse(await fs.readFile(configPath, 'utf8')) as Record<string, unknown>;
+    const servers = config.mcp_servers as Record<string, Record<string, unknown>>;
+    assert.equal(servers['trae-user-stdio']?.command, 'python');
+    assert.deepEqual(servers['trae-user-stdio']?.env_vars, ['API_KEY']);
+    assert.equal(servers['trae-user-stdio']?.cwd, '/tmp');
+    assert.equal(servers['trae-user-http']?.url, 'https://trae.example.com/mcp');
+    assert.equal(servers['trae-user-http']?.bearer_token_env_var, 'MY_API_TOKEN');
+    // Unrelated top-level settings survive the write.
+    assert.equal((config.model as Record<string, unknown>)?.name, 'DeepSeek-V4.1-Flash');
+
+    const grouped = await providerMcpService.listProviderMcpServers('traecli', { workspacePath });
+    const stdio = grouped.user.find((server) => server.name === 'trae-user-stdio');
+    const http = grouped.user.find((server) => server.name === 'trae-user-http');
+    assert.equal(stdio?.env?.API_KEY, '<redacted>');
+    assert.equal(http?.headers?.['X-Custom-Header'], '<redacted>');
+    assert.equal(http?.envHttpHeaders?.['X-API-Key'], '<redacted>');
+    assert.deepEqual(grouped.project, []);
+
+    // Editing with the response's redaction markers keeps the stored secret and
+    // leaves TRAE CLI's own `tool_timeout_sec` on the untouched entry intact.
+    await providerMcpService.upsertProviderMcpServer('traecli', {
+      name: 'trae-user-stdio',
+      scope: 'user',
+      transport: 'stdio',
+      command: 'python3',
+      args: ['server.py'],
+      env: { API_KEY: '<redacted>' },
+      envVars: ['API_KEY'],
+      cwd: '/tmp',
+    });
+
+    const updated = TOML.parse(await fs.readFile(configPath, 'utf8')) as Record<string, unknown>;
+    const updatedServers = updated.mcp_servers as Record<string, Record<string, unknown>>;
+    assert.equal((updatedServers['trae-user-stdio']?.env as Record<string, string>).API_KEY, 'x');
+    assert.equal(updatedServers['trae-native']?.tool_timeout_sec, 120);
+    assert.equal((await fs.stat(configPath)).mode & 0o777, 0o600);
+
+    await assert.rejects(
+      providerMcpService.upsertProviderMcpServer('traecli', {
+        name: 'trae-project',
+        scope: 'project',
+        transport: 'stdio',
+        command: 'node',
+        workspacePath,
+      }),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.code === 'MCP_SCOPE_NOT_SUPPORTED' &&
+        error.statusCode === 400,
+    );
+
+    await assert.rejects(
+      providerMcpService.upsertProviderMcpServer('traecli', {
+        name: 'trae-sse',
+        scope: 'user',
+        transport: 'sse',
+        url: 'https://example.com/sse',
+      }),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.code === 'MCP_TRANSPORT_NOT_SUPPORTED' &&
+        error.statusCode === 400,
+    );
+
+    const removed = await providerMcpService.removeProviderMcpServer('traecli', {
+      name: 'trae-user-http',
+      scope: 'user',
+    });
+    assert.equal(removed.removed, true);
+    const afterRemove = TOML.parse(await fs.readFile(configPath, 'utf8')) as Record<string, unknown>;
+    assert.equal(
+      Object.hasOwn(afterRemove.mcp_servers as Record<string, unknown>, 'trae-user-http'),
+      false,
+    );
+  } finally {
+    restoreHomeDir();
+    if (previousTraeHome === undefined) {
+      delete process.env.TRAE_HOME;
+    } else {
+      process.env.TRAE_HOME = previousTraeHome;
+    }
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+/**
  * This test covers OpenCode MCP support for user/project config files, JSONC-compatible
  * reads, and validation for unsupported scope/transport combinations.
  */
@@ -456,10 +595,10 @@ test('providerMcpService global adder writes to every provider and degrades per 
       workspacePath,
     });
 
-    assert.equal(globalResult.length, 10);
-    // DSH has no project scope, Pi has none either, and OMP's and OpenClaw's
-    // MCP servers are harness-managed; WorkBuddy and ZCode persist their native
-    // MCP config and therefore participate in the global add operation.
+    assert.equal(globalResult.length, 11);
+    // DSH, Pi, and TRAE CLI have no project scope, and OMP's and OpenClaw's MCP
+    // servers are harness-managed; WorkBuddy and ZCode persist their native MCP
+    // config and therefore participate in the global add operation.
     const dshEntry = globalResult.find((entry) => entry.provider === 'dsh');
     assert.equal(dshEntry?.created, false);
     const piEntry = globalResult.find((entry) => entry.provider === 'pi');
@@ -468,13 +607,16 @@ test('providerMcpService global adder writes to every provider and degrades per 
     assert.equal(ompEntry?.created, false);
     const openclawEntry = globalResult.find((entry) => entry.provider === 'openclaw');
     assert.equal(openclawEntry?.created, false);
+    const traecliEntry = globalResult.find((entry) => entry.provider === 'traecli');
+    assert.equal(traecliEntry?.created, false);
     assert.ok(
       globalResult
         .filter((entry) =>
           entry.provider !== 'dsh'
           && entry.provider !== 'pi'
           && entry.provider !== 'omp'
-          && entry.provider !== 'openclaw')
+          && entry.provider !== 'openclaw'
+          && entry.provider !== 'traecli')
         .every((entry) => entry.created === true),
     );
 
@@ -507,7 +649,7 @@ test('providerMcpService global adder writes to every provider and degrades per 
       workspacePath,
     });
 
-    assert.equal(sseResult.length, 10);
+    assert.equal(sseResult.length, 11);
     assert.deepEqual(
       sseResult.filter((entry) => entry.created).map((entry) => entry.provider).sort(),
       ['claude', 'workbuddy', 'zcode'],
@@ -533,7 +675,7 @@ test('providerMcpService global adder writes to every provider and degrades per 
       workspacePath,
     });
 
-    assert.equal(localResult.length, 10);
+    assert.equal(localResult.length, 11);
     assert.deepEqual(
       localResult.filter((entry) => entry.created).map((entry) => entry.provider).sort(),
       ['claude', 'workbuddy'],

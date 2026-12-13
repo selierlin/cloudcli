@@ -69,7 +69,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 const PROVIDERS: AgentProvider[] = [
-  'claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw',
+  'claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw', 'traecli',
 ];
 
 /** A context map covering every provider, so the section can index it directly. */
@@ -119,6 +119,8 @@ async function renderAccountCategory(agent: AgentProvider) {
       onOmpPermissionModeChange={() => {}}
       openclawPermissionMode="default"
       onOpenclawPermissionModeChange={() => {}}
+      traecliPermissionMode="default"
+      onTraecliPermissionModeChange={() => {}}
       opencodePermissionMode="default"
       onOpenCodePermissionModeChange={() => {}}
       projects={[]}

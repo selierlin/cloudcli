@@ -13,6 +13,7 @@ import {
 import { getOmpSessionsRoot } from '@/modules/providers/list/omp/omp-models.provider.js';
 import { getOpenclawAgentsDir, getOpenclawHomeDir } from '@/modules/providers/list/openclaw/openclaw-models.provider.js';
 import { getPiSessionsRoot } from '@/modules/providers/list/pi/pi-models.provider.js';
+import { getTraeCliDir, getTraeHomeDir } from '@/modules/providers/list/traecli/traecli-models.provider.js';
 import { getWorkbuddySessionRoots } from '@/modules/providers/list/workbuddy/workbuddy-storage.provider.js';
 import { getZcodeHomeDir } from '@/modules/providers/list/zcode/zcode-models.provider.js';
 import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
@@ -70,6 +71,12 @@ function getProviderWatchPaths(): Array<{ provider: LLMProvider; rootPath: strin
       // writes that update `openclaw-agent.sqlite`.
       rootPath: getOpenclawAgentsDir(),
     },
+    {
+      provider: 'traecli',
+      // TRAE CLI keeps the thread index in `cli/state_*.sqlite` and each
+      // thread's rollout beside it, so the `cli` directory catches both.
+      rootPath: getTraeCliDir(),
+    },
   ];
 }
 
@@ -95,6 +102,11 @@ function isProviderEnginePresent(provider: LLMProvider, rootPath: string): boole
     // OpenClaw's state root is created by its own install; without it there is
     // nothing to watch and the watcher must not create a phantom ~/.openclaw.
     return existsSync(getOpenclawHomeDir());
+  }
+  if (provider === 'traecli') {
+    // TRAE CLI creates `~/.trae` on first run; without it the watcher must not
+    // create a phantom tree.
+    return existsSync(getTraeHomeDir());
   }
   // The remaining providers store transcripts under home-dir config folders
   // owned by the engine; watching an empty-but-created folder is harmless and
@@ -200,6 +212,17 @@ function isWatcherTargetFile(provider: LLMProvider, filePath: string): boolean {
 
   if (provider === 'openclaw') {
     return path.basename(filePath) === 'openclaw-agent.sqlite';
+  }
+
+  if (provider === 'traecli') {
+    // The thread index and every rollout both move the transcript; the
+    // synchronizer maps a rollout to its thread and a store change to the
+    // threads touched recently. The store runs in WAL mode, so a row written
+    // while the CLI is open shows up in `-wal` first — accept its sidecar
+    // files too, or a new thread would stay invisible until the next
+    // checkpoint.
+    return /^state_\d+\.sqlite(?:-(?:wal|shm))?$/.test(path.basename(filePath))
+      || filePath.endsWith('.jsonl');
   }
 
   return filePath.endsWith('.jsonl');

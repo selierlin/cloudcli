@@ -45,7 +45,7 @@ const providerModelsService = dependencies.models;
 const process = dependencies.runtime;
 const router = express.Router();
 
-const MODEL_PROVIDERS = ["claude", "cursor", "codex", "opencode", "dsh", "workbuddy", "pi", "zcode", "omp", "openclaw"];
+const MODEL_PROVIDERS = ["claude", "cursor", "codex", "opencode", "dsh", "workbuddy", "pi", "zcode", "omp", "openclaw", "traecli"];
 
 const MODEL_PROVIDER_LABELS = {
   claude: "Claude",
@@ -58,6 +58,7 @@ const MODEL_PROVIDER_LABELS = {
   zcode: "ZCode",
   omp: "OMP",
   openclaw: "OpenClaw",
+  traecli: "TRAE CLI",
 };
 
 const readModelProvider = (value) => {

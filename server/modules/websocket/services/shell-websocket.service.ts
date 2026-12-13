@@ -6,7 +6,7 @@ import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
 import { parseIncomingJsonObject, stripAnsiSequences } from '@/shared/utils.js';
-import { getOpenclawCommand, getPiCommand, getWorkbuddyCommand, getZcodeCommand } from '@/modules/providers/index.js';
+import { getOpenclawCommand, getPiCommand, getTraecliCommand, getWorkbuddyCommand, getZcodeCommand } from '@/modules/providers/index.js';
 
 type ShellIncomingMessage = {
   type?: string;
@@ -357,6 +357,20 @@ function buildShellCommand(
       return `${openclawBin} tui --session "${resumeSessionId}" || ${openclawBin} tui`;
     }
     return initialCommand || `${openclawBin} tui`;
+  }
+
+  if (provider === 'traecli') {
+    // `traecli resume <thread-id>` opens the TUI on the provider-native thread
+    // id the app stores. The absolute binary is resolved so the PTY's bash
+    // does not need it on its own PATH.
+    const traecliBin = getTraecliCommand();
+    if (resumeSessionId) {
+      if (os.platform() === 'win32') {
+        return `${traecliBin} resume "${resumeSessionId}"; if ($LASTEXITCODE -ne 0) { ${traecliBin} }`;
+      }
+      return `${traecliBin} resume "${resumeSessionId}" || ${traecliBin}`;
+    }
+    return initialCommand || traecliBin;
   }
 
   // Launching with the flag is what unlocks "bypass permissions" in the CLI's
@@ -741,6 +755,8 @@ export function handleShellConnection(
                           ? 'ZCode'
                       : provider === 'openclaw'
                           ? 'OpenClaw'
+                      : provider === 'traecli'
+                          ? 'TRAE CLI'
                     : 'Claude';
           welcomeMsg = hasSession && resumeSessionId
             ? `\x1b[36mResuming ${providerName} session ${resumeSessionId} in: ${projectPath}\x1b[0m\r\n`

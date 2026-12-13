@@ -6,6 +6,7 @@ import { OpenCodeProvider } from '@/modules/providers/list/opencode/opencode.pro
 import { OmpProvider } from '@/modules/providers/list/omp/omp.provider.js';
 import { OpenclawProvider } from '@/modules/providers/list/openclaw/openclaw.provider.js';
 import { PiProvider } from '@/modules/providers/list/pi/pi.provider.js';
+import { TraecliProvider } from '@/modules/providers/list/traecli/traecli.provider.js';
 import { WorkbuddyProvider } from '@/modules/providers/list/workbuddy/workbuddy.provider.js';
 import { ZcodeProvider } from '@/modules/providers/list/zcode/zcode.provider.js';
 import type { IProvider } from '@/shared/interfaces.js';
@@ -23,6 +24,7 @@ const providers: Record<LLMProvider, IProvider> = {
   zcode: new ZcodeProvider(),
   omp: new OmpProvider(),
   openclaw: new OpenclawProvider(),
+  traecli: new TraecliProvider(),
 };
 
 /**

@@ -55,6 +55,9 @@ const FALLBACK_DEFAULT_MODEL: Record<LLMProvider, string> = {
   // OpenClaw's catalog is config-driven (`openclaw.json`); the backend falls
   // back to `openclaw/default` until the document declares a model.
   openclaw: 'openclaw/default',
+  // TRAE CLI's catalog comes from `traecli models --json`; the backend falls
+  // back to `default` (the CLI's own configured model) until it loads.
+  traecli: 'default',
 };
 
 const readProviderModelSettings = (): ProviderModelSettings => (

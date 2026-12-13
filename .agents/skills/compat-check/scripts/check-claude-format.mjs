@@ -7,9 +7,9 @@
  * （新增顶层 type / 新增 content block 类型 / 系统注入前缀变化等）。
  *
  * 用法：
- *   node check-claude-format.mjs                  # 自动找最新会话
- *   node check-claude-format.mjs <jsonl路径>       # 检查指定会话
- *   node check-claude-format.mjs --all            # 最近 5 个会话
+ *   node .agents/skills/compat-check/scripts/check-claude-format.mjs                  # 自动找最新会话
+ *   node .agents/skills/compat-check/scripts/check-claude-format.mjs <jsonl路径>       # 检查指定会话
+ *   node .agents/skills/compat-check/scripts/check-claude-format.mjs --all            # 最近 5 个会话
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -54,6 +54,10 @@ const KNOWN_NOT_READ_TYPES = new Map([
   ['cost-state', '成本状态元数据'],
   ['started', '内部事件'],
   ['result', '内部事件'],
+  ['api-request', 'API 请求诊断元数据（无 message.role，normalize 返回空）'],
+  ['api-request-blob', '请求体快照；虽有 message，但 isClaudeNonTurnMessageRow 已按 type 过滤'],
+  ['api-request-shape', '请求结构哈希元数据'],
+  ['tools-used', '工具清单元数据'],
 ]);
 
 /**
@@ -264,7 +268,7 @@ const explicitPath = args.find((a) => !a.startsWith('--') && a.endsWith('.jsonl'
   if (files.length === 0) {
     console.log('未找到任何 Claude Code 会话文件。');
     console.log(`请先使用 Claude Code 进行一个会话（会话文件位于 ~/.claude/projects/ 下），或指定路径：`);
-    console.log('  node check-claude-format.mjs <session.jsonl>');
+    console.log('  node .agents/skills/compat-check/scripts/check-claude-format.mjs <session.jsonl>');
     process.exit(1);
   }
 

@@ -8,7 +8,7 @@ import type { ProviderRunFunction } from '@/shared/types.js';
 import { normalizeProjectPath } from '../../shared/utils.js';
 
 /** The providers an Agent API run can start: the ones with a runtime and a model catalog. */
-const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw'];
+const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw', 'traecli'];
 
 /**
  * Permission modes an Agent API caller may ask for, per provider. The first entry is what a request that names
@@ -20,12 +20,15 @@ const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode', 'dsh', 'wo
  *     offered: the Codex runtime cannot surface approval requests (see mapPermissionModeToCodexOptions), so a
  *     request for approval could never be answered;
  *   - opencode: `default` asks in the session's tab;
+ *   - traecli: `auto` answers the CLI's ACP permission requests with allow-once (the unattended default);
+ *     `default` forwards them to the session's tab;
  *   - cursor: its CLI cannot ask, so bypass is the only mode.
  */
 export const AGENT_PERMISSION_MODES: Readonly<Record<string, readonly string[]>> = {
   claude: ['bypassPermissions', 'default', 'acceptEdits', 'plan'],
   codex: ['bypassPermissions', 'acceptEdits'],
   opencode: ['bypassPermissions', 'default'],
+  traecli: ['auto', 'default'],
   cursor: ['bypassPermissions'],
 };
 
@@ -72,6 +75,7 @@ type AgentRouterDependencies = {
   queryZcode: ProviderRunFunction;
   queryOmp: ProviderRunFunction;
   queryOpenclaw: ProviderRunFunction;
+  queryTraecli: ProviderRunFunction;
   GithubClient: typeof import('@octokit/rest').Octokit;
 };
 
@@ -102,6 +106,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
   const queryZcode = dependencies.queryZcode;
   const queryOmp = dependencies.queryOmp;
   const queryOpenclaw = dependencies.queryOpenclaw;
+  const queryTraecli = dependencies.queryTraecli;
   const Octokit = dependencies.GithubClient;
   const router = express.Router();
 
@@ -733,7 +738,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                          - Source for auto-generated branch names (if createBranch=true and no branchName)
    *                          - Fallback for PR title if no commits are made
    *
-   * @param {string} provider - (Optional) AI provider to use. Options: 'claude' | 'cursor' | 'codex' | 'opencode' | 'dsh' | 'workbuddy' | 'pi' | 'zcode' | 'omp' | 'openclaw'
+   * @param {string} provider - (Optional) AI provider to use. Options: 'claude' | 'cursor' | 'codex' | 'opencode' | 'dsh' | 'workbuddy' | 'pi' | 'zcode' | 'omp' | 'openclaw' | 'traecli'
    *                           Default: 'claude'
    *
    * @param {boolean} stream - (Optional) Enable Server-Sent Events (SSE) streaming for real-time updates.
@@ -882,7 +887,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    * Input Validations (400 Bad Request):
    *   - Either githubUrl OR projectPath must be provided (not neither)
    *   - message must be non-empty string
-   *   - provider must be 'claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', or 'openclaw'
+   *   - provider must be 'claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw', or 'traecli'
    *   - createBranch/createPR requires githubUrl OR projectPath (not neither)
    *   - branchName must pass Git naming rules (if provided)
    *
@@ -1312,6 +1317,19 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
           sessionId: appSessionId,
           model: model || providerModels?.DEFAULT,
           permissionMode: 'bypassPermissions'
+        }, run.writer);
+      } else if (provider === 'traecli') {
+        console.log('🤖 Starting TRAE CLI session');
+
+        await queryTraecli(message.trim(), {
+          projectPath: finalProjectPath,
+          cwd: finalProjectPath,
+          sessionId: appSessionId,
+          model: model || providerModels?.DEFAULT,
+          // `bypassPermissions` is not a TRAE CLI mode: the runtime would map it
+          // to `default`, which forwards approval requests to a tab nobody is
+          // watching and leaves an unattended run pending. `auto` answers them.
+          permissionMode
         }, run.writer);
       }
 

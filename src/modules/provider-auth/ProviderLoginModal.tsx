@@ -59,7 +59,7 @@ const getProviderCommand = ({
     return 'opencode auth login';
   }
 
-  // dsh, workbuddy, pi, zcode, omp and openclaw have no interactive terminal
+  // dsh, workbuddy, pi, zcode, omp, openclaw and traecli have no interactive terminal
   // login (dsh reads the key from the harness .env, workbuddy signs in through
   // the desktop app, pi through `pi auth`, zcode from `~/.zcode/cli/config.json`,
   // omp through its own /login, openclaw from `openclaw.json` or
@@ -91,6 +91,10 @@ const getProviderCommand = ({
     return 'echo "OpenClaw authentication is configured via ~/.openclaw/openclaw.json (an apiKey provider) or `openclaw models auth`. Configure it, then retry."';
   }
 
+  if (provider === 'traecli') {
+    return 'echo "TRAE CLI authentication is managed by `traecli login` (personal accounts: `traecli --enable personal_user_login login --personal`). Log in, then retry."';
+  }
+
   return 'claude --dangerously-skip-permissions /login';
 };
 
@@ -105,6 +109,7 @@ const getProviderTitle = (provider: LLMProvider) => {
   if (provider === 'zcode') return 'ZCode Login';
   if (provider === 'omp') return 'OMP Login';
   if (provider === 'openclaw') return 'OpenClaw Login';
+  if (provider === 'traecli') return 'TRAE CLI Login';
   return 'Claude CLI Login';
 };
 

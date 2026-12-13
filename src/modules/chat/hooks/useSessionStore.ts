@@ -277,8 +277,12 @@ function compareMessagesChronologically(a: NormalizedMessage, b: NormalizedMessa
  * moment *after* the replacement was typed, and the message the user just sent
  * jumps to the top of the conversation.
  *
- * A replacement is by definition the newest thing in the conversation, so it
- * is sorted as such instead of by what the clock said when it was typed.
+ * A replacement belongs right after the last row that survived the cut, so it
+ * sorts as at least that row's time instead of by what the clock said when it
+ * was typed. Not the newest time in the window: once the answer streams in,
+ * the newest row belongs to the turn that follows the edit, and pinning the
+ * replacement to it left the edited message sitting under its own answer until
+ * a reload.
  */
 function readSortTime(message: NormalizedMessage, replacementFloor: number): number {
   const time = readMessageTime(message) ?? 0;
@@ -606,15 +610,21 @@ function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[
 
   // Interleave by timestamp so live rows stay with their turn instead of
   // piling up at the bottom after every refresh. Sorting is stable and the
-  // live rows come second, so a replacement that ties with the newest server
-  // row still lands after it.
-  const newestServerTime = server.reduce(
-    (newest, message) => Math.max(newest, readMessageTime(message) ?? 0),
-    0,
+  // live rows come second, so a replacement that ties with the row it follows
+  // still lands after it.
+  const messageTimeById = new Map<string, number>();
+  for (const message of server) {
+    const time = readMessageTime(message);
+    if (time !== null) messageTimeById.set(message.id, time);
+  }
+  const replacementFloor = (message: NormalizedMessage): number => (
+    message.replacesKeptTailId
+      ? messageTimeById.get(message.replacesKeptTailId) ?? 0
+      : 0
   );
   return dedupeAdjacentAssistantEchoes(
     [...server, ...extra].sort(
-      (a, b) => readSortTime(a, newestServerTime) - readSortTime(b, newestServerTime),
+      (a, b) => readSortTime(a, replacementFloor(a)) - readSortTime(b, replacementFloor(b)),
     ),
   );
 }

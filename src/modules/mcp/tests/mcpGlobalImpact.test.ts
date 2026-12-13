@@ -28,6 +28,8 @@ test('getGlobalMcpImpact: excludes providers that manage their own MCP or lack t
   assert.equal(skipReason(impact, 'omp'), 'harnessManaged');
   // Pi 1.0+ has native MCP, but only a user scope, so a project-scoped add skips it.
   assert.equal(skipReason(impact, 'pi'), 'scopeUnsupported');
+  // TRAE CLI manages only a global MCP config, so it skips a project-scoped add too.
+  assert.equal(skipReason(impact, 'traecli'), 'scopeUnsupported');
   assert.deepEqual(
     supportedProviders(impact),
     ['claude', 'cursor', 'codex', 'opencode', 'workbuddy', 'zcode'],
@@ -52,7 +54,7 @@ test('getGlobalMcpImpact: skips providers that do not accept the chosen scope', 
   }
 });
 
-test('MCP_ADD_BLOCKED_REASON: every provider is decided, and only OMP and OpenClaw can never store a server', () => {
+test('MCP_ADD_BLOCKED_REASON: every provider is decided, and only harness-managed providers can never store a server', () => {
   assert.deepEqual(Object.keys(MCP_ADD_BLOCKED_REASON), Object.keys(MCP_PROVIDER_NAMES));
   assert.deepEqual(
     Object.entries(MCP_ADD_BLOCKED_REASON)

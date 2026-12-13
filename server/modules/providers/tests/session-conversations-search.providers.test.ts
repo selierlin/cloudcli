@@ -509,3 +509,70 @@ test('provider search matches emoji and case-insensitive text', async () => {
     assert.equal((await searchConversations('🚀')).totalMatches, 1);
   });
 });
+
+test('TRAE CLI search skips injected context and skill expansions', async () => {
+  await withIsolatedSearchDatabase(async ({ tempDirectory, workspacePath }) => {
+    const transcriptPath = await writeTranscript(tempDirectory, 'traecli-session.jsonl', [
+      {
+        type: 'response_item',
+        timestamp: '2026-08-01T00:00:00.000Z',
+        payload: {
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: '<system-reminder>\nTraeInjectedNeedle\n</system-reminder>' }],
+        },
+      },
+      {
+        type: 'response_item',
+        timestamp: '2026-08-01T00:00:01.000Z',
+        payload: {
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: '$probe-skill TraeUserNeedle' }],
+        },
+      },
+      {
+        type: 'response_item',
+        timestamp: '2026-08-01T00:00:02.000Z',
+        payload: {
+          type: 'message',
+          role: 'user',
+          content: [{
+            type: 'input_text',
+            text: '<skill>\n<command-name>/probe-skill</command-name>\n# body\nTraeSkillNeedle\n</skill>',
+          }],
+        },
+      },
+      {
+        type: 'response_item',
+        timestamp: '2026-08-01T00:00:03.000Z',
+        payload: {
+          type: 'message',
+          role: 'assistant',
+          content: [{ type: 'output_text', text: 'TraeAssistantNeedle' }],
+        },
+      },
+    ]);
+    sessionsDb.createSession(
+      'traecli-thread-1',
+      'traecli',
+      workspacePath,
+      '',
+      undefined,
+      undefined,
+      transcriptPath,
+    );
+
+    const userResult = await searchConversations('TraeUserNeedle');
+    assert.equal(userResult.totalMatches, 1);
+    const sessionResult = collectSessionResults(userResult)[0];
+    assert.equal(sessionResult?.provider, 'traecli');
+    // The skill expansion must not become the session summary.
+    assert.equal(sessionResult?.sessionSummary, '$probe-skill TraeUserNeedle');
+
+    // Neither the injected reminder nor the SKILL.md body is user text.
+    for (const internalNeedle of ['TraeInjectedNeedle', 'TraeSkillNeedle']) {
+      assert.equal((await searchConversations(internalNeedle)).totalMatches, 0, internalNeedle);
+    }
+  });
+});

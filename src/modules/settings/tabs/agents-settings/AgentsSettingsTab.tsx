@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import type { AgentCategory, AgentContext, AgentContextByProvider, AgentProvider, AgentSettingsProject, ClaudePermissionsState, CodexPermissionMode, CursorPermissionsState, DshPermissionMode, OpenCodePermissionMode, OpenclawPermissionMode, OmpPermissionMode, PiPermissionMode, ProviderAuthStatus, WorkbuddyPermissionMode, ZcodePermissionMode } from '@/shared/types';
+import type { AgentCategory, AgentContext, AgentContextByProvider, AgentProvider, AgentSettingsProject, ClaudePermissionsState, CodexPermissionMode, CursorPermissionsState, DshPermissionMode, OpenCodePermissionMode, OpenclawPermissionMode, OmpPermissionMode, PiPermissionMode, ProviderAuthStatus, TraecliPermissionMode, WorkbuddyPermissionMode, ZcodePermissionMode } from '@/shared/types';
 import AgentCategoryContentSection from '@/modules/settings/tabs/agents-settings/sections/AgentCategoryContentSection';
 import AgentCategoryTabsSection from '@/modules/settings/tabs/agents-settings/sections/AgentCategoryTabsSection';
 import AgentSelectorSection from '@/modules/settings/tabs/agents-settings/sections/AgentSelectorSection';
@@ -30,6 +30,8 @@ type AgentsSettingsTabProps = {
   onOmpPermissionModeChange: (value: OmpPermissionMode) => void;
   openclawPermissionMode: OpenclawPermissionMode;
   onOpenclawPermissionModeChange: (value: OpenclawPermissionMode) => void;
+  traecliPermissionMode: TraecliPermissionMode;
+  onTraecliPermissionModeChange: (value: TraecliPermissionMode) => void;
   opencodePermissionMode: OpenCodePermissionMode;
   onOpenCodePermissionModeChange: (value: OpenCodePermissionMode) => void;
   projects: AgentSettingsProject[];
@@ -60,6 +62,8 @@ export default function AgentsSettingsTab({
   onOmpPermissionModeChange,
   openclawPermissionMode,
   onOpenclawPermissionModeChange,
+  traecliPermissionMode,
+  onTraecliPermissionModeChange,
   opencodePermissionMode,
   onOpenCodePermissionModeChange,
   projects,
@@ -74,7 +78,7 @@ export default function AgentsSettingsTab({
   ), [selectedAgent]);
 
   const visibleAgents = useMemo<AgentProvider[]>(() => {
-    return ['claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw'];
+    return ['claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw', 'traecli'];
   }, []);
 
   const agentContextById = useMemo<AgentContextByProvider>(() => {
@@ -95,6 +99,7 @@ export default function AgentsSettingsTab({
       zcode: buildContext('zcode'),
       omp: buildContext('omp'),
       openclaw: buildContext('openclaw'),
+      traecli: buildContext('traecli'),
     };
   }, [
     onProviderAuthRecheck,
@@ -147,6 +152,8 @@ export default function AgentsSettingsTab({
           onOmpPermissionModeChange={onOmpPermissionModeChange}
           openclawPermissionMode={openclawPermissionMode}
           onOpenclawPermissionModeChange={onOpenclawPermissionModeChange}
+          traecliPermissionMode={traecliPermissionMode}
+          onTraecliPermissionModeChange={onTraecliPermissionModeChange}
           opencodePermissionMode={opencodePermissionMode}
           onOpenCodePermissionModeChange={onOpenCodePermissionModeChange}
           projects={projects}

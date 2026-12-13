@@ -1,10 +1,6 @@
----
-name: opencode-compat-check
-description: 检查 OpenCode CLI 升级后，CloudCLI 是否仍能读取其 SQLite 会话历史，并正确解析 `opencode run --format json` 的实时事件信封。用真实 opencode.db 与本机二进制提取的类型契约做两路对照，识别会静默丢正文、工具入参变空或会话索引失败的新结构。用于 OpenCode 升级、历史消息缺失/空白、生成过程不出字而结束时整段蹦出、模型选择器为空或兼容性复核；不用于新增 AI Provider（见 providers/README.md）或 Claude、CodeX、Pi、WorkBuddy、DSH、ZCode 的格式问题。
-disable-model-invocation: true
----
-
 # OpenCode 会话格式兼容性检查
+
+> 统一入口与通用流程见 `../SKILL.md`；本文件只记录 opencode 的格式基线、项目读取位置与适配指引。
 
 CloudCLI 只**读取** OpenCode 的两处输出，从不写入：历史来自共享 SQLite 库
 `~/.local/share/opencode/opencode.db`，实时来自 `opencode run --format json` 的 stdout。
@@ -133,15 +129,15 @@ CloudCLI **只读上述 4 张**。`event` 表虽不读，但它的 `type` 带修
 
 ## Workflow
 
-1. 确认本次针对 OpenCode（Claude / CodeX / Pi / WorkBuddy / DSH / ZCode 各有自己的 compat-check）。
+1. 先确认真实样本可用（脚本默认取最新会话；没有样本不代表兼容）。
 2. 在仓库根目录运行检查脚本：
 
 ```bash
-node .agents/skills/opencode-compat-check/check-opencode-format.mjs              # 最新会话
-node .agents/skills/opencode-compat-check/check-opencode-format.mjs --all        # 最近 5 个
-node .agents/skills/opencode-compat-check/check-opencode-format.mjs <sessionId>  # 指定会话
-node .agents/skills/opencode-compat-check/check-opencode-format.mjs /path/to/opencode.db
-node .agents/skills/opencode-compat-check/check-opencode-format.mjs --no-binary  # 跳过契约提取
+node .agents/skills/compat-check/scripts/check-opencode-format.mjs              # 最新会话
+node .agents/skills/compat-check/scripts/check-opencode-format.mjs --all        # 最近 5 个
+node .agents/skills/compat-check/scripts/check-opencode-format.mjs <sessionId>  # 指定会话
+node .agents/skills/compat-check/scripts/check-opencode-format.mjs /path/to/opencode.db
+node .agents/skills/compat-check/scripts/check-opencode-format.mjs --no-binary  # 跳过契约提取
 ```
 
 退出码：`0` 全匹配，`1` 找不到库或用不了，`2` 有需评估的信号。
@@ -160,7 +156,7 @@ node .agents/skills/opencode-compat-check/check-opencode-format.mjs --no-binary 
      字段从字符串变对象这类漂移脚本看不见，需人工核对被读字段的取值形状
      （2026-09-27 的 `error` 就是这样漏掉的：type 集合一直对，实时分支却整条退化成兜底文案）。
 4. 若发现真实变化：按「适配指引」改代码，加单测验证。
-5. 把新确认的类型更新进本 SKILL.md 的「格式基线」，并同步脚本的 `KNOWN_*` 常量。
+5. 把新确认的类型更新进本文件 的「格式基线」，并同步脚本的 `KNOWN_*` 常量。
 
 ## 适配指引（参考现有读取模式）
 

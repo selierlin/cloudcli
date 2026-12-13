@@ -33,6 +33,7 @@ const PROVIDERS: Array<{ id: LLMProvider; label: string }> = [
   { id: 'zcode', label: 'ZCode' },
   { id: 'omp', label: 'OMP' },
   { id: 'openclaw', label: 'OpenClaw' },
+  { id: 'traecli', label: 'TRAE CLI' },
 ];
 
 type ModelLibraryPanelProps = {

@@ -68,6 +68,7 @@ export type UserPreferences = {
   zcodePermissions: unknown;
   ompPermissions: unknown;
   openclawPermissions: unknown;
+  traecliPermissions: unknown;
   codeEditorSettings: unknown;
   uiPreferences: unknown;
   /** The composer's saved snippets; only `@/shared/quickReplies` reads or writes them. */
@@ -148,6 +149,7 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   zcodePermissions: '',
   ompPermissions: '',
   openclawPermissions: '',
+  traecliPermissions: '',
   // Unused: the four code-editor settings never shared one key, so they are
   // read by readLegacyCodeEditorSettings instead.
   codeEditorSettings: '',

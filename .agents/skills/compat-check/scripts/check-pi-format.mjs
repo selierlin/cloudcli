@@ -10,9 +10,9 @@
  * compaction 语义变化 / header 字段变化等）。
  *
  * 用法：
- *   node check-pi-format.mjs                  # 自动找最新会话
- *   node check-pi-format.mjs <jsonl路径>       # 检查指定会话
- *   node check-pi-format.mjs --all            # 最近 5 个会话
+ *   node .agents/skills/compat-check/scripts/check-pi-format.mjs                  # 自动找最新会话
+ *   node .agents/skills/compat-check/scripts/check-pi-format.mjs <jsonl路径>       # 检查指定会话
+ *   node .agents/skills/compat-check/scripts/check-pi-format.mjs --all            # 最近 5 个会话
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -425,7 +425,7 @@ const explicitPath = args.find((a) => !a.startsWith('--') && a.endsWith('.jsonl'
     console.log('未找到任何 Pi transcript 会话文件。');
     console.log(`查找根: ${sessionRoot()}`);
     console.log('请先使用 Pi CLI 进行一个会话，或指定路径：');
-    console.log('  node check-pi-format.mjs <transcript.jsonl>');
+    console.log('  node .agents/skills/compat-check/scripts/check-pi-format.mjs <transcript.jsonl>');
     process.exit(1);
   }
 

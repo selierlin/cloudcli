@@ -82,6 +82,7 @@ function createDependencies(queryClaude: RunFunction): AgentDependencies {
     queryZcode: unexpected as RunFunction,
     queryOmp: unexpected as RunFunction,
     queryOpenclaw: unexpected as RunFunction,
+    queryTraecli: unexpected as RunFunction,
     GithubClient: class {} as unknown as AgentDependencies['GithubClient'],
     // Platform mode, so the route never audits; provided to satisfy the contract.
     audit: { record: () => undefined },

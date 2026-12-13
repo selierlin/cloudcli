@@ -1074,6 +1074,20 @@
         }
       }
     },
+    "traecli": {
+      "permissionMode": "Permission Mode",
+      "description": "Controls how CloudCLI answers TRAE CLI permission requests",
+      "modes": {
+        "default": {
+          "title": "Ask each time",
+          "description": "Show each TRAE CLI permission request in the chat composer for an Allow once or Deny decision."
+        },
+        "auto": {
+          "description": "Answer TRAE CLI permission requests with Allow once. This does not change TRAE CLI's own approval policy.",
+          "title": "Auto-answer"
+        }
+      }
+    },
     "opencode": {
       "permissionMode": "Permission Mode",
       "description": "Controls how OpenCode approves file edits and command execution",

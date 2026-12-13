@@ -1,10 +1,6 @@
----
-name: zcode-compat-check
-description: 检查 ZCode CLI 升级后，CloudCLI 是否仍能读取其 SQLite 会话历史与流式事件语义。用于 ZCode 历史消息缺失、工具卡片异常、会话索引失败或格式兼容性复核；不用于 Claude、Codex、Pi、WorkBuddy 或 DSH。
-disable-model-invocation: true
----
-
 # ZCode 会话格式兼容性检查
+
+> 统一入口与通用流程见 `../SKILL.md`；本文件只记录 zcode 的格式基线、项目读取位置与适配指引。
 
 CloudCLI 只读 ZCode CLI 写入的 `~/.zcode/cli/db/db.sqlite`，绝不修改它。ZCode 使用基于
 OpenCode 的 SQLite 存储：会话在 `session`，消息在 `message.data` JSON，消息组成部分在
@@ -43,9 +39,9 @@ OpenCode 的 SQLite 存储：会话在 `session`，消息在 `message.data` JSON
 ## Workflow
 
 ```bash
-node .claude/skills/zcode-compat-check/check-zcode-format.mjs
-node .claude/skills/zcode-compat-check/check-zcode-format.mjs --all
-node .claude/skills/zcode-compat-check/check-zcode-format.mjs /path/to/db.sqlite
+node .agents/skills/compat-check/scripts/check-zcode-format.mjs
+node .agents/skills/compat-check/scripts/check-zcode-format.mjs --all
+node .agents/skills/compat-check/scripts/check-zcode-format.mjs /path/to/db.sqlite
 ```
 
 报告 `🆕` 或 `⚠️` 时：

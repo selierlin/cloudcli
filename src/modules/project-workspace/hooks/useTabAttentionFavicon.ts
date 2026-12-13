@@ -6,7 +6,7 @@ import { setApprovalIndicator } from '@/shared/favicon';
 /**
  * Used by the project workspace route to mirror the sessions the running-sessions poll
  * reports as blocked on an approval onto the tab icon. The poll is provider-agnostic:
- * only providers that implement `permissions.listPending` (claude, dsh, openclaw) put
+ * only providers that implement `permissions.listPending` (claude, dsh, openclaw, traecli) put
  * entries in that set, so this raises nothing for the others rather than lying.
  */
 export function useTabAttentionFavicon(): void {

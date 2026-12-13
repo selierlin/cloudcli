@@ -177,6 +177,43 @@ describe('truncateAt', () => {
     );
   });
 
+  it('keeps the replacement above the answer when the loaded window slid past it', async () => {
+    const { result } = await loadedStore();
+
+    act(() => {
+      result.current.appendRealtime('session-1', {
+        ...row('5', 'second prompt, corrected'),
+        role: 'user',
+        replacesAnchorId: 'u2',
+      } as NormalizedMessage);
+      result.current.truncateAt('session-1', 'u2');
+    });
+
+    // After the edit's run, the pager reloads a window that starts after the
+    // replacement: only the answer is there, neither the kept tail nor the
+    // persisted replacement. Pinning the replacement to the newest loaded row
+    // put the edited message under its own answer until a full reload.
+    sessionMessages.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: {
+          messages: [row('9', 'answer to the edit')],
+          total: 1,
+          hasMore: false,
+        },
+      }),
+    });
+
+    await act(async () => {
+      await result.current.refreshLatestFromServer('session-1');
+    });
+
+    assert.deepEqual(
+      result.current.getMessages('session-1').map((message) => message.content),
+      ['second prompt, corrected', 'answer to the edit'],
+    );
+  });
+
   it('keeps only the newest replacement when an earlier attempt was refused', async () => {
     const { result } = await loadedStore();
 

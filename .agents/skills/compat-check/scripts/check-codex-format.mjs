@@ -7,9 +7,9 @@
  * 结构，找出可能因 CodeX 版本升级而变化的格式点。
  *
  * 用法：
- *   node check-codex-format.mjs                  # 自动找最新会话
- *   node check-codex-format.mjs <rollout文件路径>  # 检查指定会话
- *   node check-codex-format.mjs --all            # 最近 5 个会话
+ *   node .agents/skills/compat-check/scripts/check-codex-format.mjs                  # 自动找最新会话
+ *   node .agents/skills/compat-check/scripts/check-codex-format.mjs <rollout文件路径>  # 检查指定会话
+ *   node .agents/skills/compat-check/scripts/check-codex-format.mjs --all            # 最近 5 个会话
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -311,7 +311,7 @@ const explicitPath = args.find((a) => !a.startsWith('--') && (a.endsWith('.jsonl
   if (files.length === 0) {
     console.log('未找到任何 CodeX rollout 会话文件。');
     console.log(`请先使用 CodeX 创建/进行一个会话（会话文件位于 ~/.codex/sessions/ 下），或指定路径：`);
-    console.log('  node check-codex-format.mjs <rollout.jsonl>');
+    console.log('  node .agents/skills/compat-check/scripts/check-codex-format.mjs <rollout.jsonl>');
     process.exit(1);
   }
 

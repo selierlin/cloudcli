@@ -53,6 +53,10 @@ export { getZcodeCommand } from './list/zcode/zcode-auth.provider.js';
 // CLI at its resolved absolute path (not reliant on the PTY's PATH).
 export { getOpenclawCommand } from './list/openclaw/openclaw-auth.provider.js';
 
+// getTraecliCommand: used by the websocket shell service to spawn the TRAE CLI
+// TUI at its resolved absolute path (not reliant on the PTY's PATH).
+export { getTraecliCommand } from './list/traecli/traecli-auth.provider.js';
+
 // sideQuestionsService: used by the websocket module's `chat.side_question` handler and
 // the provider routes' side-question endpoints. State is in memory; a new
 // service instance starts empty, as after a CloudCLI restart.

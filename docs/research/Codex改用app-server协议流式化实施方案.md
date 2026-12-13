@@ -923,7 +923,7 @@ account/rateLimits/updated · mcpServer/startupStatus/updated · remoteControl/s
 | `package.json` | 删 `"@openai/codex-sdk": "^0.156.0"`。**`@openai/codex`: `0.156.1` 保留**——app-server 是它提供的子命令 |
 | `package-lock.json` | `npm install` 重算，输出 `removed 1 package`；`grep codex-sdk` 在 lock 与 `node_modules/@openai/` 下**均为空**，只剩 `@openai/codex` 与 `@openai/codex-darwin-arm64` |
 | `codex-app-server.client.ts` | **头部注释订正（纯注释，产物零差异）**：原句「The `@openai/codex-sdk` **this app runs conversations through** is a wrapper around `codex exec`」在删依赖后失实，改为说明 exec/SDK 这条通道**本应用已不再依赖**，同时保留「`codex exec` 没有 `thread/fork`、app-server 才有」这个设立本文件的原委 |
-| `.agents/skills/codex-compat-check/check-codex-format.mjs` | **依赖被删后的连带订正**：该脚本的版本报告段读的是 `package.json` 的 `@openai/codex-sdk`（删后恒为 `undefined`、该行走 `if (info.sdk)` 静默不打印）⇒ 改读 **`@openai/codex`** 并把标签改为「项目 @openai/codex」。**这是删依赖造成的唯一仓库级连带点**（`grep -rn codex-sdk` 全仓只有它在读该键） |
+| `.agents/skills/compat-check/scripts/check-codex-format.mjs` | **依赖被删后的连带订正**：该脚本的版本报告段读的是 `package.json` 的 `@openai/codex-sdk`（删后恒为 `undefined`、该行走 `if (info.sdk)` 静默不打印）⇒ 改读 **`@openai/codex`** 并把标签改为「项目 @openai/codex」。**这是删依赖造成的唯一仓库级连带点**（`grep -rn codex-sdk` 全仓只有它在读该键） |
 | `docs/research/CloudCLI的Provider架构分析.md` | §4.1 的 runtime 风格表：codex 原列在「**SDK 直连**」（`@openai/codex-sdk` 的 `thread.runStreamed()`），改为新增一行「**子进程 + JSON-RPC**」；小节标题「三种实现风格」相应改为「四种」 |
 | `docs/research/流式输出体验优化技术方案.md` | 见下表 |
 

@@ -27,14 +27,30 @@ export type McpMatrixDisabledReason =
 /**
  * The harnesses that get a column in the MCP matrix.
  *
- * A column requires a user-scope config to project into, so `pi` and `omp`
- * (no supported scope at all) never appear. A harness that has a user scope but
+ * A column requires a user-scope config to project into, so `omp` (no supported
+ * scope at all) never appears. A harness that has a user scope but
  * refuses app-managed writes still gets a column — it is rendered as disabled
  * so the matrix states the reason instead of silently hiding the harness.
  */
 export const MCP_MATRIX_PROVIDERS: McpProvider[] = (
   Object.keys(MCP_PROVIDER_NAMES) as McpProvider[]
 ).filter((provider) => MCP_SUPPORTED_SCOPES[provider].includes('user'));
+
+/**
+ * Narrows the matrix columns to the harnesses installed on this machine.
+ *
+ * A harness that is not installed has no config file worth writing and nothing
+ * to read, so a column for it is noise the user cannot act on. `null` means the
+ * install probe has not answered yet: keeping every column until it does avoids
+ * rendering a matrix that collapses on the next tick.
+ */
+export const getMatrixProviders = (
+  installedProviders: ReadonlySet<McpProvider> | null = null,
+): McpProvider[] => (
+  installedProviders === null
+    ? MCP_MATRIX_PROVIDERS
+    : MCP_MATRIX_PROVIDERS.filter((provider) => installedProviders.has(provider))
+);
 
 /**
  * Why this entry cannot be switched in this harness, or null when the cell is a

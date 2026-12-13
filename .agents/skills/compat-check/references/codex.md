@@ -1,10 +1,6 @@
----
-name: codex-compat-check
-description: 检查 CodeX CLI 升级后，CloudCLI 的会话解析器是否仍与实际写入的 rollout JSONL 格式一致。解析最新 rollout 并与项目读取逻辑比对，识别会静默丢失消息的格式迁移。用于 CodeX 升级、用户或子代理消息缺失/空白，或兼容性复核；不用于新增 AI Provider（见 providers/README.md）或 WorkBuddy、Claude 格式问题。
-disable-model-invocation: true
----
-
 # CodeX rollout 格式兼容性检查
+
+> 统一入口与通用流程见 `../SKILL.md`；本文件只记录 codex 的格式基线、项目读取位置与适配指引。
 
 cloudcli 只**读取** CodeX CLI 写下的历史会话文件（`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`），从不写入。
 CodeX CLI 升级可能改变 rollout 的 JSONL 事件结构 —— 若项目解析器不认识新结构，**旧逻辑会静默丢弃消息**
@@ -66,13 +62,13 @@ payload 含 `session_id`/`id`/`source`/`thread_source`。`thread_source==='user'
 
 ## Workflow
 
-1. 确认本次针对 CodeX（WorkBuddy/Claude 的格式问题不要用本 skill）。
+1. 先确认真实样本可用（脚本默认取最新会话；没有样本不代表兼容）。
 2. 运行检查脚本（在仓库根目录）：
 
 ```bash
-node .claude/skills/codex-compat-check/check-codex-format.mjs          # 最新会话
-node .claude/skills/codex-compat-check/check-codex-format.mjs --all    # 最近 5 个
-node .claude/skills/codex-compat-check/check-codex-format.mjs <路径>    # 指定会话
+node .agents/skills/compat-check/scripts/check-codex-format.mjs          # 最新会话
+node .agents/skills/compat-check/scripts/check-codex-format.mjs --all    # 最近 5 个
+node .agents/skills/compat-check/scripts/check-codex-format.mjs <路径>    # 指定会话
 ```
 
 3. 解读报告：
@@ -80,7 +76,7 @@ node .claude/skills/codex-compat-check/check-codex-format.mjs <路径>    # 指�
    - `🆕 需评估` → 本会话有、项目不读、也不在 `KNOWN_NOT_READ` 里的事件，**这是升级信号**，重点分析。
    - `ℹ️ 已评估` → 已知冗余/元数据，无需处理。
 4. 若发现真实迁移：按下方「适配指引」补分支，加单测，跑 `npm test -- codex-sessions` 验证。
-5. 把新确认的格式更新进本 SKILL.md 的「格式基线」，并把已适配类型加进 `PROJECT_READS`。
+5. 把新确认的格式更新进本文件 的「格式基线」，并把已适配类型加进 `PROJECT_READS`。
 
 ## 适配指引（参考 0.150 修复）
 

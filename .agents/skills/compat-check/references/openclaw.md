@@ -1,10 +1,6 @@
----
-name: openclaw-compat-check
-description: 检查 OpenClaw CLI/Gateway 升级后，CloudCLI 是否仍能读取其每 agent 的 SQLite 会话历史与 ACP 实时事件语义。用于 OpenClaw 历史消息缺失、工具卡片异常、注入内容误显示或格式兼容性复核；不用于 Claude、Codex、DSH、Pi、ZCode、OMP 或 WorkBuddy。
-disable-model-invocation: true
----
-
 # OpenClaw 会话格式兼容性检查
+
+> 统一入口与通用流程见 `../SKILL.md`；本文件只记录 openclaw 的格式基线、项目读取位置与适配指引。
 
 CloudCLI 只读 OpenClaw 写入的会话数据库，绝不修改它。OpenClaw 是 Pi 引擎的衍生 fork，**会话行格式就是 Pi 的 entry 格式**（`type` + `message.role` + `content` blocks + `parentId` 树），但**持久化 SSOT 已从「扫 jsonl」迁到 SQLite**：每个 agent 一个 `openclaw-agent.sqlite`。升级若改表、改事件结构、改注入头，CloudCLI 会静默漏消息、把注入内容显示成用户输入，或让工具卡片消失。
 
@@ -49,9 +45,9 @@ CloudCLI 只读 OpenClaw 写入的会话数据库，绝不修改它。OpenClaw �
 在仓库根目录运行：
 
 ```bash
-node .agents/skills/openclaw-compat-check/check-openclaw-format.mjs
-node .agents/skills/openclaw-compat-check/check-openclaw-format.mjs --all
-node .agents/skills/openclaw-compat-check/check-openclaw-format.mjs /path/to/openclaw-agent.sqlite
+node .agents/skills/compat-check/scripts/check-openclaw-format.mjs
+node .agents/skills/compat-check/scripts/check-openclaw-format.mjs --all
+node .agents/skills/compat-check/scripts/check-openclaw-format.mjs /path/to/openclaw-agent.sqlite
 ```
 
 - 默认检查每个 agent 的**最新一条**会话；`--all` 各取 5 条。

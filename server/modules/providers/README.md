@@ -51,6 +51,7 @@ Current provider ids in this repo are:
 - `zcode`
 - `omp`
 - `openclaw`
+- `traecli`
 
 Those ids are mirrored in backend unions and frontend provider constants. If
 adding a new provider, update every place that hardcodes this list.
@@ -71,7 +72,7 @@ server/modules/providers/list/<provider>/
   <provider>-session-synchronizer.provider.ts
 ```
 
-The existing provider folders are `claude`, `codex`, `cursor`, `opencode`, `dsh`, `workbuddy`, `pi`, `zcode`, `omp`, and `openclaw`.
+The existing provider folders are `claude`, `codex`, `cursor`, `opencode`, `dsh`, `workbuddy`, `pi`, `zcode`, `omp`, `openclaw`, and `traecli`.
 
 Each provider wrapper owns its SDK/CLI runtime alongside its auth, model, and
 session facets. Runtime adapters receive registry-backed model and session
@@ -159,6 +160,7 @@ Current MCP formats in this repo are:
 | ZCode | `~/.zcode/cli/config.json` (`mcp.servers`) and `<workspace>/.zcode/config.json` | `user`, `project` | `stdio`, `http`, `sse` |
 | OMP | Harness-managed MCP configuration (its own `.mcp.json` / `mcp.json` / `.claude.json` / `.cursor/mcp.json` / `.vscode/mcp.json`) | — | — |
 | OpenClaw | `~/.openclaw/openclaw.json` (`mcp.servers`), harness-managed | — | — |
+| TRAE CLI | `~/.trae/traecli.toml` (`mcp_servers`); `traecli mcp` writes the same table | `user` | `stdio`, `http` |
 
 WorkBuddy authentication is owned by the WorkBuddy desktop app. CloudCLI only
 checks that the configured `codebuddy` executable (PATH, `CODEBUDDY_COMMAND`,
@@ -216,6 +218,22 @@ silently answering on a different model. Known limit: `--resume` keeps the
 session's persisted model, so a mid-session model change does not affect a
 resumed turn.
 
+TRAE CLI is a Codex-derived CLI (`traecli`, the official TRAE terminal agent).
+CloudCLI drives it through its ACP server, `traecli acp serve`
+(newline-delimited JSON-RPC over stdio), so the runtime keeps one child
+process and maps CloudCLI sessions onto ACP session ids; model and effort are
+applied through ACP `configOptions` / `setConfigOption` rather than CLI flags.
+Authentication is TRAE's own personal login: `TRAE_HOME` (default `~/.trae`)
+holds the state, and `traecli login status` decides authentication — CloudCLI
+does not store TRAE credentials. Session metadata comes from
+`~/.trae/<state dir>/state_<n>.sqlite` (`threads`), and transcripts come from
+the rollout JSONL path stored per thread; its envelope is Codex's
+(`response_item.message` / `reasoning` / `function_call`, plus
+`event_msg.token_count`). `TRAECLI_COMMAND` overrides the launcher. MCP
+servers live in `~/.trae/traecli.toml` under `mcp_servers`, the same table
+`traecli mcp` manages; CloudCLI edits that table in place (user scope only) so
+the MCP matrix can project app-managed servers into TRAE CLI.
+
 5. Implement skills.
 
 - Extend `SkillsProvider`.
@@ -241,6 +259,7 @@ Current skill discovery roots are:
 | ZCode | `~/.zcode/skills`, `~/.agents/skills` | Cwd-to-git-worktree-root `.zcode/skills` and `.agents/skills` | `/skill ` | ZCode walks every directory from the cwd up to its git worktree root. The command is space-separated (`/skill <name>`), so it is built by the adapter rather than via `commandPrefix`. |
 | OMP | `<agent dir>/skills`, `~/.agents/skills` | `<workspace>/.omp/skills`, `<workspace>/.agents/skills`, `<workspace>/.claude/skills` | `/skill:` | Reads its own roots plus the Agents and Claude compatibility roots it is configured to honour. `<workspace>/.pi/skills` is deliberately omitted: OMP claims Pi project compatibility, but a probe skill placed there was not discovered. |
 | OpenClaw | `~/.openclaw/skills`, `~/.openclaw/plugin-skills` | `<workspace>/.openclaw/skills` | `/` | `plugin-skills` holds symlinks installed by plugins. Bundled skills inside the npm install are not listed, because they are not user-managed. |
+| TRAE CLI | `~/.trae/skills` (`TRAE_HOME` overrides) | `<workspace>/.trae/skills` | `/` | Scanned recursively, so TRAE's bundled `.system` skills are listed when present. |
 
 Command forms currently used by the providers are:
 
@@ -249,6 +268,7 @@ Command forms currently used by the providers are:
 - Codex skills: `$skill-name`
 - Cursor skills: `/skill-name`
 - OpenCode skills: `/skill-name`
+- TRAE CLI skills: `/skill-name`
 
 6. Implement sessions.
 
@@ -292,6 +312,7 @@ Current session sync roots are:
 | ZCode | `~/.zcode/cli/db/db.sqlite` (`storage.sessionDbPath` in `~/.zcode/cli/config.json` overrides) | Reads active sessions/messages/parts from ZCode's OpenCode-derived shared SQLite database. There is no `project` table, so `projectPath` comes from `session.directory` (realpath-normalized); `jsonl_path` is stored as `null` so deleting one app session cannot remove the shared DB. |
 | OMP | `<sessions root>/**/*.jsonl` (`PI_CODING_AGENT_SESSION_DIR` overrides; default `<agent dir>/sessions`) | Sessions live under `--<encoded-cwd>--/<timestamp>_<UUID>.jsonl`. The `session` header carries the UUID + cwd; a `title` line above it is rewritten in place and wins over the first user prompt. Files are matched by their `_<UUID>.jsonl` suffix. |
 | OpenClaw | `~/.openclaw/agents/<agentId>/agent/openclaw-agent.sqlite` (`OPENCLAW_STATE_DIR` overrides) | Reads the active branch from `session_transcript_active_events` in each agent's shared SQLite store; events are decoded from `event_json` or a zstd `event_zstd` frame. `jsonl_path` is stored as `null` because deleting one app session must not remove the shared store; permanent deletes go through `deleteProviderSession`. |
+| TRAE CLI | `~/.trae/<state dir>/state_<n>.sqlite` (`TRAE_HOME` overrides) | Reads the newest `state_*.sqlite` `threads` table (`rollout_path`, `cwd`, `title`, `first_user_message`, timestamps); `jsonl_path` is the thread's rollout, so deleting one app session removes only its own transcript. Watcher also accepts rollout `.jsonl` updates and rescans the DB. |
 
 8. Register the provider.
 

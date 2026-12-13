@@ -23,6 +23,7 @@ const PROVIDER_IDS = [
   'zcode',
   'omp',
   'openclaw',
+  'traecli',
 ] as const satisfies readonly LLMProvider[];
 
 type UncoveredProvider = Exclude<LLMProvider, (typeof PROVIDER_IDS)[number]>;

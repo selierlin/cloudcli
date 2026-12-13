@@ -1,10 +1,6 @@
----
-name: dsh-compat-check
-description: 检查 DeepSeek Harness（DSH）升级后，CloudCLI 是否仍能正确读取其 Zstandard JSONL 会话记录；用于 DSH 历史消息缺失、注入上下文误显示或格式兼容性复核。
-disable-model-invocation: true
----
-
 # DeepSeek Harness transcript 格式兼容性检查
+
+> 统一入口与通用流程见 `../SKILL.md`；本文件只记录 dsh 的格式基线、项目读取位置与适配指引。
 
 CloudCLI 只读 DeepSeek Harness（DSH）写入的会话日志。Harness 升级后，事件、内容块、压缩方式或用户消息来源字段发生变化时，CloudCLI 可能静默遗漏消息，或把工作区指令等注入内容显示成用户输入。
 
@@ -43,9 +39,9 @@ CloudCLI 历史渲染的唯一事件是：
 在仓库根目录运行：
 
 ```bash
-node .agents/skills/dsh-compat-check/check-dsh-format.mjs
-node .agents/skills/dsh-compat-check/check-dsh-format.mjs --all
-node .agents/skills/dsh-compat-check/check-dsh-format.mjs /absolute/path/to/session[.vN].jsonl[.zstd]
+node .agents/skills/compat-check/scripts/check-dsh-format.mjs
+node .agents/skills/compat-check/scripts/check-dsh-format.mjs --all
+node .agents/skills/compat-check/scripts/check-dsh-format.mjs /absolute/path/to/session[.vN].jsonl[.zstd]
 ```
 
 - 默认检查最新日志；`--all` 检查最近 5 个。

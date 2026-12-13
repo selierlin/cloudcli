@@ -6,6 +6,7 @@ import DshLogo from '@/shared/ui/DshLogo';
 import OpenCodeLogo from '@/shared/ui/OpenCodeLogo';
 import OpenclawLogo from '@/shared/ui/OpenclawLogo';
 import PiLogo from '@/shared/ui/PiLogo';
+import TraeLogo from '@/shared/ui/TraeLogo';
 import WorkbuddyLogo from '@/shared/ui/WorkbuddyLogo';
 import ZcodeLogo from '@/shared/ui/ZcodeLogo';
 
@@ -55,6 +56,10 @@ export function LLMProviderLogo({
 
   if (provider === 'openclaw') {
     return <OpenclawLogo className={className} />;
+  }
+
+  if (provider === 'traecli') {
+    return <TraeLogo className={className} />;
   }
 
   return <ClaudeLogo className={className} />;

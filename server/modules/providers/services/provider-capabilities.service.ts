@@ -338,6 +338,29 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsSteering: false,
     supportsContextClearing: false,
   },
+  traecli: {
+    provider: 'traecli',
+    effortLevels: [],
+    // `default` routes TRAE CLI's ACP permission requests to the chat UI;
+    // `auto` answers them with the CLI's allow-once option.
+    permissionModes: ['default', 'auto'],
+    defaultPermissionMode: 'default',
+    // Attachments are not passed through the ACP bridge yet.
+    supportsImages: false,
+    supportsFiles: false,
+    supportsAbort: true,
+    supportsPermissionRequests: true,
+    // The rollout records a `token_count` event per turn.
+    supportsTokenUsage: true,
+    supportsEffort: false,
+    supportsMessageEditing: false,
+    // TRAE CLI's ACP server advertises `session/fork`, but CloudCLI does not
+    // wire a fork adapter for it yet.
+    supportsSessionForking: false,
+    supportsSideQuestions: false,
+    supportsSteering: false,
+    supportsContextClearing: false,
+  },
 };
 
 /**

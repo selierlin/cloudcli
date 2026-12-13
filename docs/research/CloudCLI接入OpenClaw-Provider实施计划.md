@@ -294,7 +294,7 @@ npm run typecheck
    - **MCP：维持 harness-managed**（P1 已定，openclaw 无 user-scope MCP 配置面）。
    - **skills：P1 已覆盖三类根并经测试**，无需扩展。
    - 未采纳的 ACP 方法：`session/list`/`resume`/`close` 虽被广告，但 CloudCLI 历史走 SQLite，不需要。
-5. **P4 `openclaw-compat-check` 技能（完成）**：`.agents/skills/openclaw-compat-check/`（`SKILL.md` + `check-openclaw-format.mjs`），已用本机真实库验证（默认 + `--all`）。README 修补已在 P1 完成（`server/modules/providers/README.md` 的 id/目录/MCP/skills/session 四表）。
+5. **P4 `openclaw-compat-check` 技能（完成）**：`.agents/skills/compat-check/`（`references/openclaw.md` + `scripts/check-openclaw-format.mjs`），已用本机真实库验证（默认 + `--all`）。README 修补已在 P1 完成（`server/modules/providers/README.md` 的 id/目录/MCP/skills/session 四表）。
 
 ---
 
