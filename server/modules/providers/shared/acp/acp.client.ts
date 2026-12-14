@@ -460,6 +460,40 @@ export class AcpClient {
   }
 
   /**
+   * Branches one session through ACP's `session/fork` and returns the new
+   * session id.
+   *
+   * `messageId` is the protocol's only anchor: the copy ends before the turn
+   * that message belongs to. Passing no anchor copies the whole conversation.
+   * Callers must `closeSession()` the result when it is only being used to
+   * materialise a transcript — a session left open here cannot be resumed
+   * later by the same child.
+   *
+   * Consumed by TRAE CLI's fork adapter.
+   */
+  async forkSession(input: {
+    sessionId: string;
+    cwd: string;
+    mcpServers?: unknown[];
+    messageId?: string;
+  }): Promise<string> {
+    const params: AnyRecord = {
+      sessionId: input.sessionId,
+      cwd: input.cwd,
+      mcpServers: input.mcpServers ?? [],
+    };
+    if (input.messageId) {
+      params._meta = { sessionFork: { messageId: input.messageId } };
+    }
+    const result = await this.request('session/fork', params) as AnyRecord;
+    const sessionId = typeof result?.sessionId === 'string' ? result.sessionId : null;
+    if (!sessionId) {
+      throw new Error(`${this.logPrefix} session/fork did not return a session id.`);
+    }
+    return sessionId;
+  }
+
+  /**
    * Releases one session on the ACP side so the child stops holding its log
    * open. Used when a hidden copy (btw) or an edited-away session is deleted:
    * leaving it live lets the harness keep appending to a log this app is about

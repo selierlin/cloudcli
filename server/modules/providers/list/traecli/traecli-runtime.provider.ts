@@ -10,6 +10,7 @@ import {
   type AcpPermissionResponder,
   type AcpToolCallUpdate,
 } from '@/modules/providers/shared/acp/acp.client.js';
+import { buildAcpPromptBlocks } from '@/modules/providers/shared/acp/acp-prompt.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
 import type { AnyRecord, NormalizedMessage, ProviderRuntimeWriter } from '@/shared/types.js';
 import { createCompleteMessage, createNormalizedMessage, readObjectRecord, readOptionalString } from '@/shared/utils.js';
@@ -381,6 +382,47 @@ async function ensureAcpServer(): Promise<AcpServerState> {
 }
 
 /**
+ * Materialises one TRAE thread fork through the shared ACP child.
+ *
+ * `messageId`, when set, names an assistant message whose turn the copy
+ * excludes (ACP's only fork anchor); omitting it copies the whole
+ * conversation. The caller reads the persisted thread first and then calls
+ * `release()`, because a session left open here could not be resumed later by
+ * the same child.
+ *
+ * Consumed by `TraecliForkProvider`.
+ */
+export async function forkTraecliSession(input: {
+  providerSessionId: string;
+  cwd: string;
+  messageId?: string;
+}): Promise<{ sessionId: string; release: () => Promise<void> }> {
+  const server = await ensureAcpServer();
+  const sessionId = await server.client.forkSession({
+    sessionId: input.providerSessionId,
+    cwd: input.cwd,
+    mcpServers: [],
+    ...(input.messageId ? { messageId: input.messageId } : {}),
+  });
+  return {
+    sessionId,
+    release: async () => {
+      try {
+        await server.client.closeSession(sessionId);
+      } catch (error) {
+        // The fork already persisted the thread; a close that fails only leaves
+        // an extra handle on the child, which is not a reason to discard the
+        // copy.
+        console.warn(
+          `[TRAE CLI] Could not release the forked session ${sessionId}: `
+          + (error instanceof Error ? error.message : String(error)),
+        );
+      }
+    },
+  };
+}
+
+/**
  * Maps a CloudCLI permission mode onto the ACP `mode` config value.
  *
  * TRAE CLI advertises `default` (Workspace Edit), `auto`, `plan` and
@@ -502,18 +544,31 @@ export const traecliRuntime: IProviderRuntime = {
 
     let server: AcpServerState | null = null;
     let acpSessionId: string | null = null;
+    const cwd = typeof options.cwd === 'string' && options.cwd
+      ? options.cwd
+      : typeof options.projectPath === 'string' && options.projectPath
+        ? options.projectPath
+        : process.cwd();
     try {
       server = await ensureAcpServer();
+      const storedId = context.resolveProviderSessionId(appSessionId);
+      const mapped = server.sessionByApp.get(appSessionId);
+      if (mapped && storedId && mapped !== storedId) {
+        // The row was repointed (an edit forked it onto a new thread). Drop the
+        // stale handle, or this turn would keep talking to the old thread.
+        server.sessionByApp.delete(appSessionId);
+        cancelPendingPermissionsForAcpSession(mapped, 'session was edited');
+        try {
+          await server.client.closeSession(mapped);
+        } catch {
+          // The CLI may already have released it.
+        }
+      }
+
       const existing = server.sessionByApp.get(appSessionId);
       if (existing) {
         acpSessionId = existing;
       } else {
-        const cwd = typeof options.cwd === 'string' && options.cwd
-          ? options.cwd
-          : typeof options.projectPath === 'string' && options.projectPath
-            ? options.projectPath
-            : process.cwd();
-        const storedId = context.resolveProviderSessionId(appSessionId);
         if (storedId) {
           // A resumed conversation keeps its TRAE thread id. If the CLI no
           // longer holds it (deleted on disk), start a fresh thread rather
@@ -596,7 +651,12 @@ export const traecliRuntime: IProviderRuntime = {
     });
 
     try {
-      const { stopReason } = await server.client.prompt(acpSessionId, command);
+      // Attachments ride ACP content blocks; the CLI advertises image input,
+      // and a path-only fallback would lose the bytes it can read natively.
+      const prompt = Array.isArray(options.images) && options.images.length > 0
+        ? await buildAcpPromptBlocks(command, options.images, cwd)
+        : command;
+      const { stopReason } = await server.client.prompt(acpSessionId, prompt);
       if (stopReason === 'cancelled') {
         writer.send(createCompleteMessage({
           provider: 'traecli',
@@ -661,11 +721,18 @@ export const traecliRuntime: IProviderRuntime = {
 
   async disposeSession(sessionId: string): Promise<void> {
     const server = acpServer;
-    const acpSessionId = server?.sessionByApp.get(sessionId);
-    if (!server || !acpSessionId) {
+    if (!server) {
       return;
     }
+    // Callers hold either the app id (chat surfaces) or the ACP id (rewind and
+    // btw bookkeeping); accept both.
+    const acpSessionId = server.sessionByApp.get(sessionId) ?? sessionId;
     server.sessionByApp.delete(sessionId);
+    for (const [appSessionId, mapped] of server.sessionByApp) {
+      if (mapped === acpSessionId) {
+        server.sessionByApp.delete(appSessionId);
+      }
+    }
     try {
       await server.client.closeSession(acpSessionId);
     } catch {

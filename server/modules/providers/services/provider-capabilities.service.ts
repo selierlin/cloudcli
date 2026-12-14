@@ -340,7 +340,8 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
   },
   traecli: {
     provider: 'traecli',
-    effortLevels: [],
+    // ACP's `reasoning_effort` option advertises exactly these two levels.
+    effortLevels: ['low', 'high'],
     // `default` and `auto` keep TRAE CLI's workspace-write sandbox; they differ
     // only in whether ACP permission requests reach the chat UI (`default`) or
     // are answered with the CLI's allow-once option (`auto`). `plan` maps to
@@ -348,18 +349,24 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     // `bypass_permissions`, which removes the sandbox entirely.
     permissionModes: ['default', 'auto', 'bypassPermissions', 'plan'],
     defaultPermissionMode: 'default',
-    // Attachments are not passed through the ACP bridge yet.
-    supportsImages: false,
+    // Images ride ACP `image` content blocks; the CLI advertises image input
+    // and its model catalog lists the accepted MIME types.
+    supportsImages: true,
     supportsFiles: false,
     supportsAbort: true,
     supportsPermissionRequests: true,
     // The rollout records a `token_count` event per turn.
     supportsTokenUsage: true,
-    supportsEffort: false,
-    supportsMessageEditing: false,
-    // TRAE CLI's ACP server advertises `session/fork`, but CloudCLI does not
-    // wire a fork adapter for it yet.
-    supportsSessionForking: false,
+    supportsEffort: true,
+    // Editing rides TRAE's fork: the kept prefix is copied into a new thread
+    // and the row is repointed, because ACP has no rewind request. See
+    // TraecliSessionsProvider.rewindSession.
+    supportsMessageEditing: true,
+    // Forking materialises ACP's `session/fork`; its only anchor is a turn
+    // boundary. See TraecliForkProvider.
+    supportsSessionForking: true,
+    // The composer's run-time aside needs a native side-question channel,
+    // which TRAE's ACP server does not expose (TUI `/btw` is not one).
     supportsSideQuestions: false,
     supportsSteering: false,
     supportsContextClearing: false,

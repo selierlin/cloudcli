@@ -65,3 +65,12 @@ test('side questions are supported by claude, codex and opencode, not by cursor'
     assert.equal(capabilities.supportsSideQuestions, supported, `${provider}: supportsSideQuestions`);
   }
 });
+
+test('TRAE CLI exposes forking, editing, images and the two ACP effort levels', () => {
+  const capabilities = providerCapabilitiesService.getProviderCapabilities('traecli');
+  assert.equal(capabilities.supportsSessionForking, true);
+  assert.equal(capabilities.supportsMessageEditing, true);
+  assert.equal(capabilities.supportsImages, true);
+  assert.equal(capabilities.supportsEffort, true);
+  assert.deepEqual(capabilities.effortLevels, ['low', 'high']);
+});

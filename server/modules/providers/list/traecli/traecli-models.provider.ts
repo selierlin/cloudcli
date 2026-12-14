@@ -29,6 +29,17 @@ import {
 const TRAECLI_PREFERRED_DEFAULT_MODEL = 'DeepSeek-V4.1-Flash';
 
 /**
+ * Reasoning levels TRAE CLI's ACP `reasoning_effort` option accepts.
+ *
+ * The catalog command does not report per-model effort, and ACP advertises the
+ * same two values for every session, so every model carries them; a model that
+ * cannot reason simply ignores the selection.
+ */
+const TRAECLI_EFFORT: NonNullable<ProviderModelOption['effort']> = {
+  values: [{ value: 'low' }, { value: 'high' }],
+};
+
+/**
  * Curated TRAE CLI fallback catalog.
  *
  * The real catalog is the account's server-side model list, read through
@@ -42,6 +53,7 @@ export const TRAECLI_PREDEFINED_MODELS: ProviderModelsDefinition = {
       value: 'default',
       label: 'TRAE default',
       description: 'The model TRAE CLI selects for a new session.',
+      effort: TRAECLI_EFFORT,
     },
   ],
   DEFAULT: 'default',
@@ -365,6 +377,7 @@ export function loadTraecliModels(): ProviderModelsDefinition | null {
       label: model.label,
       ...(model.description ? { description: model.description } : {}),
       ...(model.group ? { group: model.group } : {}),
+      effort: TRAECLI_EFFORT,
     });
     if (model.isDefault && !defaultModel) {
       defaultModel = model.value;

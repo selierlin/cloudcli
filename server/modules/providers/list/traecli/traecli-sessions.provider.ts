@@ -1,6 +1,18 @@
 import fs from 'node:fs';
 
+import { sessionsDb } from '@/modules/database/index.js';
+import { TraecliForkProvider } from '@/modules/providers/list/traecli/traecli-fork.provider.js';
 import { readTraecliThread } from '@/modules/providers/list/traecli/traecli-models.provider.js';
+import {
+  cleanUserText,
+  INJECTED_USER_MESSAGE_RE,
+  INSTRUCTIONS_FILE_MESSAGE_RE,
+  readContentText,
+  readTraecliTurnPlan,
+  resolveTraecliEditBoundary,
+  readTurnId,
+} from '@/modules/providers/list/traecli/traecli-rollout.js';
+import { traecliRuntime } from '@/modules/providers/list/traecli/traecli-runtime.provider.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import type {
   AnyRecord,
@@ -9,6 +21,7 @@ import type {
   NormalizedMessage,
 } from '@/shared/types.js';
 import {
+  AppError,
   createNormalizedMessage,
   readObjectRecord,
   readOptionalString,
@@ -31,47 +44,8 @@ const EMPTY_HISTORY: FetchHistoryResult = {
 // using the same response_item/event_msg envelope as the Codex rollouts it was
 // built from. Only the conversation-bearing rows are read here: session
 // metadata, turn context, compaction markers and lifecycle events are not
-// transcript rows.
-
-/**
- * Blocks Codex/TRAE inject as user messages instead of user text. TRAE also
- * prepends a `<system-reminder>` carrying skills and environment rules.
- */
-const INJECTED_USER_MESSAGE_RE = /^\s*<(environment_context|user_instructions|system-reminder)>[\s\S]*<\/\1>\s*$/;
-/**
- * TRAE also injects the project instruction files (`AGENTS.md`, and Claude's
- * compatibility file) as a user message headed by this line; the rest of that
- * message mixes the instructions with the environment context, so the header
- * alone identifies it.
- */
-const INSTRUCTIONS_FILE_MESSAGE_RE = /^\s*# (?:AGENTS|CLAUDE)\.md instructions for /;
-const USER_INSTRUCTIONS_BLOCK_RE = /<user_instructions>[\s\S]*?<\/user_instructions>\s*/g;
-const WORKING_DIRECTORY_PREFIX_RE = /^\[Working directory: [^\]\n]*\]\n+/;
-
-/** Renders one message payload's `content` (string, or a block list) to text. */
-function readContentText(content: unknown): string {
-  const direct = readOptionalString(content);
-  if (direct !== undefined) {
-    return direct;
-  }
-  if (!Array.isArray(content)) {
-    return '';
-  }
-  const parts: string[] = [];
-  for (const raw of content) {
-    const block = readObjectRecord(raw);
-    // ACP tool updates wrap the text one level deeper as
-    // `{ type: 'content', content: { type: 'text', text } }`.
-    const nested = readObjectRecord(block?.content);
-    const text = readOptionalString(block?.text)
-      ?? readOptionalString(block?.content)
-      ?? readOptionalString(nested?.text);
-    if (text) {
-      parts.push(text);
-    }
-  }
-  return parts.join('');
-}
+// transcript rows. The injected-context filters live in `traecli-rollout.ts`
+// because the fork adapter must agree with this reader on what a turn is.
 
 /** Renders a tool output (string, block list or structured object) for the transcript card. */
 function renderToolOutput(output: unknown): string {
@@ -100,14 +74,6 @@ function parseToolInput(raw: unknown): unknown {
   } catch {
     return text;
   }
-}
-
-/** Removes injected context/instruction blocks from a stored user message. */
-function cleanUserText(text: string): string {
-  return text
-    .replace(WORKING_DIRECTORY_PREFIX_RE, '')
-    .replace(USER_INSTRUCTIONS_BLOCK_RE, '')
-    .trim();
 }
 
 /** Reads one XML-like tag's inner text from a slash-command record, or null. */
@@ -208,6 +174,10 @@ function normalizeRolloutEntry(
           return [];
         }
       }
+      // The turn is TRAE's smallest forkable unit, so every text row carries the
+      // same `forkAnchorId`. Only a user's own prompt is editable: injected
+      // context never reaches this branch, so the text kind alone is enough.
+      const turnId = readTurnId(payload);
       return [createNormalizedMessage({
         id: `${baseId}-${role}`,
         kind: 'text',
@@ -216,6 +186,8 @@ function normalizeRolloutEntry(
         sessionId,
         provider: PROVIDER,
         ...(timestamp ? { timestamp } : {}),
+        ...(turnId ? { forkAnchorId: turnId } : {}),
+        ...(turnId && role === 'user' ? { transcriptAnchorId: turnId } : {}),
       })];
     }
 
@@ -421,6 +393,8 @@ export function readTraecliContentUpdatedAt(rolloutPath: string): string | null 
  * Consumed by `sessionsService`.
  */
 export class TraecliSessionsProvider implements IProviderSessions {
+  private readonly fork = new TraecliForkProvider();
+
   normalizeMessage(raw: unknown, sessionId: string | null): NormalizedMessage[] {
     const event = readObjectRecord(raw);
     if (!event) {
@@ -502,5 +476,94 @@ export class TraecliSessionsProvider implements IProviderSessions {
       limit: normalizedLimit,
       ...(result.tokenUsage ? { tokenUsage: result.tokenUsage } : {}),
     };
+  }
+
+  /**
+   * Resolves where an edited prompt must resume from.
+   *
+   * The anchor is a turn id (`transcriptAnchorId`), because TRAE can only cut
+   * between turns. The answer is the previous turn's id, which the rewind then
+   * forks through; the first prompt answers `null` and starts over.
+   */
+  async resolveEditAnchor(
+    sessionId: string,
+    anchorId: string,
+  ): Promise<{ found: boolean; resumeThroughId: string | null }> {
+    const missing = { found: false, resumeThroughId: null };
+    const row = sessionsDb.getSessionById(sessionId);
+    const providerSessionId = row?.provider_session_id?.trim();
+    if (!row || !providerSessionId) {
+      return missing;
+    }
+
+    const rolloutPath = readTraecliThread(providerSessionId)?.rolloutPath ?? row.jsonl_path;
+    if (!rolloutPath) {
+      return missing;
+    }
+    return resolveTraecliEditBoundary(readTraecliTurnPlan(rolloutPath), anchorId);
+  }
+
+  /**
+   * Rewinds a TRAE session so `keepThroughId` is the last turn it holds.
+   *
+   * The CLI has no truncation: an edit materialises a fork of the kept prefix
+   * and moves the row onto it, exactly like the fork action. `null` has no
+   * prefix at all, so the row is detached and the next run starts a fresh
+   * thread. The pre-edit thread is recorded as superseded so neither the
+   * indexer nor the history reader offers it back.
+   */
+  async rewindSession(sessionId: string, keepThroughId: string | null): Promise<void> {
+    const row = sessionsDb.getSessionById(sessionId);
+    const providerSessionId = row?.provider_session_id?.trim();
+    if (!row || !providerSessionId) {
+      throw new AppError('This session has not produced a transcript yet.', {
+        code: 'EDIT_SOURCE_NOT_READY',
+        statusCode: 409,
+      });
+    }
+    const sourceJsonlPath = row.jsonl_path ?? null;
+
+    if (keepThroughId === null) {
+      sessionsDb.supersedeAndDetachSession(sessionId, {
+        providerSessionId,
+        provider: PROVIDER,
+        jsonlPath: sourceJsonlPath,
+      });
+      await releaseTraecliSession(providerSessionId);
+      return;
+    }
+
+    const forked = await this.fork.forkSession({
+      providerSessionId,
+      jsonlPath: sourceJsonlPath,
+      projectPath: row.project_path ?? '',
+      upToAnchorId: keepThroughId,
+    });
+    sessionsDb.repointSessionToProviderSession(sessionId, {
+      providerSessionId: forked.providerSessionId,
+      jsonlPath: forked.jsonlPath ?? '',
+      supersededProviderSessionId: providerSessionId,
+      supersededJsonlPath: sourceJsonlPath,
+    });
+    await releaseTraecliSession(providerSessionId);
+  }
+}
+
+/**
+ * Best-effort release of one TRAE thread whose transcript was just edited away.
+ *
+ * The ACP child keeps the thread open for the life of the process; leaving it
+ * live would let the CLI keep appending to a conversation the row no longer
+ * points at. A close the child rejects is not a reason to fail the edit the
+ * user already committed to.
+ */
+async function releaseTraecliSession(providerSessionId: string): Promise<void> {
+  try {
+    await traecliRuntime.disposeSession?.(providerSessionId);
+  } catch (error) {
+    console.warn(
+      `[TRAE CLI] Could not release the edited-away session ${providerSessionId}: `
+      + (error instanceof Error ? error.message : String(error)),
+    );
   }
 }
