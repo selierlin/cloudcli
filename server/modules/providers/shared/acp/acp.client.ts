@@ -490,6 +490,9 @@ export class AcpClient {
     if (!sessionId) {
       throw new Error(`${this.logPrefix} session/fork did not return a session id.`);
     }
+    // The copy inherits the source thread's config options; caching them lets a
+    // caller pin the fork's model before its first turn.
+    this.rememberConfigOptions(sessionId, result?.configOptions);
     return sessionId;
   }
 

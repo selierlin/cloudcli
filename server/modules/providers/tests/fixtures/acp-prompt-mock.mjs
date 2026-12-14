@@ -19,6 +19,16 @@ const handle = (line) => {
     return;
   }
 
+  if (message.method === 'session/fork') {
+    const configOptions = [{ id: 'model', options: [{ value: 'fork-model' }] }];
+    send({
+      jsonrpc: '2.0',
+      id: message.id,
+      result: { sessionId: 'fork-1', configOptions },
+    });
+    return;
+  }
+
   if (message.method === '_session/steering') {
     send({
       jsonrpc: '2.0',

@@ -19,6 +19,8 @@ import type {
   FetchHistoryOptions,
   FetchHistoryResult,
   NormalizedMessage,
+  SubagentActivity,
+  SubagentInfo,
 } from '@/shared/types.js';
 import {
   AppError,
@@ -26,6 +28,7 @@ import {
   readObjectRecord,
   readOptionalString,
   sliceTailPage,
+  truncateSubagentActivity,
 } from '@/shared/utils.js';
 
 const PROVIDER = 'traecli' as const;
@@ -138,6 +141,99 @@ type RolloutParseResult = {
   messages: NormalizedMessage[];
   tokenUsage?: { used: number; total: number };
 };
+
+/** Upper bound on how much of a subagent's timeline reaches the client. */
+const MAX_TRANSMITTED_SUBAGENT_ACTIVITIES = 200;
+
+/** One `Agent` call whose child thread may hold a timeline to attach. */
+type TraecliSubagentRecord = {
+  callId: string;
+  threadId: string | null;
+  description?: string;
+  type?: string;
+  name?: string;
+  model?: string;
+  completed: boolean;
+  message?: NormalizedMessage;
+};
+
+/** Flattens a child thread's rows into the activity list a subagent panel renders. */
+function toSubagentActivities(messages: NormalizedMessage[]): SubagentActivity[] {
+  const activities: SubagentActivity[] = [];
+  const toolsByCallId = new Map<string, SubagentActivity>();
+  for (const message of messages) {
+    if ((message.kind === 'text' && message.role === 'assistant') || message.kind === 'thinking') {
+      if (!message.content) {
+        continue;
+      }
+      activities.push({
+        kind: message.kind === 'thinking' ? 'thinking' : 'text',
+        content: message.content,
+        ...(message.timestamp ? { timestamp: message.timestamp } : {}),
+      });
+      continue;
+    }
+    if (message.kind === 'tool_use' && message.toolId) {
+      const entry: SubagentActivity = {
+        kind: 'tool',
+        toolId: message.toolId,
+        toolName: message.toolName,
+        ...(message.toolInput !== undefined ? { toolInput: message.toolInput } : {}),
+        ...(message.timestamp ? { timestamp: message.timestamp } : {}),
+      };
+      toolsByCallId.set(message.toolId, entry);
+      activities.push(entry);
+      continue;
+    }
+    if (message.kind === 'tool_result' && message.toolId) {
+      const entry = toolsByCallId.get(message.toolId);
+      if (entry) {
+        entry.toolResult = {
+          ...(message.content !== undefined ? { content: message.content } : {}),
+          ...(message.isError ? { isError: true } : {}),
+        };
+      }
+    }
+  }
+  return activities;
+}
+
+/** Reads a spawned agent's own rollout (TRAE stores one thread per agent). */
+function readTraecliSubagentActivities(threadId: string): SubagentActivity[] {
+  const thread = readTraecliThread(threadId);
+  if (!thread) {
+    return [];
+  }
+  return toSubagentActivities(readRollout(thread.rolloutPath, threadId).messages);
+}
+
+/**
+ * Hangs each spawned agent's timeline and lifecycle off the `Agent` row that
+ * started it, the shape every provider's subagent panel consumes.
+ */
+function attachTraecliSubagents(records: Map<string, TraecliSubagentRecord>): void {
+  for (const record of records.values()) {
+    if (!record.message) {
+      continue;
+    }
+    const activities = record.threadId ? readTraecliSubagentActivities(record.threadId) : [];
+    const subagent: SubagentInfo = {
+      id: record.threadId ?? record.callId,
+      status: record.completed ? 'completed' : 'running',
+      ...(record.description ? { description: record.description } : {}),
+      ...(record.type ? { type: record.type } : {}),
+      ...(record.name ? { name: record.name } : {}),
+      ...(record.model ? { model: record.model } : {}),
+      ...(activities.length > 0 ? { activityCount: activities.length } : {}),
+    };
+    record.message.subagent = subagent;
+    if (activities.length > 0) {
+      record.message.subagentTools = activities
+        .slice(-MAX_TRANSMITTED_SUBAGENT_ACTIVITIES)
+        .map(truncateSubagentActivity);
+    }
+  }
+}
 
 /** Converts one rollout row into normalized rows, or nothing when it is not a transcript row. */
 function normalizeRolloutEntry(
@@ -254,6 +350,19 @@ function readRollout(rolloutPath: string, sessionId: string): RolloutParseResult
 
   const messages: NormalizedMessage[] = [];
   let tokenUsage: { used: number; total: number } | undefined;
+  // Spawn events name the child thread after the `Agent` call row; the maps
+  // join the two, and the child rollout supplies the timeline.
+  const subagentsByCallId = new Map<string, TraecliSubagentRecord>();
+  const subagentsByThreadId = new Map<string, TraecliSubagentRecord>();
+  const readSubagentRecord = (callId: string): TraecliSubagentRecord => {
+    const existing = subagentsByCallId.get(callId);
+    if (existing) {
+      return existing;
+    }
+    const created: TraecliSubagentRecord = { callId, threadId: null, completed: false };
+    subagentsByCallId.set(callId, created);
+    return created;
+  };
 
   content.split(/\r?\n/).forEach((line, index) => {
     const trimmed = line.trim();
@@ -273,6 +382,39 @@ function readRollout(rolloutPath: string, sessionId: string): RolloutParseResult
 
     if (entry.type === 'event_msg') {
       const payload = readObjectRecord(entry.payload);
+      const item = readObjectRecord(payload?.item);
+      if (item?.type === 'CollabAgentToolCall' && item.tool === 'spawn_agent') {
+        const callId = readOptionalString(item.id);
+        const receiverIds = Array.isArray(item.receiver_thread_ids)
+          ? item.receiver_thread_ids.filter((value): value is string => typeof value === 'string')
+          : [];
+        const threadId = receiverIds[0];
+        if (callId && threadId) {
+          const record = readSubagentRecord(callId);
+          record.threadId = threadId;
+          record.model = readOptionalString(item.model) ?? record.model;
+          const receiver = Array.isArray(item.receiver_agents)
+            ? readObjectRecord(item.receiver_agents[0])
+            : undefined;
+          record.name = readOptionalString(receiver?.agent_nickname) ?? record.name;
+          subagentsByThreadId.set(threadId, record);
+        }
+      } else if (item?.type === 'SubAgentActivity') {
+        const threadId = readOptionalString(item.agent_thread_id);
+        const record = threadId ? subagentsByThreadId.get(threadId) : undefined;
+        if (record) {
+          record.completed = record.completed || item.kind === 'completed';
+          record.name = record.name ?? readOptionalString(item.agent_path)?.split('/').filter(Boolean).pop();
+        }
+      } else if (item?.type === 'TaskNotification') {
+        const notification = readObjectRecord(item.task_notification);
+        const completion = readObjectRecord(notification?.completion);
+        const threadId = readOptionalString(completion?.childThreadId);
+        const record = threadId ? subagentsByThreadId.get(threadId) : undefined;
+        if (record && completion?.status === 'completed') {
+          record.completed = true;
+        }
+      }
       if (payload?.type === 'token_count') {
         const info = readObjectRecord(payload.info);
         const usage = readObjectRecord(info?.total_token_usage);
@@ -304,8 +446,28 @@ function readRollout(rolloutPath: string, sessionId: string): RolloutParseResult
       return;
     }
 
-    messages.push(...normalizeRolloutEntry(entry, index, sessionId));
+    const normalized = normalizeRolloutEntry(entry, index, sessionId);
+    messages.push(...normalized);
+
+    // TRAE records a spawn as an `Agent` function call whose arguments carry
+    // the description and preset; the child thread id arrives in the paired
+    // `CollabAgentToolCall` event.
+    const payload = readObjectRecord(entry.payload);
+    if (payload?.type === 'function_call' && payload.name === 'Agent') {
+      const callId = readOptionalString(payload.call_id) ?? readOptionalString(payload.id);
+      if (callId) {
+        const args = readObjectRecord(parseToolInput(payload.arguments));
+        const record = readSubagentRecord(callId);
+        record.message = normalized.find(
+          (message) => message.kind === 'tool_use' && message.toolId === callId,
+        ) ?? record.message;
+        record.description = readOptionalString(args?.description) ?? record.description;
+        record.type = readOptionalString(args?.subagent_type) ?? record.type;
+      }
+    }
   });
+
+  attachTraecliSubagents(subagentsByCallId);
 
   return { messages, ...(tokenUsage ? { tokenUsage } : {}) };
 }

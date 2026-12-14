@@ -92,6 +92,25 @@ test('prompt sends a plain string as one text block and a block list verbatim', 
   }
 });
 
+test('forkSession caches the copy’s config options so its model can be pinned', async () => {
+  const child = spawn(process.execPath, [PROMPT_MOCK_SERVER], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const client = new AcpClient(child, {
+    onMessageChunk: () => {},
+    onRequestPermission: () => {},
+  });
+
+  try {
+    const sessionId = await client.forkSession({ sessionId: 'acp-1', cwd: '/tmp' });
+    assert.equal(sessionId, 'fork-1');
+    assert.deepEqual(
+      client.getSessionConfigOptions('fork-1'),
+      [{ id: 'model', options: [{ value: 'fork-model' }] }],
+    );
+  } finally {
+    client.close();
+  }
+});
+
 test('steer sends _session/steering with the prompt blocks and reports the outcome', async () => {
   const child = spawn(process.execPath, [PROMPT_MOCK_SERVER], { stdio: ['pipe', 'pipe', 'pipe'] });
   const chunks: string[] = [];

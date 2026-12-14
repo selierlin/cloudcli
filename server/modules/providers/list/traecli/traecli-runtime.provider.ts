@@ -116,20 +116,73 @@ function sealSegments(run: ActiveRun): void {
   run.thinkingBuffer = '';
 }
 
+/** Prefix of TRAE's internal subagent lifecycle rows (started/completed). */
+const SUBAGENT_ACTIVITY_PREFIX = 'subagent-activity:';
+
+/**
+ * Settles the spawning `Agent` card when TRAE reports the child's end.
+ *
+ * The child's own rows are not streamed over ACP, so its timeline reaches the
+ * client on the next history read; the status is the one thing the panel can
+ * still update live.
+ */
+function settleSubagentFromActivity(
+  run: ActiveRun,
+  toolCallId: string,
+  input: AnyRecord | null | undefined,
+): void {
+  const activityKind = readOptionalString(input?.activityKind);
+  if (activityKind !== 'completed' && activityKind !== 'failed') {
+    return;
+  }
+  const spawnCallId = toolCallId.slice(SUBAGENT_ACTIVITY_PREFIX.length);
+  run.writer.send(createNormalizedMessage({
+    kind: 'task_status',
+    event: 'updated',
+    status: activityKind,
+    toolId: spawnCallId,
+    toolUseId: spawnCallId,
+    // Names the child thread, which is what a later history read keys on.
+    ...(readOptionalString(input?.agentThreadId) ? { taskId: readOptionalString(input?.agentThreadId)! } : {}),
+    sessionId: run.appSessionId,
+    provider: 'traecli',
+  }));
+}
+
 /** Records tool-call metadata so a later ACP permission request can name the tool and show its input. */
 function handleAcpToolCall(sessionId: string, toolCall: AcpToolCallUpdate): void {
   const run = activeRuns.get(sessionId);
   if (!run) {
     return;
   }
+  if (toolCall.toolCallId.startsWith(SUBAGENT_ACTIVITY_PREFIX)) {
+    settleSubagentFromActivity(run, toolCall.toolCallId, readObjectRecord(toolCall.input));
+    return;
+  }
   run.toolCalls.set(toolCall.toolCallId, toolCall);
   sealSegments(run);
+  const input = readObjectRecord(toolCall.input);
+  const receiverIds = Array.isArray(input?.receiverThreadIds)
+    ? input.receiverThreadIds.filter((value): value is string => typeof value === 'string')
+    : [];
   for (const message of run.normalize({
     type: 'tool_call',
     toolCallId: toolCall.toolCallId,
     toolName: toolCall.toolName,
     input: toolCall.input,
   }, run.appSessionId)) {
+    // A spawn is the one tool call whose card becomes a subagent container; the
+    // child thread id is in the ACP input, and the title names the task.
+    if (receiverIds[0] && message.kind === 'tool_use') {
+      message.subagent = {
+        id: receiverIds[0],
+        status: 'running',
+        ...(toolCall.toolName.startsWith('Spawn ')
+          ? { description: toolCall.toolName.slice('Spawn '.length) }
+          : {}),
+        ...(readOptionalString(input?.model) ? { model: readOptionalString(input?.model)! } : {}),
+      };
+    }
     run.writer.send(message);
   }
 }
@@ -145,6 +198,10 @@ function handleAcpToolCallUpdate(sessionId: string, update: AnyRecord): void {
   }
   const toolCallId = typeof update.toolCallId === 'string' ? update.toolCallId : undefined;
   if (!toolCallId) {
+    return;
+  }
+  if (toolCallId.startsWith(SUBAGENT_ACTIVITY_PREFIX)) {
+    settleSubagentFromActivity(run, toolCallId, readObjectRecord(update.rawInput));
     return;
   }
   for (const message of run.normalize({
@@ -488,7 +545,7 @@ function resolveTraecliAcpMode(permissionMode: TraecliPermissionMode): string {
 async function applyTraecliConfig(
   client: AcpClient,
   acpSessionId: string,
-  permissionMode: TraecliPermissionMode,
+  permissionMode: TraecliPermissionMode | null,
   model: string | null,
   effort: string | null,
 ): Promise<void> {
@@ -533,7 +590,11 @@ async function applyTraecliConfig(
     return 'absent';
   };
 
-  const appliedMode = await setOption(['mode'], resolveTraecliAcpMode(permissionMode));
+  // A caller with no mode to apply (the side-question fork must stay read-only)
+  // passes null and leaves the thread's inherited policy untouched.
+  const appliedMode = permissionMode
+    ? await setOption(['mode'], resolveTraecliAcpMode(permissionMode))
+    : 'absent';
   if (appliedMode === 'unsupported' || appliedMode === 'failed') {
     // `plan` is the one mode whose guarantee (no file is modified) is lost if
     // the harness silently keeps an earlier mode, which may be Full Access.
@@ -601,6 +662,9 @@ async function askTraecliSideQuestion(
     // The watcher indexes every top-level thread; the tombstone keeps this
     // private copy out of the sidebar for the life of the copy.
     retireProviderSession(sessionId);
+    // Ask with the model the conversation uses instead of the CLI default; the
+    // fork's inherited read-only mode is left alone.
+    await applyTraecliConfig(server.client, sessionId, null, request.model, null);
 
     const abortListener = (): void => {
       server?.client.cancel(sessionId);
