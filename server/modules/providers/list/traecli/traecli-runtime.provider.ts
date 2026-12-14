@@ -785,10 +785,14 @@ export const traecliRuntime: IProviderRuntime = {
     });
 
     try {
-      // Attachments ride ACP content blocks; the CLI advertises image input,
-      // and a path-only fallback would lose the bytes it can read natively.
-      const prompt = Array.isArray(options.images) && options.images.length > 0
-        ? await buildAcpPromptBlocks(command, options.images, cwd)
+      // Attachments ride ACP content blocks: images as inline bytes, everything
+      // else as a `resource_link` the CLI reads with its own file tools.
+      const attachments = [
+        ...(Array.isArray(options.images) ? options.images : []),
+        ...(Array.isArray(options.files) ? options.files : []),
+      ];
+      const prompt = attachments.length > 0
+        ? await buildAcpPromptBlocks(command, attachments, cwd)
         : command;
       const { stopReason } = await server.client.prompt(acpSessionId, prompt);
       if (stopReason === 'cancelled') {

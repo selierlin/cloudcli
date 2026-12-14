@@ -352,7 +352,9 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     // Images ride ACP `image` content blocks; the CLI advertises image input
     // and its model catalog lists the accepted MIME types.
     supportsImages: true,
-    supportsFiles: false,
+    // Non-image attachments ride ACP `resource_link` blocks, which TRAE reads
+    // through its own file tools (verified against the live CLI).
+    supportsFiles: true,
     supportsAbort: true,
     supportsPermissionRequests: true,
     // The rollout records a `token_count` event per turn.
@@ -370,7 +372,11 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     // it afterwards. See traecliRuntime.askSideQuestion.
     supportsSideQuestions: true,
     supportsSteering: false,
-    supportsContextClearing: false,
+    // Clearing detaches the row and marks the old thread superseded, exactly
+    // like a first-message edit. History keeps reading it through the
+    // superseded transcript path (TraecliSessionsProvider.fetchHistory accepts
+    // `providerSessionId`/`transcriptPath`), and the indexer skips it.
+    supportsContextClearing: true,
   },
 };
 

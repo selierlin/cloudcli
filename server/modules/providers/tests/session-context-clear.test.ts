@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { ClaudeSessionSynchronizer } from '@/modules/providers/list/claude/claude-session-synchronizer.provider.js';
+import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerTokenUsageService } from '@/modules/providers/services/provider-token-usage.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
@@ -207,5 +208,38 @@ test('a session cleared before its transcript was indexed gets its history once 
 
     const history = await sessionsService.fetchHistory(sessionId);
     assert.deepEqual(history.messages.map((message) => message.content), ['one', 'reply one', 'Context cleared']);
+  });
+});
+
+test('clearing TRAE context releases the provider-side thread so the next turn starts fresh', { concurrency: false }, async () => {
+  await withIsolatedSessions(async () => {
+    const sessionId = 'trae-context';
+    sessionsDb.createSession(
+      sessionId,
+      'traecli',
+      PROJECT_PATH,
+      'TRAE context',
+      '2026-01-01T00:00:00.000Z',
+      '2026-01-01T00:00:10.000Z',
+      '/tmp/trae-context-does-not-exist.jsonl',
+    );
+
+    const runtime = providerRegistry.resolveProvider('traecli').runtime;
+    const original = runtime.disposeSession;
+    const released: string[] = [];
+    runtime.disposeSession = async (id: string): Promise<void> => {
+      released.push(id);
+    };
+    try {
+      assert.deepEqual(
+        await sessionsService.clearSessionContext(sessionId),
+        { sessionId, cleared: true },
+      );
+    } finally {
+      runtime.disposeSession = original;
+    }
+
+    assert.deepEqual(released, [sessionId], 'the live ACP handle is released, not reused');
+    assert.equal(sessionsDb.getSessionById(sessionId)?.provider_session_id, null);
   });
 });

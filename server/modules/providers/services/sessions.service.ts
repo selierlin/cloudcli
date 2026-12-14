@@ -1022,6 +1022,19 @@ export const sessionsService = {
 
     const cleared = sessionsDb.clearProviderSessionContext(sessionId);
     if (cleared) {
+      // Release the provider-side conversation so the next turn cannot resume
+      // the thread the user just left. A runtime that keeps a handle past the
+      // row (TRAE's ACP child, DSH) would otherwise keep answering on it.
+      // Best-effort: a provider that cannot release it still starts fresh,
+      // because the row no longer carries a provider session id.
+      try {
+        await providerRegistry.resolveProvider(provider).runtime.disposeSession?.(sessionId);
+      } catch (error) {
+        console.warn(
+          `[Sessions] Could not release ${provider} session ${sessionId} after clearing its context:`,
+          error,
+        );
+      }
       // The cached transcript is the one the session just left.
       sessionHistoryCache.invalidate(sessionId);
       // Context clearing moves no content version: the unread state of what the

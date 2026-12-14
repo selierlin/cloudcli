@@ -187,6 +187,30 @@ test('editing refuses a prompt whose turn has no reply to anchor the cut on', ()
   assert.deepEqual(resolveTraecliEditBoundary(turns, 'turn-1'), { found: false, resumeThroughId: null });
 });
 
+test('history reads a cleared context through its superseded transcript path', async () => {
+  const { directory, filePath } = writeRollout([
+    messageRow({ role: 'user', turnId: 'turn-0', id: 'user-0', text: 'before clear' }),
+    messageRow({ role: 'assistant', turnId: 'turn-0', id: 'msg_0', text: 'answer before clear' }),
+  ]);
+
+  try {
+    const history = await new TraecliSessionsProvider().fetchHistory('session-1', {
+      limit: null,
+      offset: 0,
+      // The session row no longer points at this thread; the cleared-context
+      // segment supplies both the old provider id and its transcript path.
+      providerSessionId: 'thread-no-longer-pointed-at',
+      transcriptPath: filePath,
+    });
+
+    assert.equal(history.messages.length, 2);
+    assert.equal(history.messages[0]!.content, 'before clear');
+    assert.equal(history.messages[1]!.content, 'answer before clear');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('history stamps the turn anchors users need for editing and forking', async () => {
   const { directory, filePath } = writeRollout([
     messageRow({ role: 'user', turnId: 'turn-0', id: 'user-0', text: 'first' }),
