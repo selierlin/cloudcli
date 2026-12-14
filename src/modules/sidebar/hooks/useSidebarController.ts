@@ -37,6 +37,17 @@ function readExpandedProjects(): Set<string> | null {
   }
 }
 
+/** Milliseconds for ordering conversation rows; missing or unreadable instants sort last. */
+function activityTimestamp(value: string | null | undefined): number {
+  const parsed = value ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/** True when `candidate` is a readable instant later than `current`. */
+function isNewerActivity(candidate: string, current: string | null | undefined): boolean {
+  return activityTimestamp(candidate) > activityTimestamp(current);
+}
+
 type ArchivedSessionsApiPayload = {
   success?: boolean;
   data?: {
@@ -427,39 +438,68 @@ export function useSidebarController({
     reloadRecentConversations();
   }, [debouncedSearchQuery, reloadRecentConversations, searchMode]);
 
-  // The Conversations list is only fetched when its tab opens, while `projects`
-  // is patched the moment a session is renamed from the workspace header. Fold
-  // those title changes into the rows already loaded, or a header rename would
-  // leave the highlighted conversation on its old name. The loaded rows are
-  // returned as-is when no session carries a different custom name, so
-  // unrelated `projects` updates do not re-render the list, and an empty
-  // summary never overwrites the id the server shows for an unnamed session.
-  const recentConversationsWithCurrentTitles = useMemo(() => {
+  // The Conversations list is a server-ordered snapshot fetched only when its
+  // tab opens, while `projects` is patched in place by both header renames and
+  // `session_upserted` events. Fold those title and activity changes into the
+  // rows already loaded, or a running session would keep its old name and stay
+  // frozen in place until a manual refresh refetched the feed. The loaded rows
+  // are returned as-is when no session carries a different title or a newer
+  // instant, so unrelated `projects` updates do not re-render the list, and an
+  // empty summary never overwrites the id the server shows for an unnamed
+  // session.
+  const recentConversationsWithCurrentMetadata = useMemo(() => {
     if (recentConversations.length === 0) {
       return recentConversations;
     }
 
     // Trimmed, because that is how the server derives a row's `sessionTitle`.
     const summaryBySessionId = new Map<string, string>();
+    const activityBySessionId = new Map<string, string>();
     for (const project of projects) {
       for (const session of project.sessions ?? []) {
         const summary = typeof session.summary === 'string' ? session.summary.trim() : '';
         if (summary) {
           summaryBySessionId.set(session.id, summary);
         }
+        const lastActivity = typeof session.lastActivity === 'string' ? session.lastActivity : '';
+        if (lastActivity && isNewerActivity(lastActivity, activityBySessionId.get(session.id))) {
+          activityBySessionId.set(session.id, lastActivity);
+        }
       }
     }
 
     let changed = false;
     const next = recentConversations.map((conversation) => {
+      let row = conversation;
       const summary = summaryBySessionId.get(conversation.sessionId);
-      if (summary === undefined || summary === conversation.sessionTitle) {
-        return conversation;
+      if (summary !== undefined && summary !== row.sessionTitle) {
+        row = { ...row, sessionTitle: summary };
       }
-      changed = true;
-      return { ...conversation, sessionTitle: summary };
+      // Only ever move an instant forward: a feed refetched moments ago can be
+      // newer than the project page the event list was patched from.
+      const lastActivity = activityBySessionId.get(conversation.sessionId);
+      if (lastActivity !== undefined && isNewerActivity(lastActivity, row.lastActivity)) {
+        row = { ...row, lastActivity };
+      }
+      if (row !== conversation) {
+        changed = true;
+      }
+      return row;
     });
-    return changed ? next : recentConversations;
+
+    if (!changed) {
+      return recentConversations;
+    }
+
+    // Pinned rows stay on top and each section is ordered by newest activity,
+    // mirroring the server's `isPinned DESC, updated_at DESC` order. The sort is
+    // stable, so equal instants keep the server's tie order.
+    return [...next].sort((rowA, rowB) => {
+      if (Boolean(rowA.isPinned) !== Boolean(rowB.isPinned)) {
+        return Number(Boolean(rowB.isPinned)) - Number(Boolean(rowA.isPinned));
+      }
+      return activityTimestamp(rowB.lastActivity) - activityTimestamp(rowA.lastActivity);
+    });
   }, [projects, recentConversations]);
 
   // A locally created session is patched straight into `projects`, but the
@@ -1741,7 +1781,7 @@ export function useSidebarController({
     archivedSessions: filteredArchivedSessions,
     archivedSessionsCount: archivedProjects.length + archivedSessions.length,
     isArchivedSessionsLoading,
-    recentConversations: recentConversationsWithCurrentTitles,
+    recentConversations: recentConversationsWithCurrentMetadata,
     recentConversationsTotal,
     recentConversationsHasMore,
     isRecentConversationsLoading,
