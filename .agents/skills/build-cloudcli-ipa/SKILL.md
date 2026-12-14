@@ -24,51 +24,6 @@ disable-model-invocation: true
   team 配置在 `~/.cloudcli/ios-build.conf` 或 `CLOUDCLI_IOS_TEAM_ID`。
 - 不要在本 skill 中把 App 安装或启动到真机；只产出 IPA，安装交给 AltStore。
 
-## 灵动岛 extension（CloudCLIActivityWidget）
-
-`ios/App/CloudCLIActivityWidget/` 是一个 WidgetKit app extension（bundle id
-`ai.cloudcli.mobile.activity`），提供实时活动 / 灵动岛渲染，由 `App` target 的
-"Embed Foundation Extensions" 拷贝阶段嵌进 `Payload/CloudCLI.app/PlugIns/`。
-
-- **不占免费账号的 3 个 App 槽位**（那说的是"同时安装的 App 数"，extension 属于主
-  App 的一部分），但它**要单独注册 1 个 App ID** —— CloudCLI 从 1 个变 2 个。
-  App ID 上限 10 个、每个 7 天过期；手机上 `AltStore → My Apps → View App IDs`
-  可核对，撞上限就等过期或先 `Deactivate` 别的 App 腾位。
-- **免费账号没有 App Group**：主 App 与 extension 互不可见，所以活动数据全部经
-  `ContentState` 传递（`CloudCLIActivityAttributes.swift` 必须同时编进两个
-  target）。不要给 extension 勾任何 entitlement（App Groups / Push / iCloud 都会
-  让 AltStore 重签失败），也不要在 extension 里读 UserDefaults。
-- `NSSupportsLiveActivities` 只在主 App 的 Info.plist；桥接里 `pushType` 恒为
-  `nil`——免费签名没有 aps entitlement，服务端推不动活动，真正的后台通知由 Bark
-  通道负责。
-- 真机验证（iPhone 设置 → Safari → 高级 → 网页检查器 需打开）。用
-  `registerPlugin` 取插件，**不要**用 `Capacitor.Plugins.X` —— 后者只有在有人调用过
-  `registerPlugin` 之后才被填充，新会话里必然是 `undefined`：
-
-```js
-void (async () => {
-  const LA = window.Capacitor.registerPlugin('CloudCLIActivity');
-  console.log(await LA.isSupported());                  // { supported, hasActivity }
-  await LA.end({ phase: 'done', dismissImmediately: true });  // 先清场，否则 start 会走复用分支
-  console.log(await LA.start({
-    sessionTitle: '测试会话', serverLabel: location.host, detail: 'Bash',
-    deepLink: 'cloudcli://open?url=' + encodeURIComponent(location.href),
-  }));
-  await LA.update({ phase: 'waiting', detail: '等待确认' });   // 岛变黄色手形
-  await LA.end({ phase: 'done' });                            // 收岛，锁屏留 ✓ 卡片
-})();
-```
-
-已验证（2026-11-22，免费 Apple ID + AltStore 重签）：`isSupported` 为
-`{supported:true}`；start 后切后台岛上是绿点 +「运行中」；update 到 `waiting`
-变黄色手形；end 收岛并在锁屏留下完成卡片。**未验证**：前端自动触发、切会话跟随、
-重启接管 —— 这些只走 `LiveActivityTracker`，与打包无关。
-
-**紧凑灵动岛不要放 `Text(timerInterval:)`**：模拟器实测，任何区间长度
-（60s / 1h / 24h / `distantFuture`）系统都会为计时器在两侧对称预留约 120pt，
-把紧凑岛从标准 153pt 撑到系统上限约 362pt，`.frame(width:)` 也压不回去。
-静态短文案（如「运行中」）只到约 202pt；计时器放在展开态和锁屏卡片里。
-
 ## Workflow
 
 1. 先检查状态，绝不丢弃用户改动：
@@ -100,8 +55,6 @@ CLOUDCLI_IOS_SIGN=1 ./.agents/skills/build-cloudcli-ipa/build-cloudcli-ipa.sh
 IPA="/Users/selier/Projects/open_projects/cloudcli/ios/App/build/CloudCLI-AltStore.ipa"
 stat -f 'path=%N size=%z modified=%Sm' "$IPA"
 unzip -l "$IPA" | rg 'Payload/CloudCLI.app/?$|Payload/CloudCLI.app/Info.plist'
-# 灵动岛 extension 必须真的嵌进去了，否则主 App 正常但岛上永远空白
-unzip -l "$IPA" | rg 'PlugIns/CloudCLIActivityWidget.appex/Info.plist'
 ls -lt "$HOME/Library/Mobile Documents/com~apple~CloudDocs/工具/" | head -3
 ```
 
