@@ -1005,11 +1005,11 @@ export function useChatComposerState({
         });
         return;
       }
-      if (askSideQuestion(sessionId, text, { model: currentProviderModel }, isConnected)) {
+      if (askSideQuestion(sessionId, text, { model: currentProviderModel, effort: currentProviderEffort }, isConnected)) {
         clearComposerAfterSideQuestion(text, scope);
       }
     },
-    [addMessage, askSideQuestion, clearComposerAfterSideQuestion, currentProviderModel, isConnected, refuseUnresolvedRouteSession, supportsSideQuestions, t],
+    [addMessage, askSideQuestion, clearComposerAfterSideQuestion, currentProviderEffort, currentProviderModel, isConnected, refuseUnresolvedRouteSession, supportsSideQuestions, t],
   );
 
   // Persist a message to send "when this finishes" and show it as the queued

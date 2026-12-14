@@ -485,6 +485,7 @@ function handleChatSideQuestion(
 
   const options = (data.options ?? {}) as AnyRecord;
   const model = typeof options.model === 'string' && options.model.trim() ? options.model.trim() : null;
+  const effort = typeof options.effort === 'string' && options.effort.trim() ? options.effort.trim() : null;
 
   // Not awaited: the frame is accepted as soon as the question is admitted,
   // and the answer streams in through started/delta/done/error broadcasts.
@@ -503,6 +504,7 @@ function handleChatSideQuestion(
         sideQuestionId,
         question,
         model,
+        effort,
       },
       dependencies.runtime,
     )

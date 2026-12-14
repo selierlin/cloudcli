@@ -200,9 +200,12 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     // own sandbox policy, so neither mode rewrites the harness configuration.
     permissionModes: ['default', 'auto'],
     defaultPermissionMode: 'default',
-    // Attachments are not passed through the ACP bridge yet.
-    supportsImages: false,
-    supportsFiles: false,
+    // Attachments ride the ACP prompt blocks the DSH runtime already builds:
+    // images as `image` blocks, other files as `resource_link`. A model that
+    // rejects images is retried with file paths, so this can be enabled for
+    // every DSH model rather than only the multimodal ones.
+    supportsImages: true,
+    supportsFiles: true,
     supportsAbort: true,
     supportsPermissionRequests: true,
     supportsTokenUsage: false,
@@ -214,6 +217,10 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     // the same copy (DshSessionsProvider.rewindSession) and repoints the row,
     // because the ACP server cannot resume into the middle of a session.
     supportsSessionForking: true,
+    // No ACP aside channel, and a private fork cannot be made read-only on the
+    // installed DSH build: its sandbox intercept is purged, so
+    // `DSH_PERMISSION_MODE=read-only` still lets the model write. Do not claim
+    // an aside that could modify the workspace; use the btw drawer instead.
     supportsSideQuestions: false,
     supportsSteering: false,
     supportsContextClearing: false,

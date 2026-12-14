@@ -44,9 +44,10 @@ test('capability effort levels cover every level a curated model declares', () =
 });
 
 
-test('side questions are supported by claude, codex, opencode and traecli, not by cursor', () => {
+test('side questions are supported by claude, codex, opencode, openclaw and traecli, not by cursor or dsh', () => {
   // Cursor has no headless way to ask on the side; its menu then offers only
-  // Queue · Stop / Send anyway.
+  // Queue · Stop / Send anyway. DSH's installed build has its sandbox intercept
+  // purged, so a private copy cannot be guaranteed read-only.
   const expected: Record<LLMProvider, boolean> = {
     claude: true,
     codex: true,
@@ -77,4 +78,10 @@ test('TRAE CLI exposes forking, editing, side questions, steering, images, files
   assert.equal(capabilities.supportsContextClearing, true);
   assert.equal(capabilities.supportsEffort, true);
   assert.deepEqual(capabilities.effortLevels, ['low', 'high']);
+});
+
+test('DSH accepts image and file attachments through its ACP prompt blocks', () => {
+  const capabilities = providerCapabilitiesService.getProviderCapabilities('dsh');
+  assert.equal(capabilities.supportsImages, true);
+  assert.equal(capabilities.supportsFiles, true);
 });

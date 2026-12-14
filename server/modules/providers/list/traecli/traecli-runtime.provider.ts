@@ -663,7 +663,7 @@ async function askTraecliSideQuestion(
     // Access; an aside must not edit the workspace, so pin the copy to TRAE's
     // read-only plan mode. The model is the one the conversation uses, not the
     // CLI default.
-    await applyTraecliConfig(server.client, sessionId, 'plan', request.model, null);
+    await applyTraecliConfig(server.client, sessionId, 'plan', request.model, request.effort ?? null);
 
     const abortListener = (): void => {
       server?.client.cancel(sessionId);

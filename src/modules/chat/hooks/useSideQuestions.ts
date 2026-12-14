@@ -176,14 +176,14 @@ export function useAskSideQuestion(
 ): (
   sessionId: string | null,
   question: string,
-  options?: { model?: string },
+  options?: { model?: string; effort?: string },
   isConnected?: boolean,
 ) => boolean {
   return useCallback(
     (
       sessionId: string | null,
       question: string,
-      options?: { model?: string },
+      options?: { model?: string; effort?: string },
       isConnected = true,
     ): boolean => {
       const trimmed = question.trim();
@@ -199,7 +199,12 @@ export function useAskSideQuestion(
         sideQuestionId,
         question: trimmed,
       };
-      if (options?.model) frame.options = { model: options.model };
+      if (options?.model || options?.effort) {
+        frame.options = {
+          ...(options.model ? { model: options.model } : {}),
+          ...(options.effort ? { effort: options.effort } : {}),
+        };
+      }
       sendMessage(frame);
       return true;
     },

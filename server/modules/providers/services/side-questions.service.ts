@@ -24,6 +24,8 @@ type AskInput = {
   sideQuestionId: string;
   question: string;
   model: string | null;
+  /** Optional so existing callers that only know a model keep working. */
+  effort?: string | null;
 };
 
 /**
@@ -219,6 +221,7 @@ export function createSideQuestionsService(dependencies: SideQuestionsServiceDep
               projectPath: input.projectPath,
               question: input.question,
               model: input.model,
+              effort: input.effort,
               signal: controller.signal,
             },
             {

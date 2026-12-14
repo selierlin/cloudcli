@@ -219,12 +219,12 @@ test('a chat.send after a pending chat.side_question still starts its turn', { t
   });
 });
 
-test('the provider session id and project path come from the session row, the model from the frame', { timeout: 5000 }, async () => {
+test('the provider session id and project path come from the session row, the model and effort from the frame', { timeout: 5000 }, async () => {
   await withGateway(async ({ asker, asks, projectPath }) => {
     sendSideQuestion(asker, {
       sideQuestionId: 'sq-1',
       question: 'which model?',
-      options: { model: 'claude-opus-5' },
+      options: { model: 'claude-opus-5', effort: 'high' },
       providerSessionId: 'forged-id',
       projectPath: '/forged/path',
     });
@@ -236,6 +236,7 @@ test('the provider session id and project path come from the session row, the mo
     assert.equal(asks[0].request.providerSessionId, PROVIDER_SESSION_ID);
     assert.equal(asks[0].request.projectPath, projectPath);
     assert.equal(asks[0].request.model, 'claude-opus-5');
+    assert.equal(asks[0].request.effort, 'high');
     assert.equal(sideQuestionsService.getById('sq-1')?.model, 'claude-opus-5');
   });
 });

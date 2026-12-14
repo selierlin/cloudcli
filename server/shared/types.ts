@@ -430,6 +430,12 @@ export type SideQuestionRequest = {
   projectPath: string | null;
   question: string;
   model: string | null;     // what the client asked for
+  /**
+   * Reasoning effort the client currently has selected, so an aside runs under
+   * the same effort as the conversation it is asked beside. Optional because
+   * most runtimes ignore it; TRAE applies it to the private fork.
+   */
+  effort?: string | null;
   signal: AbortSignal;
 };
 
