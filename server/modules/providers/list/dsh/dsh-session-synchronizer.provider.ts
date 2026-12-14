@@ -4,7 +4,13 @@ import path from 'node:path';
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
 import type { AnyRecord } from '@/shared/types.js';
-import { normalizeSessionName, readFileTimestamps, readNewestContentTimestamp } from '@/shared/utils.js';
+import {
+  normalizeSessionName,
+  readFileTimestamps,
+  readNewestContentTimestamp,
+  readObjectRecord,
+  readOptionalString,
+} from '@/shared/utils.js';
 
 import { getDshSessionsRoot } from './dsh-models.provider.js';
 import {
@@ -17,6 +23,140 @@ import {
 import { decodeSessionLogBuffer, extractText } from './dsh-sessions.provider.js';
 
 const FALLBACK_SESSION_NAME = 'Untitled DSH Session';
+
+type DshSessionHeader = {
+  id: string | null;
+  parentSession: string | null;
+  origin: string | null;
+  delegationDepth: number | null;
+};
+
+/** Parses the first line (the session header) of a decoded DSH session log. */
+function parseDshSessionHeader(text: string): DshSessionHeader | null {
+  const firstLine = text.split(/\r?\n/, 1)[0]?.trim();
+  if (!firstLine) {
+    return null;
+  }
+  try {
+    const record = readObjectRecord(JSON.parse(firstLine));
+    if (record?.type !== 'session') {
+      return null;
+    }
+    return {
+      id: readOptionalString(record.id) ?? null,
+      parentSession: readOptionalString(record.parentSession) ?? null,
+      origin: readOptionalString(record.origin) ?? null,
+      delegationDepth: typeof record.delegationDepth === 'number' ? record.delegationDepth : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Reads a DSH session log's header, or null when the log is unreadable. */
+async function readDshSessionHeader(logPath: string): Promise<DshSessionHeader | null> {
+  try {
+    return parseDshSessionHeader(decodeSessionLogBuffer(await fsp.readFile(logPath), logPath));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Finds a session directory by its encoded id, even after its log was removed.
+ *
+ * The generic permanent-delete path unlinks the target transcript before the
+ * provider hook runs. DSH's transcript lives inside the session directory, so
+ * the directory still has to be removed by name even though its log is gone.
+ */
+async function findDshSessionDir(sessionsRoot: string, sessionId: string): Promise<string | null> {
+  const dirName = encodeSessionSegment(sessionId);
+  let projectDirNames: string[];
+  try {
+    projectDirNames = (await fsp.readdir(sessionsRoot, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+  } catch {
+    return null;
+  }
+  for (const projectDirName of projectDirNames) {
+    const candidate = path.join(sessionsRoot, projectDirName, dirName);
+    try {
+      if ((await fsp.stat(candidate)).isDirectory()) {
+        return candidate;
+      }
+    } catch {
+      // Not in this project.
+    }
+  }
+  return null;
+}
+
+/**
+ * Whether a header belongs to a spawned sub-agent rather than a user-started
+ * session.
+ *
+ * DSH writes the parent link for delegated sessions and marks their origin; the
+ * depth is the recursion budget and stays positive for every descendant. A
+ * CloudCLI-created fork deliberately omits all three fields and stays visible.
+ */
+function isDshSubagentHeader(header: DshSessionHeader): boolean {
+  return header.parentSession !== null
+    || header.origin === 'subagent'
+    || (header.delegationDepth !== null && header.delegationDepth > 0);
+}
+
+type DshSessionEntry = {
+  id: string;
+  parentSession: string | null;
+  dirPath: string;
+};
+
+/**
+ * Lists every persisted DSH session directory under the sessions root.
+ *
+ * DSH has no central parent index: the link to a parent lives only in each
+ * session's header, so callers that need the tree (permanent delete) have to
+ * read every log's first line.
+ */
+async function readDshSessionEntries(sessionsRoot: string): Promise<DshSessionEntry[]> {
+  let projectDirNames: string[];
+  try {
+    projectDirNames = (await fsp.readdir(sessionsRoot, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+  } catch {
+    return [];
+  }
+
+  const entries: DshSessionEntry[] = [];
+  for (const projectDirName of projectDirNames) {
+    const projectDir = path.join(sessionsRoot, projectDirName);
+    let sessionDirNames: string[];
+    try {
+      sessionDirNames = (await fsp.readdir(projectDir, { withFileTypes: true }))
+        .filter((entry) => entry.isDirectory() && !isDshScratchDirectoryName(entry.name))
+        .map((entry) => entry.name);
+    } catch {
+      continue;
+    }
+
+    for (const sessionDirName of sessionDirNames) {
+      const dirPath = path.join(projectDir, sessionDirName);
+      const logPath = findDshSessionLogPath(dirPath);
+      if (!logPath) {
+        continue;
+      }
+      const header = await readDshSessionHeader(logPath);
+      entries.push({
+        id: header?.id ?? sessionDirName,
+        parentSession: header?.parentSession ?? null,
+        dirPath,
+      });
+    }
+  }
+  return entries;
+}
 
 /**
  * Session indexer for DSH harness JSONL transcripts.
@@ -139,6 +279,60 @@ export class DshSessionSynchronizer implements IProviderSessionSynchronizer {
     ));
   }
 
+  /**
+   * Permanently removes a session and every spawned descendant from disk.
+   *
+   * DSH has no central parent index: a child names its parent only in its own
+   * header, so the tree is rebuilt by scanning session headers. The generic
+   * delete path has already removed the target's transcript and directory; this
+   * method removes the delegated descendants it cannot see and prunes any stale
+   * app rows an older synchronizer wrote for them.
+   */
+  async deleteProviderSession(providerSessionId: string): Promise<void> {
+    const sessionsRoot = getDshSessionsRoot();
+    const entries = await readDshSessionEntries(sessionsRoot);
+    const childrenByParent = new Map<string, DshSessionEntry[]>();
+    for (const entry of entries) {
+      if (!entry.parentSession) {
+        continue;
+      }
+      const children = childrenByParent.get(entry.parentSession) ?? [];
+      children.push(entry);
+      childrenByParent.set(entry.parentSession, children);
+    }
+
+    const pending = [providerSessionId];
+    const seen = new Set(pending);
+    const directories = new Set<string>();
+    // The target's log may already be gone (the generic delete path unlinks it
+    // first), so resolve its directory by id instead of by header.
+    const rootDir = await findDshSessionDir(sessionsRoot, providerSessionId);
+    if (rootDir) {
+      directories.add(rootDir);
+    }
+
+    while (pending.length > 0) {
+      const parentId = pending.pop()!;
+      for (const child of childrenByParent.get(parentId) ?? []) {
+        if (seen.has(child.id)) {
+          continue;
+        }
+        seen.add(child.id);
+        directories.add(child.dirPath);
+        sessionsDb.deleteSessionByProviderSessionId(child.id, this.provider);
+        pending.push(child.id);
+      }
+    }
+
+    await Promise.all([...directories].map(async (dirPath) => {
+      try {
+        await fsp.rm(dirPath, { recursive: true, force: true });
+      } catch {
+        // Best effort: a locked directory must not block the app row's deletion.
+      }
+    }));
+  }
+
   private async upsertSessionLog(
     logPath: string,
     projectPath: string,
@@ -161,6 +355,23 @@ export class DshSessionSynchronizer implements IProviderSessionSynchronizer {
       return null;
     }
 
+    let logText: string | null = null;
+    try {
+      logText = decodeSessionLogBuffer(await fsp.readFile(logPath), logPath);
+    } catch {
+      // A corrupt or mid-write log keeps the old behavior: index with the
+      // placeholder title and leave the content watermark untouched.
+    }
+
+    const header = logText === null ? null : parseDshSessionHeader(logText);
+    if (header && isDshSubagentHeader(header)) {
+      // A delegated session is internal work of its parent, never a user
+      // session. Deleting the row also prunes indexes written by older
+      // synchronizers that did not read the header.
+      sessionsDb.deleteSessionByProviderSessionId(sessionId, this.provider);
+      return null;
+    }
+
     const existing = sessionsDb.getSessionByProviderSessionId(sessionId)
       ?? sessionsDb.getSessionById(sessionId);
     // Archive is the user's explicit "hide" choice; a full re-scan must not
@@ -171,7 +382,7 @@ export class DshSessionSynchronizer implements IProviderSessionSynchronizer {
 
     const timestamps = await readFileTimestamps(logPath);
     const derivedName = normalizeSessionName(
-      await this.extractSessionName(logPath),
+      this.extractSessionName(logText),
       FALLBACK_SESSION_NAME,
     );
     // A transient title-parse failure (e.g. the zstd log read mid-write) must
@@ -192,12 +403,13 @@ export class DshSessionSynchronizer implements IProviderSessionSynchronizer {
       timestamps.updatedAt,
       logPath,
       'provider_title',
-      await this.readContentUpdatedAt(logPath),
+      await this.readContentUpdatedAt(logText),
     );
   }
 
   /**
-   * Reads the newest main-line conversation timestamp out of a session log.
+   * Reads the newest main-line conversation timestamp out of a decoded session
+   * log.
    *
    * The harness stamps each event with an epoch-millisecond `time`; only the
    * real user prompt and the assistant reply are conversation content, so an
@@ -205,49 +417,44 @@ export class DshSessionSynchronizer implements IProviderSessionSynchronizer {
    * watermark and raise a false unread flag. This is the content-level value
    * written to `sessions.content_updated_at`.
    */
-  private async readContentUpdatedAt(logPath: string): Promise<string | null> {
-    try {
-      const buffer = await fsp.readFile(logPath);
-      const text = decodeSessionLogBuffer(buffer, logPath);
-      return readNewestContentTimestamp(text.split(/\r?\n/), isDshMainLineEvent, (event) => event.time);
-    } catch {
+  private readContentUpdatedAt(text: string | null): Promise<string | null> {
+    if (text === null) {
       // A corrupt or mid-write log leaves the row's previous content timestamp.
-      return null;
+      return Promise.resolve(null);
     }
+    return readNewestContentTimestamp(text.split(/\r?\n/), isDshMainLineEvent, (event) => event.time);
   }
 
   /**
-   * Derives a session title from the first user message in a DSH session log.
+   * Derives a session title from the first user message in a decoded session log.
    */
-  private async extractSessionName(logPath: string): Promise<string | undefined> {
-    try {
-      const buffer = await fsp.readFile(logPath);
-      const text = decodeSessionLogBuffer(buffer, logPath);
-      for (const line of text.split(/\r?\n/)) {
-        if (!line.trim()) {
-          continue;
-        }
-        let event: AnyRecord;
-        try {
-          event = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (event.type !== 'user/message') {
-          continue;
-        }
-        // Skip injected context events; only the real user prompt titles a session.
-        const source = (event.data as AnyRecord | null)?.source as AnyRecord | null;
-        if (source?.kind && source.kind !== 'user') {
-          continue;
-        }
-        const content = extractText(event.data?.content);
-        if (content) {
-          return content;
-        }
-      }
-    } catch {
+  private extractSessionName(text: string | null): string | undefined {
+    if (text === null) {
       // Corrupt or unreadable logs produce no title; the fallback is used.
+      return undefined;
+    }
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.trim()) {
+        continue;
+      }
+      let event: AnyRecord;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (event.type !== 'user/message') {
+        continue;
+      }
+      // Skip injected context events; only the real user prompt titles a session.
+      const source = (event.data as AnyRecord | null)?.source as AnyRecord | null;
+      if (source?.kind && source.kind !== 'user') {
+        continue;
+      }
+      const content = extractText(event.data?.content);
+      if (content) {
+        return content;
+      }
     }
     return undefined;
   }

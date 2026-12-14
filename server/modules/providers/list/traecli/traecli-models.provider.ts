@@ -239,6 +239,45 @@ export function listTraecliThreads(since?: Date): TraecliThreadRecord[] {
   }
 }
 
+/**
+ * Child thread ids recorded in TRAE CLI's `thread_spawn_edges` table.
+ *
+ * A spawned sub-agent thread lives in the same `threads` store as a user
+ * session, so the indexer uses this set to keep it out of the sidebar. Passing
+ * `parentThreadId` narrows the result to that thread's direct children, which
+ * permanent delete walks recursively to remove the whole subtree. Stores that
+ * predate spawned threads have no edge table; that reads as "no children".
+ *
+ * Consumed by `TraecliSessionSynchronizer`.
+ */
+export function listTraecliChildThreadIds(parentThreadId?: string): Set<string> {
+  const store = openThreadStore();
+  if (!store) {
+    return new Set();
+  }
+  try {
+    const rows = (parentThreadId
+      ? store.db
+        .prepare('SELECT child_thread_id FROM thread_spawn_edges WHERE parent_thread_id = ?')
+        .all(parentThreadId)
+      : store.db.prepare('SELECT child_thread_id FROM thread_spawn_edges').all()) as Array<{
+        child_thread_id: unknown;
+      }>;
+    const ids = new Set<string>();
+    for (const row of rows) {
+      const id = readOptionalString(row.child_thread_id);
+      if (id) {
+        ids.add(id);
+      }
+    }
+    return ids;
+  } catch {
+    return new Set();
+  } finally {
+    store.db.close();
+  }
+}
+
 /** The model `traecli.toml` selects (`model = "..."`), or null. */
 function readConfiguredModel(): string | null {
   const config = readTraeConfig();

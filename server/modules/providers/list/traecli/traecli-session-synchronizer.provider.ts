@@ -6,6 +6,7 @@ import { sessionsDb } from '@/modules/database/index.js';
 import {
   findTraecliThreadByRolloutPath,
   getTraeStateDbPath,
+  listTraecliChildThreadIds,
   listTraecliThreads,
   readTraecliThread,
   type TraecliThreadRecord,
@@ -39,11 +40,20 @@ function readThreadTitle(thread: TraecliThreadRecord, rolloutFirstInput: string 
 /**
  * Upserts one thread row into CloudCLI's session index.
  *
+ * Spawned sub-agent threads share TRAE CLI's `threads` store with user
+ * sessions, so they are skipped here: one per parallel Task call would
+ * otherwise fill the sidebar and the cleanup inventory with internal work.
+ * Their transcripts stay reachable from the parent thread, and permanent
+ * delete removes them with the parent (see `deleteProviderSession`).
+ *
  * A thread whose rollout file is missing (it was cleaned up, or the CLI has
  * not flushed it yet) is still counted: the row carries the metadata, and the
  * history reader will report an empty transcript until the file appears.
  */
-function indexThread(thread: TraecliThreadRecord): boolean {
+function indexThread(thread: TraecliThreadRecord, childThreadIds: ReadonlySet<string>): boolean {
+  if (childThreadIds.has(thread.id)) {
+    return false;
+  }
   if (sessionsDb.isProviderSessionSuperseded(thread.id, PROVIDER)) {
     return false;
   }
@@ -65,27 +75,103 @@ function indexThread(thread: TraecliThreadRecord): boolean {
 }
 
 /**
+ * Collects a thread id and every spawned descendant, breadth-first.
+ *
+ * Spawned agents may themselves spawn agents, and each edge names one direct
+ * child, so permanent delete must walk the edges instead of assuming a single
+ * level. A visited set also keeps a malformed cyclic edge from looping forever.
+ */
+function collectThreadTree(rootThreadId: string): string[] {
+  const threadIds = [rootThreadId];
+  const seen = new Set(threadIds);
+  for (let index = 0; index < threadIds.length; index += 1) {
+    for (const childId of listTraecliChildThreadIds(threadIds[index]!)) {
+      if (!seen.has(childId)) {
+        seen.add(childId);
+        threadIds.push(childId);
+      }
+    }
+  }
+  return threadIds;
+}
+
+/**
+ * Removes a thread's rollout and the two sidecars TRAE CLI keeps next to it.
+ *
+ * The `.artifacts` directory replaces the rollout's `.jsonl` extension rather
+ * than appending to it, and `.jsonl.lock` is an empty file. Missing paths are
+ * not an error: the DB row, not the file, is the index.
+ */
+function removeThreadFiles(thread: TraecliThreadRecord): void {
+  try {
+    fs.unlinkSync(thread.rolloutPath);
+  } catch {
+    // Already gone, or outside this user's reach; the DB row is the index.
+  }
+  const artifactsPath = thread.rolloutPath.replace(/\.jsonl$/, '.artifacts');
+  for (const sidecar of [artifactsPath, `${thread.rolloutPath}.lock`]) {
+    try {
+      // Retries cover the CLI still flushing into `artifacts` while the
+      // session it belongs to is being torn down.
+      fs.rmSync(sidecar, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    } catch {
+      // Sidecars are optional and may already be gone; the row is the index.
+    }
+  }
+}
+
+/**
  * Session indexer for TRAE CLI's `threads` store.
  *
  * Unlike the file-scanned providers, TRAE CLI keeps every thread row in one
  * SQLite database and points at a per-thread rollout JSONL, so the store is
  * the index and the rollout is the transcript. `jsonl_path` is kept (the
- * rollout is per-session) so a permanent delete can unlink it.
+ * rollout is per-session) so a permanent delete can unlink it. Spawned
+ * sub-agent threads are excluded from the index; only top-level threads are
+ * user-visible sessions.
  *
  * Consumed by `sessionSynchronizerService` and the sessions watcher.
  */
 export class TraecliSessionSynchronizer implements IProviderSessionSynchronizer {
+  /** One-time cleanup of child rows indexed by versions that lacked the filter. */
+  private childSessionsReconciled = false;
+
   /**
    * Reads every thread that changed at or after `since` and upserts it.
    */
   async synchronize(since?: Date): Promise<number> {
+    const childThreadIds = listTraecliChildThreadIds();
+    if (!this.childSessionsReconciled) {
+      this.pruneChildSessions(childThreadIds);
+      this.childSessionsReconciled = true;
+    }
+
     let processed = 0;
     for (const thread of listTraecliThreads(since)) {
-      if (indexThread(thread)) {
+      // Checked before indexThread so a skipped child's rollout is not read
+      // just to build a title that is never used.
+      if (childThreadIds.has(thread.id)) {
+        continue;
+      }
+      if (indexThread(thread, childThreadIds)) {
         processed += 1;
       }
     }
     return processed;
+  }
+
+  /**
+   * Removes app rows for spawned threads that an earlier synchronizer indexed.
+   *
+   * Those rows are indistinguishable from user sessions to the sidebar and
+   * cleanup inventory, so hiding new ones is not enough: the stale rows have
+   * to go on the first scan. The TRAE thread itself is untouched until its
+   * parent is permanently deleted.
+   */
+  private pruneChildSessions(childThreadIds: ReadonlySet<string>): void {
+    for (const childId of childThreadIds) {
+      sessionsDb.deleteSessionByProviderSessionId(childId, PROVIDER);
+    }
   }
 
   /**
@@ -103,7 +189,7 @@ export class TraecliSessionSynchronizer implements IProviderSessionSynchronizer 
     if (!thread) {
       return null;
     }
-    return indexThread(thread) ? thread.id : null;
+    return indexThread(thread, listTraecliChildThreadIds()) ? thread.id : null;
   }
 
   /** Resolves a thread's rollout path without relying on an indexed row. */
@@ -116,12 +202,17 @@ export class TraecliSessionSynchronizer implements IProviderSessionSynchronizer 
   }
 
   /**
-   * Permanently removes a thread from TRAE CLI's shared store.
+   * Permanently removes a thread and every spawned descendant from TRAE CLI's
+   * shared store.
    *
-   * The rows the store's foreign keys do not cascade on are deleted first;
-   * the rollout file is unlinked after, and a missing file is not an error.
-   * A locked store is reported so the caller can surface the failure instead
-   * of leaving a row that the next scan re-indexes.
+   * A sub-agent thread is never indexed as its own session, so the parent is
+   * the only way a user can ever reach it. Deleting the parent therefore walks
+   * `thread_spawn_edges` and removes the whole subtree; otherwise those rows
+   * and rollouts would stay on disk forever with nothing left pointing at
+   * them. The rows the store's foreign keys do not cascade on are deleted
+   * first, the rollout files are unlinked after, and a missing file is not an
+   * error. A locked store is reported so the caller can surface the failure
+   * instead of leaving a row that the next scan re-indexes.
    */
   async deleteProviderSession(providerSessionId: string): Promise<void> {
     const dbPath = getTraeStateDbPath();
@@ -129,8 +220,12 @@ export class TraecliSessionSynchronizer implements IProviderSessionSynchronizer 
       return;
     }
 
-    // Read the rollout path before deleting the row that points at it.
-    const thread = readTraecliThread(providerSessionId);
+    // Read rollout paths before deleting the rows that point at them.
+    const threadIds = collectThreadTree(providerSessionId);
+    const threads = threadIds
+      .map((threadId) => readTraecliThread(threadId))
+      .filter((thread): thread is TraecliThreadRecord => thread !== null);
+    const placeholders = threadIds.map(() => '?').join(',');
     const db = new Database(dbPath);
     try {
       db.pragma('foreign_keys = ON');
@@ -148,35 +243,21 @@ export class TraecliSessionSynchronizer implements IProviderSessionSynchronizer 
             db.prepare(`DELETE FROM ${table} WHERE ${clause}`).run(...params);
           }
         };
-        deleteIfPresent('thread_spawn_edges', 'parent_thread_id = ? OR child_thread_id = ?', [providerSessionId, providerSessionId]);
-        deleteIfPresent('thread_goals', 'thread_id = ?', [providerSessionId]);
-        deleteIfPresent('trae_thread_credit_sessions', 'thread_id = ?', [providerSessionId]);
-        db.prepare('DELETE FROM threads WHERE id = ?').run(providerSessionId);
+        deleteIfPresent(
+          'thread_spawn_edges',
+          `parent_thread_id IN (${placeholders}) OR child_thread_id IN (${placeholders})`,
+          [...threadIds, ...threadIds],
+        );
+        deleteIfPresent('thread_goals', `thread_id IN (${placeholders})`, threadIds);
+        deleteIfPresent('trae_thread_credit_sessions', `thread_id IN (${placeholders})`, threadIds);
+        db.prepare(`DELETE FROM threads WHERE id IN (${placeholders})`).run(...threadIds);
       })();
     } finally {
       db.close();
     }
 
-    if (thread) {
-      try {
-        fs.unlinkSync(thread.rolloutPath);
-      } catch {
-        // Already gone, or outside this user's reach; the DB row is the index.
-      }
-      // TRAE CLI keeps two sidecars next to each rollout: an `.artifacts`
-      // directory named by replacing the rollout's `.jsonl` extension, and an
-      // empty `.jsonl.lock`. Deleting only the rollout leaves them behind on
-      // every permanent delete, so remove them too.
-      const artifactsPath = thread.rolloutPath.replace(/\.jsonl$/, '.artifacts');
-      for (const sidecar of [artifactsPath, `${thread.rolloutPath}.lock`]) {
-        try {
-          // Retries cover the CLI still flushing into `artifacts` while the
-          // session it belongs to is being torn down.
-          fs.rmSync(sidecar, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-        } catch {
-          // Sidecars are optional and may already be gone; the row is the index.
-        }
-      }
+    for (const thread of threads) {
+      removeThreadFiles(thread);
     }
   }
 }

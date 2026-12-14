@@ -35,7 +35,7 @@ async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promis
   }
 }
 
-test('deleting a thread tolerates a store without the thread_goals table', async () => {
+test('deleting a thread removes its spawned descendants and their files', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'traecli-delete-'));
   const stateDir = path.join(home, 'cli');
   fs.mkdirSync(stateDir, { recursive: true });
@@ -48,6 +48,13 @@ test('deleting a thread tolerates a store without the thread_goals table', async
   fs.mkdirSync(artifactsPath);
   fs.writeFileSync(path.join(artifactsPath, 'note.txt'), 'artifact');
   fs.writeFileSync(lockPath, '');
+  const childRolloutPath = path.join(stateDir, 'child-rollout.jsonl');
+  fs.writeFileSync(childRolloutPath, '{"type":"session_meta"}\n');
+  const childArtifactsPath = childRolloutPath.replace(/\.jsonl$/, '.artifacts');
+  fs.mkdirSync(childArtifactsPath);
+  // A spawned agent may spawn another one, so the delete must walk the tree.
+  const grandchildRolloutPath = path.join(stateDir, 'grandchild-rollout.jsonl');
+  fs.writeFileSync(grandchildRolloutPath, '{"type":"session_meta"}\n');
 
   const db = new Database(path.join(stateDir, 'state_5.sqlite'));
   db.exec(`
@@ -69,10 +76,13 @@ test('deleting a thread tolerates a store without the thread_goals table', async
       status TEXT NOT NULL
     );
   `);
-  db.prepare(`INSERT INTO threads (id, rollout_path, cwd) VALUES (?, ?, ?)`)
-    .run('thread-1', rolloutPath, '/tmp');
-  db.prepare(`INSERT INTO thread_spawn_edges (parent_thread_id, child_thread_id, status) VALUES (?, ?, 'completed')`)
-    .run('thread-1', 'child-1');
+  const insertThread = db.prepare(`INSERT INTO threads (id, rollout_path, cwd) VALUES (?, ?, ?)`);
+  insertThread.run('thread-1', rolloutPath, '/tmp');
+  insertThread.run('child-1', childRolloutPath, '/tmp');
+  insertThread.run('grandchild-1', grandchildRolloutPath, '/tmp');
+  const insertEdge = db.prepare(`INSERT INTO thread_spawn_edges (parent_thread_id, child_thread_id, status) VALUES (?, ?, 'completed')`);
+  insertEdge.run('thread-1', 'child-1');
+  insertEdge.run('child-1', 'grandchild-1');
   db.close();
 
   setTraecliHomeDirForTests(home);
@@ -87,9 +97,70 @@ test('deleting a thread tolerates a store without the thread_goals table', async
     } finally {
       verify.close();
     }
-    assert.equal(fs.existsSync(rolloutPath), false);
-    assert.equal(fs.existsSync(artifactsPath), false);
-    assert.equal(fs.existsSync(lockPath), false);
+    for (const filePath of [
+      rolloutPath,
+      artifactsPath,
+      lockPath,
+      childRolloutPath,
+      childArtifactsPath,
+      grandchildRolloutPath,
+    ]) {
+      assert.equal(fs.existsSync(filePath), false, `${filePath} should be removed`);
+    }
+  } finally {
+    setTraecliHomeDirForTests(null);
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('synchronizing hides spawned threads and prunes rows indexed by older versions', { concurrency: false }, async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'traecli-subagent-'));
+  const stateDir = path.join(home, 'cli');
+  fs.mkdirSync(stateDir, { recursive: true });
+  const parentRolloutPath = path.join(stateDir, 'parent.jsonl');
+  const childRolloutPath = path.join(stateDir, 'child.jsonl');
+  fs.writeFileSync(parentRolloutPath, '{"type":"session_meta"}\n');
+  fs.writeFileSync(childRolloutPath, '{"type":"session_meta"}\n');
+
+  const db = new Database(path.join(stateDir, 'state_5.sqlite'));
+  db.exec(`
+    CREATE TABLE threads (
+      id TEXT PRIMARY KEY,
+      rollout_path TEXT NOT NULL,
+      cwd TEXT NOT NULL,
+      title TEXT NOT NULL DEFAULT '',
+      name TEXT,
+      first_user_message TEXT NOT NULL DEFAULT '',
+      model TEXT,
+      created_at_ms INTEGER,
+      updated_at_ms INTEGER,
+      archived INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE thread_spawn_edges (
+      parent_thread_id TEXT NOT NULL,
+      child_thread_id TEXT NOT NULL PRIMARY KEY,
+      status TEXT NOT NULL
+    );
+  `);
+  const insertThread = db.prepare(`INSERT INTO threads (id, rollout_path, cwd) VALUES (?, ?, ?)`);
+  insertThread.run('parent-1', parentRolloutPath, '/tmp');
+  insertThread.run('child-1', childRolloutPath, '/tmp');
+  db.prepare(`INSERT INTO thread_spawn_edges (parent_thread_id, child_thread_id, status) VALUES (?, ?, 'open')`)
+    .run('parent-1', 'child-1');
+  db.close();
+
+  setTraecliHomeDirForTests(home);
+  try {
+    await withIsolatedDatabase(async () => {
+      // Simulate a version without the child-thread filter having indexed it.
+      sessionsDb.createSession('child-1', 'traecli', '/tmp', 'Stale child session');
+
+      const processed = await new TraecliSessionSynchronizer().synchronize();
+
+      assert.equal(processed, 1);
+      assert.ok(sessionsDb.getSessionById('parent-1'));
+      assert.equal(sessionsDb.getSessionById('child-1'), null);
+    });
   } finally {
     setTraecliHomeDirForTests(null);
     fs.rmSync(home, { recursive: true, force: true });

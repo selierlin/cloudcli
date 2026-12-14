@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -56,7 +57,11 @@ async function writeSessionLog(
   cwd: string,
   acpSessionId: string,
   events: unknown[],
-  options: { logFileName?: string; headerVersion?: number } = {},
+  options: {
+    logFileName?: string;
+    headerVersion?: number;
+    header?: Record<string, unknown>;
+  } = {},
 ): Promise<void> {
   const { logFileName = 'session.jsonl.zstd', headerVersion = 0 } = options;
   const header = {
@@ -66,6 +71,7 @@ async function writeSessionLog(
     createdAt: Date.now(),
     cwd,
     delegationDepth: 0,
+    ...options.header,
   };
   const lines = [JSON.stringify(header), ...events.map((event) => JSON.stringify(event))];
   const payload = logFileName.endsWith('.zstd')
@@ -500,6 +506,92 @@ test('synchronizer isolates a failing session directory from the rest of the sca
     assert.equal(processed, 1);
     assert.ok(sessionsDb.getSessionById('good-session-1'));
     assert.equal(sessionsDb.getSessionById('bad-session-1'), null);
+  });
+});
+
+test('synchronizer hides spawned subagent sessions and prunes stale rows', async () => {
+  await withIsolatedEnvironment(async ({ sessionsRoot, cwd }) => {
+    const parentId = 'dsh-parent-1';
+    const childId = 'dsh-child-1';
+    await writeSessionLog(sessionsRoot, cwd, parentId, [
+      userMessage('Parent prompt', 1, Date.now()),
+    ]);
+    await writeSessionLog(sessionsRoot, cwd, childId, [
+      userMessage('Subagent prompt', 1, Date.now()),
+    ], {
+      header: { parentSession: parentId, origin: 'subagent', delegationDepth: 1 },
+    });
+    projectsDb.createProjectPath(cwd);
+
+    // Simulate a synchronizer without the header check having indexed the child.
+    sessionsDb.createSession(childId, 'dsh', cwd, 'Stale child session');
+
+    const processed = await new DshSessionSynchronizer().synchronize();
+
+    assert.equal(processed, 1);
+    assert.ok(sessionsDb.getSessionById(parentId));
+    assert.equal(sessionsDb.getSessionById(childId), null);
+  });
+});
+
+test('synchronizeFile refuses a spawned subagent log', async () => {
+  await withIsolatedEnvironment(async ({ sessionsRoot, cwd }) => {
+    const parentId = 'dsh-file-parent-1';
+    const childId = 'dsh-file-child-1';
+    await writeSessionLog(sessionsRoot, cwd, parentId, [userMessage('Parent', 1, Date.now())]);
+    await writeSessionLog(sessionsRoot, cwd, childId, [userMessage('Child', 1, Date.now())], {
+      header: { parentSession: parentId, origin: 'subagent', delegationDepth: 1 },
+    });
+    projectsDb.createProjectPath(cwd);
+
+    const logPath = path.join(
+      sessionsRoot,
+      projectKey(cwd),
+      encodeSessionSegment(childId),
+      'session.jsonl.zstd',
+    );
+    const sessionId = await new DshSessionSynchronizer().synchronizeFile(logPath);
+
+    assert.equal(sessionId, null);
+    assert.equal(sessionsDb.getSessionById(childId), null);
+  });
+});
+
+test('deleting a session removes delegated child directories', async () => {
+  await withIsolatedEnvironment(async ({ sessionsRoot, cwd }) => {
+    const parentId = 'dsh-delete-parent';
+    const childId = 'dsh-delete-child';
+    const grandchildId = 'dsh-delete-grandchild';
+    const unrelatedId = 'dsh-delete-unrelated';
+    await writeSessionLog(sessionsRoot, cwd, parentId, [userMessage('Parent', 1, Date.now())]);
+    await writeSessionLog(sessionsRoot, cwd, childId, [userMessage('Child', 1, Date.now())], {
+      header: { parentSession: parentId, origin: 'subagent', delegationDepth: 1 },
+    });
+    await writeSessionLog(sessionsRoot, cwd, grandchildId, [userMessage('Grandchild', 1, Date.now())], {
+      header: { parentSession: childId, origin: 'subagent', delegationDepth: 2 },
+    });
+    await writeSessionLog(sessionsRoot, cwd, unrelatedId, [userMessage('Unrelated', 1, Date.now())]);
+    projectsDb.createProjectPath(cwd);
+
+    const synchronizer = new DshSessionSynchronizer();
+    await synchronizer.synchronize();
+    // A row indexed before the header check must not survive the parent delete.
+    sessionsDb.createSession(childId, 'dsh', cwd, 'Stale child session');
+
+    const sessionDir = (id: string) =>
+      path.join(sessionsRoot, projectKey(cwd), encodeSessionSegment(id));
+    // The generic permanent-delete path unlinks the transcript before calling
+    // the provider hook; the session directory and lock are still there.
+    await rm(path.join(sessionDir(parentId), 'session.jsonl.zstd'));
+
+    await synchronizer.deleteProviderSession(parentId);
+
+    for (const id of [parentId, childId, grandchildId]) {
+      assert.equal(existsSync(sessionDir(id)), false, `${id} directory should be removed`);
+    }
+    assert.equal(existsSync(sessionDir(unrelatedId)), true, 'unrelated sessions stay on disk');
+    assert.equal(sessionsDb.getSessionById(childId), null);
+    assert.ok(sessionsDb.getSessionById(unrelatedId));
   });
 });
 

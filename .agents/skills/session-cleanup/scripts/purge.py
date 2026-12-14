@@ -5,30 +5,139 @@
   python3 purge.py --targets FILE
   python3 purge.py --targets FILE --apply --backup /path/auth.db.before-*.backup
   # 可选: --db PATH  --zcode-db PATH  --no-zcode  --opencode-db PATH  --no-opencode
-  #       --openclaw-home PATH  --no-openclaw
+  #       --openclaw-home PATH  --no-openclaw  --trae-home PATH  --no-traecli
+  #       --dsh-sessions-root PATH  --no-dsh
 
 --targets FILE: 每行一个 session_id 或 provider_session_id（支持前缀；'#' 注释与空行忽略）。
 
 语义 = 应用内 permanentlyDeleteArchivedSessions({force:true, deletedFromDisk:true})：
   sessions 行 + superseded_provider_sessions 行 + 主/超期 transcript + WorkBuddy 同名残留目录。
-  zcode / opencode / openclaw 目标另清各自 provider 库（--no-<provider> 关闭）。
+  zcode / opencode / openclaw 目标另清各自 provider 库（--no-<provider> 关闭）；
+  traecli 另清最新 state_N.sqlite 的 threads 行及 spawn 子树（--no-traecli 关闭）；
+  dsh 另清 session 目录及 header.parentSession 子树（--no-dsh 关闭）。
 
 安全：默认只打印计划；--apply 会强制要求 --backup 指向已存在的快照文件。
 """
 import argparse
 import glob
+import json
 import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
+
+try:
+    from compression import zstd as _zstd
+except ImportError:  # Python < 3.14; fall back to the zstd CLI.
+    _zstd = None
 
 HOME = os.path.expanduser("~")
 DEFAULT_DB = os.path.join(HOME, ".cloudcli/auth.db")
 DEFAULT_ZCODE = os.path.join(HOME, ".zcode/cli/db/db.sqlite")
 DEFAULT_OPENCODE = os.path.join(HOME, ".local/share/opencode/opencode.db")
 DEFAULT_OPENCLAW_HOME = os.path.join(HOME, ".openclaw")
+DEFAULT_TRAE_HOME = os.path.join(HOME, ".trae")
+DEFAULT_DSH_SESSIONS_ROOT = os.path.join(HOME, ".dsh/sessions")
 ROLLOUT = os.path.join(HOME, ".zcode/cli/rollout")
+
+DSH_LOG_RE = re.compile(r"^session(?:\.v(\d+))?\.jsonl(?:\.zstd)?$")
+
+
+def dsh_read_text(log_path):
+    """Decodes one DSH session log (concatenated zstd frames, or plaintext)."""
+    try:
+        if log_path.endswith(".zstd"):
+            with open(log_path, "rb") as handle:
+                data = handle.read()
+            if _zstd is not None:
+                return _zstd.decompress(data).decode("utf-8", "replace")
+            return subprocess.run(
+                ["zstd", "-dc", log_path], capture_output=True, check=True
+            ).stdout.decode("utf-8", "replace")
+        with open(log_path, encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+    except Exception:  # noqa: BLE001 - an unreadable log has no usable header
+        return None
+
+
+def dsh_session_dir_log(session_dir):
+    """Picks the newest log generation inside one DSH session directory."""
+    try:
+        names = [n for n in os.listdir(session_dir) if DSH_LOG_RE.match(n)]
+    except OSError:
+        return None
+    if not names:
+        return None
+    names.sort(key=lambda n: int(DSH_LOG_RE.match(n).group(1) or 0), reverse=True)
+    return os.path.join(session_dir, names[0])
+
+
+def dsh_session_entries(sessions_root):
+    """Returns [{id, parent, dir}] by reading each session header.
+
+    DSH has no central parent index; a delegated session names its parent only
+    in the first line of its own log. Mirrors DshSessionSynchronizer's
+    readDshSessionEntries.
+    """
+    entries = []
+    try:
+        project_dirs = [n for n in os.listdir(sessions_root)
+                        if os.path.isdir(os.path.join(sessions_root, n))]
+    except OSError:
+        return entries
+    for project_dir_name in project_dirs:
+        project_dir = os.path.join(sessions_root, project_dir_name)
+        try:
+            session_dirs = [n for n in os.listdir(project_dir)
+                            if os.path.isdir(os.path.join(project_dir, n))
+                            and not n.startswith(".tmp-")]
+        except OSError:
+            continue
+        for session_dir_name in session_dirs:
+            session_dir = os.path.join(project_dir, session_dir_name)
+            log_path = dsh_session_dir_log(session_dir)
+            if not log_path:
+                continue
+            header = None
+            text = dsh_read_text(log_path)
+            if text:
+                try:
+                    first = json.loads(text.splitlines()[0])
+                    if isinstance(first, dict) and first.get("type") == "session":
+                        header = first
+                except (IndexError, ValueError):
+                    header = None
+            entries.append({
+                "id": (header or {}).get("id") or session_dir_name,
+                "parent": (header or {}).get("parentSession"),
+                "dir": session_dir,
+            })
+    return entries
+
+
+
+def trae_state_db_path(trae_home):
+    """TRAE CLI numbers its stores (state_1.sqlite, state_2.sqlite, ...).
+
+    The highest number is the live one; the filename is not stable across CLI
+    upgrades. Mirrors getTraeStateDbPath in traecli-models.provider.ts.
+    """
+    cli_dir = os.path.join(trae_home, "cli")
+    try:
+        entries = os.listdir(cli_dir)
+    except OSError:
+        return None
+    best = None
+    for name in entries:
+        m = re.match(r"state_(\d+)\.sqlite$", name)
+        if not m:
+            continue
+        index = int(m.group(1))
+        if best is None or index > best[0]:
+            best = (index, os.path.join(cli_dir, name))
+    return best[1] if best else None
 
 # OpenClaw keeps one shared store *per agent* (`agents/<agentId>/agent/
 # openclaw-agent.sqlite`); a session key is `agent:<agentId>:<key>`. Like
@@ -147,6 +256,10 @@ def main():
     ap.add_argument("--no-opencode", action="store_true")
     ap.add_argument("--openclaw-home", default=DEFAULT_OPENCLAW_HOME)
     ap.add_argument("--no-openclaw", action="store_true")
+    ap.add_argument("--trae-home", default=DEFAULT_TRAE_HOME)
+    ap.add_argument("--no-traecli", action="store_true")
+    ap.add_argument("--dsh-sessions-root", default=DEFAULT_DSH_SESSIONS_ROOT)
+    ap.add_argument("--no-dsh", action="store_true")
     args = ap.parse_args()
 
     shared_dbs = {}
@@ -389,6 +502,175 @@ def main():
                         os.remove(f)
                     freed += sz
                     print(f"    rollout  {f.replace(HOME, '~')}")
+
+    # ---- traecli：threads 共享库 ----
+    # 子代理线程（thread_spawn_edges 的 child）不会进会话索引，用户只能删到主
+    # 会话。只删 app 行和 rollout 的话，threads 行会被 watcher 重新索引，子线程
+    # 则成为永远不可见的死数据。与应用侧 deleteProviderSession 同口径：递归删
+    # 整棵 spawn 子树，再删各自的 rollout / .artifacts / .lock。
+    if not args.no_traecli:
+        trae_db = trae_state_db_path(args.trae_home)
+        if trae_db and os.path.exists(trae_db):
+            trae_ids = set()
+            for r in targets:
+                if r["provider"] == "traecli":
+                    trae_ids.update(x for x in (r["provider_session_id"], r["session_id"]) if x)
+
+            store = (sqlite3.connect(trae_db) if args.apply
+                     else sqlite3.connect(f"file:{trae_db}?mode=ro", uri=True))
+            try:
+                store.execute("PRAGMA foreign_keys=ON")
+                have = {x[0] for x in store.execute("select id from threads")}
+                hit = set(trae_ids & have)
+                # Walk the spawn tree; a spawned agent may itself spawn agents.
+                # 旧版本 store 没有 thread_spawn_edges 表，按「没有子线程」处理。
+                has_spawn_edges = bool(store.execute(
+                    "select 1 from sqlite_master where type='table' and name='thread_spawn_edges'"
+                ).fetchone())
+                frontier = list(hit) if has_spawn_edges else []
+                while frontier:
+                    q = ",".join("?" * len(frontier))
+                    children = [x[0] for x in store.execute(
+                        f"select child_thread_id from thread_spawn_edges where parent_thread_id in ({q})",
+                        frontier)]
+                    frontier = [x for x in children if x not in hit]
+                    hit.update(frontier)
+                hit = sorted(hit & have)
+
+                if hit:
+                    print(f"\n--- traecli 库：命中 {len(hit)} 条（含 spawn 子树）---")
+                    q = ",".join("?" * len(hit))
+                    rollout_rows = store.execute(
+                        f"select rollout_path from threads where id in ({q})", hit).fetchall()
+                    for table, column in [
+                        ("thread_spawn_edges", "parent_thread_id"),
+                        ("thread_goals", "thread_id"),
+                        ("trae_thread_credit_sessions", "thread_id"),
+                    ]:
+                        try:
+                            if table == "thread_spawn_edges":
+                                n = store.execute(
+                                    f"select count(*) from {table} where parent_thread_id in ({q}) "
+                                    f"or child_thread_id in ({q})", hit + hit).fetchone()[0]
+                            else:
+                                n = store.execute(
+                                    f"select count(*) from {table} where {column} in ({q})", hit).fetchone()[0]
+                        except sqlite3.Error:
+                            continue
+                        if n:
+                            print(f"    {table}: {n} 行")
+                    print(f"    threads: {len(hit)} 行")
+
+                    if args.apply:
+                        for table, column in [
+                            ("thread_spawn_edges", "parent_thread_id"),
+                            ("thread_goals", "thread_id"),
+                            ("trae_thread_credit_sessions", "thread_id"),
+                        ]:
+                            try:
+                                if table == "thread_spawn_edges":
+                                    store.execute(
+                                        f"delete from {table} where parent_thread_id in ({q}) "
+                                        f"or child_thread_id in ({q})", hit + hit)
+                                else:
+                                    store.execute(f"delete from {table} where {column} in ({q})", hit)
+                            except sqlite3.Error:
+                                pass  # 该 schema 版本没有这张表
+                        store.execute(f"delete from threads where id in ({q})", hit)
+                        store.commit()
+
+                    # 文件在 DB 提交后处理；dry-run 只统计。主会话的 rollout 已在
+                    # 上面的通用循环里处理过，按路径去重避免重复计数。
+                    for (rollout_path,) in rollout_rows:
+                        if not rollout_path:
+                            continue
+                        paths = [
+                            rollout_path,
+                            re.sub(r"\.jsonl$", ".artifacts", rollout_path),
+                            f"{rollout_path}.lock",
+                        ]
+                        for path_to_remove in paths:
+                            if path_to_remove in files or not os.path.exists(path_to_remove):
+                                continue
+                            is_dir = os.path.isdir(path_to_remove)
+                            sz = dir_size(path_to_remove) if is_dir else os.path.getsize(path_to_remove)
+                            if args.apply:
+                                if is_dir:
+                                    shutil.rmtree(path_to_remove)
+                                else:
+                                    os.remove(path_to_remove)
+                            files.append(path_to_remove)
+                            freed += sz
+                            print(f"    file  {sz // 1024:>7}K  {path_to_remove.replace(HOME, '~')}")
+            finally:
+                store.close()
+
+    # ---- dsh：每个 session 一个目录，子代理关系只在 header.parentSession 里 ----
+    # 子会话不会进会话索引，用户只能删到主会话。只删 app 行和主 session 的
+    # jsonl 会留下子会话目录；这里按 header 重建 spawn 子树并整目录删除。
+    if not args.no_dsh:
+        dsh_target_ids = set()
+        dsh_target_dirs = set()
+        for r in targets:
+            if r["provider"] != "dsh":
+                continue
+            dsh_target_ids.update(x for x in (r["provider_session_id"], r["session_id"]) if x)
+            if r["jsonl_path"]:
+                dsh_target_dirs.add(os.path.dirname(r["jsonl_path"]))
+        # 只有存在 dsh 目标时才扫描会话目录：重建子树要逐条解压日志头，代价不低。
+        dsh_entries = (dsh_session_entries(args.dsh_sessions_root)
+                       if dsh_target_ids or dsh_target_dirs else [])
+        if dsh_entries or dsh_target_dirs:
+            children_by_parent = {}
+            for entry in dsh_entries:
+                if entry["parent"]:
+                    children_by_parent.setdefault(entry["parent"], []).append(entry)
+            seen = set(dsh_target_ids)
+            frontier = list(dsh_target_ids)
+            child_dirs = []
+            while frontier:
+                parent_id = frontier.pop()
+                for child in children_by_parent.get(parent_id, []):
+                    if child["id"] in seen:
+                        continue
+                    seen.add(child["id"])
+                    child_dirs.append(child["dir"])
+                    frontier.append(child["id"])
+            dirs_to_remove = sorted(set(child_dirs) | dsh_target_dirs)
+            if dirs_to_remove:
+                print(f"\n--- dsh 会话目录：命中 {len(dirs_to_remove)} 个（含 spawn 子树）---")
+                for dir_path in dirs_to_remove:
+                    if not os.path.isdir(dir_path):
+                        continue
+                    sz = dir_size(dir_path)
+                    if not args.apply:
+                        # The generic loop already counted the target's log file.
+                        for counted in files:
+                            if os.path.dirname(counted) == dir_path and os.path.exists(counted):
+                                sz -= os.path.getsize(counted)
+                    if args.apply:
+                        shutil.rmtree(dir_path)
+                    freed += sz
+                    print(f"    dir   {sz // 1024:>7}K  {dir_path.replace(HOME, '~')}")
+            # 旧版本可能把子会话索引成了独立行；目录删除时一并清掉。
+            if args.apply and seen:
+                q = ",".join("?" * len(seen))
+                ids = list(seen)
+                rows = con.execute(
+                    f"select session_id from sessions where provider='dsh' and provider_session_id in ({q})",
+                    ids,
+                ).fetchall()
+                session_ids = list({r[0] for r in rows} | seen)
+                sq = ",".join("?" * len(session_ids))
+                con.execute(
+                    f"update sessions set parent_session_id=NULL where parent_session_id in ({sq})",
+                    session_ids,
+                )
+                con.execute(f"delete from superseded_provider_sessions where session_id in ({sq})", session_ids)
+                if has_read_state:
+                    con.execute(f"delete from session_read_state where session_id in ({sq})", session_ids)
+                con.execute(f"delete from sessions where session_id in ({sq})", session_ids)
+                con.commit()
 
     # ---- openclaw：每个 agent 一个共享 store ----
     if not args.no_openclaw:
