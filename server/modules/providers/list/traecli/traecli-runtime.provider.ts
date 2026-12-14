@@ -545,7 +545,7 @@ function resolveTraecliAcpMode(permissionMode: TraecliPermissionMode): string {
 async function applyTraecliConfig(
   client: AcpClient,
   acpSessionId: string,
-  permissionMode: TraecliPermissionMode | null,
+  permissionMode: TraecliPermissionMode,
   model: string | null,
   effort: string | null,
 ): Promise<void> {
@@ -590,11 +590,7 @@ async function applyTraecliConfig(
     return 'absent';
   };
 
-  // A caller with no mode to apply (the side-question fork must stay read-only)
-  // passes null and leaves the thread's inherited policy untouched.
-  const appliedMode = permissionMode
-    ? await setOption(['mode'], resolveTraecliAcpMode(permissionMode))
-    : 'absent';
+  const appliedMode = await setOption(['mode'], resolveTraecliAcpMode(permissionMode));
   if (appliedMode === 'unsupported' || appliedMode === 'failed') {
     // `plan` is the one mode whose guarantee (no file is modified) is lost if
     // the harness silently keeps an earlier mode, which may be Full Access.
@@ -620,8 +616,9 @@ async function applyTraecliConfig(
  * otherwise index as a visible session — it is tombstoned the moment it exists
  * and deleted along with its rollout once the answer settles.
  *
- * The fork keeps the CLI's headless read-only policy, so a side question cannot
- * modify files. Never throws: every failure is an error outcome.
+ * The fork is pinned to TRAE's read-only plan mode (a fork otherwise inherits
+ * the source thread's policy, which may be Full Access), so a side question
+ * cannot modify files. Never throws: every failure is an error outcome.
  *
  * Consumed by `sideQuestionsService` through `providerRuntimeService`.
  */
@@ -662,9 +659,11 @@ async function askTraecliSideQuestion(
     // The watcher indexes every top-level thread; the tombstone keeps this
     // private copy out of the sidebar for the life of the copy.
     retireProviderSession(sessionId);
-    // Ask with the model the conversation uses instead of the CLI default; the
-    // fork's inherited read-only mode is left alone.
-    await applyTraecliConfig(server.client, sessionId, null, request.model, null);
+    // A fork inherits the source thread's permission mode, which may be Full
+    // Access; an aside must not edit the workspace, so pin the copy to TRAE's
+    // read-only plan mode. The model is the one the conversation uses, not the
+    // CLI default.
+    await applyTraecliConfig(server.client, sessionId, 'plan', request.model, null);
 
     const abortListener = (): void => {
       server?.client.cancel(sessionId);
