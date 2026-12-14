@@ -19,6 +19,22 @@ const handle = (line) => {
     return;
   }
 
+  if (message.method === '_session/steering') {
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: message.params.sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: `steer:${JSON.stringify(message.params)}` },
+        },
+      },
+    });
+    send({ jsonrpc: '2.0', id: message.id, result: { outcome: 'injected' } });
+    return;
+  }
+
   if (message.method === 'session/prompt') {
     send({
       jsonrpc: '2.0',

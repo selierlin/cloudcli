@@ -92,6 +92,26 @@ test('prompt sends a plain string as one text block and a block list verbatim', 
   }
 });
 
+test('steer sends _session/steering with the prompt blocks and reports the outcome', async () => {
+  const child = spawn(process.execPath, [PROMPT_MOCK_SERVER], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const chunks: string[] = [];
+  const client = new AcpClient(child, {
+    onMessageChunk: (_sessionId, text) => chunks.push(text),
+    onRequestPermission: () => {},
+  });
+
+  try {
+    const result = await client.steer('acp-1', 'change course');
+    assert.equal(result.outcome, 'injected');
+    const frame = JSON.parse(
+      (await waitFor(() => chunks.find((text) => text.startsWith('steer:'))))!.slice('steer:'.length),
+    );
+    assert.deepEqual(frame, { sessionId: 'acp-1', prompt: [{ type: 'text', text: 'change course' }] });
+  } finally {
+    client.close();
+  }
+});
+
 const CANCEL_MOCK_SERVER = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   'fixtures',

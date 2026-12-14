@@ -371,7 +371,10 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     // asks on a private fork anchored at the newest completed turn and deletes
     // it afterwards. See traecliRuntime.askSideQuestion.
     supportsSideQuestions: true,
-    supportsSteering: false,
+    // The CLI advertises `_meta.steering.supported` and accepts
+    // `_session/steering` while a turn runs; the request joins the turn instead
+    // of being refused like a second `session/prompt`. See traecliRuntime.steer.
+    supportsSteering: true,
     // Clearing detaches the row and marks the old thread superseded, exactly
     // like a first-message edit. History keeps reading it through the
     // superseded transcript path (TraecliSessionsProvider.fetchHistory accepts

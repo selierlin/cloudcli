@@ -577,6 +577,27 @@ export class AcpClient {
   }
 
   /**
+   * Injects one user message into a session's running turn.
+   *
+   * TRAE CLI advertises this extension on `initialize` as
+   * `_meta.steering.supported`. A second `session/prompt` cannot do the job —
+   * the CLI rejects it with `an ACP prompt is already in progress` — while
+   * `_session/steering` joins the running turn and is read at the model's next
+   * opportunity. The server answers `{ outcome: 'injected' }`; any other
+   * outcome means the turn could not take the message.
+   */
+  async steer(
+    sessionId: string,
+    prompt: string | AcpPromptBlock[],
+    timeoutMs = this.requestTimeoutMs,
+  ): Promise<AnyRecord> {
+    return this.request('_session/steering', {
+      sessionId,
+      prompt: typeof prompt === 'string' ? [{ type: 'text', text: prompt }] : prompt,
+    }, timeoutMs) as Promise<AnyRecord>;
+  }
+
+  /**
    * Cancels one session's in-flight turn.
    *
    * ACP defines `session/cancel` as a notification: the agent answers nothing

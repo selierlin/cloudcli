@@ -62,6 +62,8 @@ type TraecliPermissionMode = 'default' | 'auto' | 'bypassPermissions' | 'plan';
 type ActiveRun = {
   writer: ProviderRuntimeWriter;
   appSessionId: string;
+  /** Working directory the thread was opened in; steering reuses it for attachments. */
+  cwd: string;
   normalize: (raw: unknown, sessionId: string | null) => NormalizedMessage[];
   permissionMode: TraecliPermissionMode;
   /** True when no tab or API caller can answer a prompt this run raises. */
@@ -773,6 +775,7 @@ export const traecliRuntime: IProviderRuntime = {
     activeRuns.set(acpSessionId, {
       writer,
       appSessionId,
+      cwd,
       normalize: (raw, sessionId) => context.normalizeMessage(raw, sessionId),
       permissionMode,
       unattended,
@@ -841,6 +844,65 @@ export const traecliRuntime: IProviderRuntime = {
     } finally {
       activeRuns.delete(acpSessionId);
       cancelPendingPermissionsForAcpSession(acpSessionId, 'TRAE CLI run ended');
+    }
+  },
+
+  /**
+   * Delivers a message into a running turn.
+   *
+   * TRAE's update stream never echoes a steered message, so the runtime emits
+   * it once the CLI reports `injected`: every attached tab sees the message
+   * where it joined the turn, and the sender's composer card settles instead
+   * of being re-queued when the run ends.
+   */
+  async steer(sessionId: string, command: string, options: AnyRecord): Promise<boolean> {
+    const server = acpServer;
+    if (!server) {
+      return false;
+    }
+    let acpSessionId: string | null = null;
+    let run: ActiveRun | undefined;
+    for (const [candidateId, candidate] of activeRuns) {
+      if (candidate.appSessionId === sessionId) {
+        acpSessionId = candidateId;
+        run = candidate;
+        break;
+      }
+    }
+    if (!acpSessionId || !run) {
+      return false;
+    }
+
+    try {
+      const attachments = [
+        ...(Array.isArray(options.images) ? options.images : []),
+        ...(Array.isArray(options.files) ? options.files : []),
+      ];
+      const prompt = attachments.length > 0
+        ? await buildAcpPromptBlocks(command, attachments, run.cwd)
+        : command;
+      // Reading attachments takes a moment; the turn may have ended meanwhile.
+      if (activeRuns.get(acpSessionId) !== run) {
+        return false;
+      }
+      const result = await server.client.steer(acpSessionId, prompt);
+      if (readOptionalString(result?.outcome) !== 'injected') {
+        return false;
+      }
+      const messageId = typeof options.messageId === 'string' && options.messageId
+        ? options.messageId
+        : randomUUID();
+      run.writer.send(createNormalizedMessage({
+        kind: 'text',
+        role: 'user',
+        content: command,
+        id: messageId,
+        sessionId: run.appSessionId,
+        provider: 'traecli',
+      }));
+      return true;
+    } catch {
+      return false;
     }
   },
 

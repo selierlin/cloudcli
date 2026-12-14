@@ -66,11 +66,12 @@ test('side questions are supported by claude, codex, opencode and traecli, not b
   }
 });
 
-test('TRAE CLI exposes forking, editing, side questions, images, files, context clearing and the two ACP effort levels', () => {
+test('TRAE CLI exposes forking, editing, side questions, steering, images, files, context clearing and the two ACP effort levels', () => {
   const capabilities = providerCapabilitiesService.getProviderCapabilities('traecli');
   assert.equal(capabilities.supportsSessionForking, true);
   assert.equal(capabilities.supportsMessageEditing, true);
   assert.equal(capabilities.supportsSideQuestions, true);
+  assert.equal(capabilities.supportsSteering, true);
   assert.equal(capabilities.supportsImages, true);
   assert.equal(capabilities.supportsFiles, true);
   assert.equal(capabilities.supportsContextClearing, true);
