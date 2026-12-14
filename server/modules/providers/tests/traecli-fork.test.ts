@@ -9,6 +9,7 @@ import {
   readTraecliTurnPlan,
   resolveTraecliEditBoundary,
   resolveTraecliForkMessageId,
+  resolveTraecliSideQuestionMessageId,
 } from '@/modules/providers/list/traecli/traecli-rollout.js';
 
 /** One rollout message row with the turn metadata TRAE writes on real threads. */
@@ -135,6 +136,35 @@ test('forking refuses an anchor id that the transcript repeats', () => {
   assert.throws(
     () => resolveTraecliForkMessageId(turns, 'turn-0'),
     (error: { code?: string }) => error.code === 'FORK_ANCHOR_INVALID',
+  );
+});
+
+test('a side question copies the current conversation when its latest turn has a reply', () => {
+  const turns = [
+    { turnId: 'turn-0', assistantIds: ['msg_0'], hasUserPrompt: true },
+    { turnId: 'turn-1', assistantIds: ['msg_1'], hasUserPrompt: true },
+  ];
+
+  assert.equal(resolveTraecliSideQuestionMessageId(turns), undefined);
+});
+
+test('a side question waits for the in-flight turn to produce a reply before anchoring', () => {
+  const turns = [
+    { turnId: 'turn-0', assistantIds: ['msg_0'], hasUserPrompt: true },
+    { turnId: 'turn-1', assistantIds: [], hasUserPrompt: true },
+  ];
+
+  assert.throws(
+    () => resolveTraecliSideQuestionMessageId(turns),
+    (error: { code?: string }) => error.code === 'FORK_SOURCE_NOT_READY',
+  );
+});
+
+test('a side question refuses a conversation with no completed turn', () => {
+  const turns = [{ turnId: 'turn-0', assistantIds: [], hasUserPrompt: true }];
+  assert.throws(
+    () => resolveTraecliSideQuestionMessageId(turns),
+    (error: { code?: string }) => error.code === 'SIDE_QUESTION_NOT_READY',
   );
 });
 

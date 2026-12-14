@@ -290,6 +290,115 @@ export function listTraecliChildThreadIds(parentThreadId?: string): Set<string> 
   }
 }
 
+/**
+ * Collects a thread id and every spawned descendant, breadth-first.
+ *
+ * Spawned agents may themselves spawn agents, and each edge names one direct
+ * child, so permanent delete must walk the edges instead of assuming a single
+ * level. A visited set also keeps a malformed cyclic edge from looping forever.
+ */
+function collectTraecliThreadTree(rootThreadId: string): string[] {
+  const threadIds = [rootThreadId];
+  const seen = new Set(threadIds);
+  for (let index = 0; index < threadIds.length; index += 1) {
+    for (const childId of listTraecliChildThreadIds(threadIds[index]!)) {
+      if (!seen.has(childId)) {
+        seen.add(childId);
+        threadIds.push(childId);
+      }
+    }
+  }
+  return threadIds;
+}
+
+/**
+ * Removes a thread's rollout and the two sidecars TRAE CLI keeps next to it.
+ *
+ * The `.artifacts` directory replaces the rollout's `.jsonl` extension rather
+ * than appending to it, and `.jsonl.lock` is an empty file. Missing paths are
+ * not an error: the DB row, not the file, is the index.
+ */
+function removeTraecliThreadFiles(thread: TraecliThreadRecord): void {
+  try {
+    fs.unlinkSync(thread.rolloutPath);
+  } catch {
+    // Already gone, or outside this user's reach; the DB row is the index.
+  }
+  const artifactsPath = thread.rolloutPath.replace(/\.jsonl$/, '.artifacts');
+  for (const sidecar of [artifactsPath, `${thread.rolloutPath}.lock`]) {
+    try {
+      // Retries cover the CLI still flushing into `artifacts` while the
+      // session it belongs to is being torn down.
+      fs.rmSync(sidecar, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    } catch {
+      // Sidecars are optional and may already be gone; the row is the index.
+    }
+  }
+}
+
+/**
+ * Permanently removes a thread and every spawned descendant from TRAE CLI's
+ * shared store.
+ *
+ * A sub-agent thread is never indexed as its own session, so the parent is
+ * the only way a user can ever reach it. Deleting the parent therefore walks
+ * `thread_spawn_edges` and removes the whole subtree; otherwise those rows
+ * and rollouts would stay on disk forever with nothing left pointing at
+ * them. The rows the store's foreign keys do not cascade on are deleted
+ * first, the rollout files are unlinked after, and a missing file is not an
+ * error. A locked store is reported so the caller can surface the failure
+ * instead of leaving a row that the next scan re-indexes.
+ *
+ * Consumers: `TraecliSessionSynchronizer.deleteProviderSession` and the
+ * side-question runtime's cleanup of its private fork.
+ */
+export function deleteTraecliThread(providerSessionId: string): void {
+  const dbPath = getTraeStateDbPath();
+  if (!dbPath) {
+    return;
+  }
+
+  // Read rollout paths before deleting the rows that point at them.
+  const threadIds = collectTraecliThreadTree(providerSessionId);
+  const threads = threadIds
+    .map((threadId) => readTraecliThread(threadId))
+    .filter((thread): thread is TraecliThreadRecord => thread !== null);
+  const placeholders = threadIds.map(() => '?').join(',');
+  const db = new Database(dbPath);
+  try {
+    db.pragma('foreign_keys = ON');
+    db.pragma('busy_timeout = 5000');
+    db.transaction(() => {
+      // Side tables come and go between TRAE CLI releases (`thread_goals`
+      // exists in some store versions but not the one this build shipped),
+      // so delete only the ones this database actually has. Rows that do
+      // cascade (attachments, dynamic tools) are left to the FK.
+      const deleteIfPresent = (table: string, clause: string, params: unknown[]): void => {
+        const exists = db
+          .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+          .get(table);
+        if (exists) {
+          db.prepare(`DELETE FROM ${table} WHERE ${clause}`).run(...params);
+        }
+      };
+      deleteIfPresent(
+        'thread_spawn_edges',
+        `parent_thread_id IN (${placeholders}) OR child_thread_id IN (${placeholders})`,
+        [...threadIds, ...threadIds],
+      );
+      deleteIfPresent('thread_goals', `thread_id IN (${placeholders})`, threadIds);
+      deleteIfPresent('trae_thread_credit_sessions', `thread_id IN (${placeholders})`, threadIds);
+      db.prepare(`DELETE FROM threads WHERE id IN (${placeholders})`).run(...threadIds);
+    })();
+  } finally {
+    db.close();
+  }
+
+  for (const thread of threads) {
+    removeTraecliThreadFiles(thread);
+  }
+}
+
 /** The model `traecli.toml` selects (`model = "..."`), or null. */
 function readConfiguredModel(): string | null {
   const config = readTraeConfig();

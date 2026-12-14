@@ -44,7 +44,7 @@ test('capability effort levels cover every level a curated model declares', () =
 });
 
 
-test('side questions are supported by claude, codex and opencode, not by cursor', () => {
+test('side questions are supported by claude, codex, opencode and traecli, not by cursor', () => {
   // Cursor has no headless way to ask on the side; its menu then offers only
   // Queue · Stop / Send anyway.
   const expected: Record<LLMProvider, boolean> = {
@@ -58,7 +58,7 @@ test('side questions are supported by claude, codex and opencode, not by cursor'
     zcode: false,
     omp: false,
     openclaw: true,
-    traecli: false,
+    traecli: true,
   };
   for (const [provider, supported] of Object.entries(expected) as Array<[LLMProvider, boolean]>) {
     const capabilities = providerCapabilitiesService.getProviderCapabilities(provider) as unknown as Record<string, unknown>;
@@ -66,10 +66,11 @@ test('side questions are supported by claude, codex and opencode, not by cursor'
   }
 });
 
-test('TRAE CLI exposes forking, editing, images and the two ACP effort levels', () => {
+test('TRAE CLI exposes forking, editing, side questions, images and the two ACP effort levels', () => {
   const capabilities = providerCapabilitiesService.getProviderCapabilities('traecli');
   assert.equal(capabilities.supportsSessionForking, true);
   assert.equal(capabilities.supportsMessageEditing, true);
+  assert.equal(capabilities.supportsSideQuestions, true);
   assert.equal(capabilities.supportsImages, true);
   assert.equal(capabilities.supportsEffort, true);
   assert.deepEqual(capabilities.effortLevels, ['low', 'high']);

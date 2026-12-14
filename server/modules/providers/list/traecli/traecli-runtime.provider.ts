@@ -1,8 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 
+import { retireProviderSession, sessionsDb } from '@/modules/database/index.js';
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
 import { resolveTraecliCommand } from '@/modules/providers/list/traecli/traecli-auth.provider.js';
+import { deleteTraecliThread, readTraecliThread } from '@/modules/providers/list/traecli/traecli-models.provider.js';
+import {
+  readTraecliTurnPlan,
+  resolveTraecliSideQuestionMessageId,
+} from '@/modules/providers/list/traecli/traecli-rollout.js';
 import {
   AcpClient,
   type AcpPermissionOption,
@@ -12,7 +18,15 @@ import {
 } from '@/modules/providers/shared/acp/acp.client.js';
 import { buildAcpPromptBlocks } from '@/modules/providers/shared/acp/acp-prompt.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
-import type { AnyRecord, NormalizedMessage, ProviderRuntimeWriter } from '@/shared/types.js';
+import type {
+  AnyRecord,
+  NormalizedMessage,
+  ProviderRuntimeContext,
+  ProviderRuntimeWriter,
+  SideQuestionOutcome,
+  SideQuestionRequest,
+  SideQuestionSink,
+} from '@/shared/types.js';
 import { createCompleteMessage, createNormalizedMessage, readObjectRecord, readOptionalString } from '@/shared/utils.js';
 
 // ---------- Process and session lifecycle ----------
@@ -80,6 +94,14 @@ let acpServerPromise: Promise<AcpServerState> | null = null;
 const activeRuns = new Map<string, ActiveRun>();
 /** CloudCLI request id → an ACP permission request awaiting a user decision. */
 const pendingPermissions = new Map<string, PendingTraecliPermission>();
+/**
+ * ACP session id → the sink collecting a side question's answer.
+ *
+ * Side questions run on a private fork instead of an app session, so their
+ * chunks have no `activeRuns` entry to normalize against; this map routes them
+ * straight to the asker.
+ */
+const sideQuestionSinks = new Map<string, (text: string) => void>();
 
 const textSegmentId = (run: ActiveRun): string => `traecli-${run.runId}-text-${run.textIndex}`;
 const thinkingSegmentId = (run: ActiveRun): string => `traecli-${run.runId}-thinking-${run.thinkingIndex}`;
@@ -326,6 +348,13 @@ async function ensureAcpServer(): Promise<AcpServerState> {
 
   const client = new AcpClient(child, {
     onMessageChunk: (acpSessionId, text) => {
+      const sideQuestionSink = sideQuestionSinks.get(acpSessionId);
+      if (sideQuestionSink) {
+        if (text) {
+          sideQuestionSink(text);
+        }
+        return;
+      }
       const run = activeRuns.get(acpSessionId);
       if (!run || !text) {
         return;
@@ -516,6 +545,111 @@ async function applyTraecliConfig(
   }
   await setOption(['model', 'model_id', 'modelSelector'], model);
   await setOption(['effort', 'reasoning_effort', 'thinking'], effort);
+}
+
+/**
+ * Answers one side question on a private fork of the session's thread.
+ *
+ * TRAE has no native aside channel, so the copy is a real `session/fork`
+ * anchored at the newest completed turn: the question sees the conversation but
+ * never an unanswered prompt, and the source thread is untouched. The copy is
+ * a top-level thread in TRAE's own store, which the sessions watcher would
+ * otherwise index as a visible session — it is tombstoned the moment it exists
+ * and deleted along with its rollout once the answer settles.
+ *
+ * The fork keeps the CLI's headless read-only policy, so a side question cannot
+ * modify files. Never throws: every failure is an error outcome.
+ *
+ * Consumed by `sideQuestionsService` through `providerRuntimeService`.
+ */
+async function askTraecliSideQuestion(
+  request: SideQuestionRequest,
+  sink: SideQuestionSink,
+  _context: ProviderRuntimeContext,
+): Promise<SideQuestionOutcome> {
+  if (!request.providerSessionId) {
+    return {
+      status: 'error',
+      error: 'This TRAE session has no thread to ask a side question on yet.',
+      answer: '',
+    };
+  }
+  if (request.signal.aborted) {
+    return { status: 'error', error: 'aborted', answer: '' };
+  }
+
+  let answer = '';
+  let server: AcpServerState | null = null;
+  let forkSessionId: string | null = null;
+  try {
+    const thread = readTraecliThread(request.providerSessionId);
+    if (!thread) {
+      return { status: 'error', error: 'This TRAE session has no transcript yet.', answer: '' };
+    }
+    const messageId = resolveTraecliSideQuestionMessageId(readTraecliTurnPlan(thread.rolloutPath));
+
+    server = await ensureAcpServer();
+    const sessionId = await server.client.forkSession({
+      sessionId: request.providerSessionId,
+      cwd: thread.cwd || request.projectPath || process.cwd(),
+      mcpServers: [],
+      ...(messageId ? { messageId } : {}),
+    });
+    forkSessionId = sessionId;
+    // The watcher indexes every top-level thread; the tombstone keeps this
+    // private copy out of the sidebar for the life of the copy.
+    retireProviderSession(sessionId);
+
+    const abortListener = (): void => {
+      server?.client.cancel(sessionId);
+    };
+    request.signal.addEventListener('abort', abortListener, { once: true });
+    sideQuestionSinks.set(sessionId, (text: string) => {
+      answer += text;
+      sink.delta(text);
+    });
+    try {
+      const { stopReason } = await server.client.prompt(sessionId, request.question);
+      if (request.signal.aborted || stopReason === 'cancelled') {
+        return { status: 'error', error: 'aborted', answer };
+      }
+      if (!answer) {
+        return { status: 'error', error: 'TRAE returned no answer.', answer: '' };
+      }
+      return { status: 'done', answer };
+    } finally {
+      request.signal.removeEventListener('abort', abortListener);
+    }
+  } catch (error) {
+    return {
+      status: 'error',
+      error: error instanceof Error ? error.message : String(error),
+      answer,
+    };
+  } finally {
+    if (forkSessionId) {
+      sideQuestionSinks.delete(forkSessionId);
+      try {
+        await server?.client.closeSession(forkSessionId);
+      } catch {
+        // The CLI may already have released it.
+      }
+      // Drop the private copy entirely: its row (if the watcher raced the
+      // tombstone) and its transcript must not outlive the answer. The
+      // tombstone is refreshed here because a scan that started during a long
+      // answer could otherwise outlive the first one and re-insert the row.
+      try {
+        retireProviderSession(forkSessionId);
+        sessionsDb.deleteSessionByProviderSessionId(forkSessionId, 'traecli');
+        deleteTraecliThread(forkSessionId);
+      } catch (error) {
+        console.warn(
+          `[TRAE CLI] Could not remove the side-question copy ${forkSessionId}: `
+          + (error instanceof Error ? error.message : String(error)),
+        );
+      }
+    }
+  }
 }
 
 /** Provider registry runtime adapter driving the TRAE CLI ACP server. */
@@ -744,6 +878,8 @@ export const traecliRuntime: IProviderRuntime = {
     resolve: resolveTraecliPermission,
     listPending: listPendingTraecliPermissions,
   },
+
+  askSideQuestion: askTraecliSideQuestion,
 };
 
 /** Drops the ACP server process and all live session mappings (used by tests). */
@@ -754,5 +890,6 @@ export function resetTraecliRuntimeForTests(): void {
   }
   acpServerPromise = null;
   activeRuns.clear();
+  sideQuestionSinks.clear();
   cancelAllPendingPermissions('test reset');
 }

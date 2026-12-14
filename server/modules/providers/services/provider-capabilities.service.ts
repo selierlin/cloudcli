@@ -365,9 +365,10 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     // Forking materialises ACP's `session/fork`; its only anchor is a turn
     // boundary. See TraecliForkProvider.
     supportsSessionForking: true,
-    // The composer's run-time aside needs a native side-question channel,
-    // which TRAE's ACP server does not expose (TUI `/btw` is not one).
-    supportsSideQuestions: false,
+    // ACP has no native aside channel (TUI `/btw` is not one), so the runtime
+    // asks on a private fork anchored at the newest completed turn and deletes
+    // it afterwards. See traecliRuntime.askSideQuestion.
+    supportsSideQuestions: true,
     supportsSteering: false,
     supportsContextClearing: false,
   },

@@ -289,3 +289,33 @@ export function resolveTraecliForkMessageId(
   }
   return anchor;
 }
+
+/**
+ * Resolves the fork anchor for a side question on a conversation that may
+ * still be running.
+ *
+ * A side question must never see a prompt the source has not answered yet, or
+ * the model answers that prompt instead of the question. The copy therefore
+ * stops at the newest turn that already has a reply; a trailing in-flight turn
+ * is excluded when it has produced at least one assistant message to anchor the
+ * cut on. With no completed turn, there is nothing to ask against.
+ *
+ * Consumers: the TRAE CLI runtime's `askSideQuestion`.
+ */
+export function resolveTraecliSideQuestionMessageId(
+  turns: TraecliTurnPlan[],
+): string | undefined {
+  let lastCompleteIndex = -1;
+  for (let index = 0; index < turns.length; index += 1) {
+    if (turns[index]!.assistantIds.length > 0) {
+      lastCompleteIndex = index;
+    }
+  }
+  if (lastCompleteIndex < 0) {
+    throw new AppError('This TRAE session has no completed turn to ask a side question from yet.', {
+      code: 'SIDE_QUESTION_NOT_READY',
+      statusCode: 409,
+    });
+  }
+  return resolveTraecliForkMessageId(turns, turns[lastCompleteIndex]!.turnId);
+}
