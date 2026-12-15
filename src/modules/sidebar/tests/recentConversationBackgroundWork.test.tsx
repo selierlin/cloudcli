@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { render } from '@testing-library/react';
 import React from 'react';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 
 import type { LLMProvider, ProjectSession, RecentConversationListItem, SessionAttentionLevel, SidebarProjectListProps } from '@/shared/types';
 
@@ -14,6 +14,12 @@ import type { LLMProvider, ProjectSession, RecentConversationListItem, SessionAt
  * row's age stays inline in its subtitle. These assertions lock the two tabs
  * to one behaviour (see sessionRowBackgroundWork.test.tsx).
  */
+
+// The row's options menu asks the capability matrix whether it can offer a
+// fork; these assertions do not depend on the answer.
+vi.mock('@/shared/hooks/useProviderCapabilities', () => ({
+  useSessionForkingProviders: () => new Set<string>(),
+}));
 
 const { default: SidebarRecentConversations } = await import('@/modules/sidebar/SidebarRecentConversations');
 

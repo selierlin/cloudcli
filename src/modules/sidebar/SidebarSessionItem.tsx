@@ -1,21 +1,19 @@
 import { memo, useState } from 'react';
 import type { DragEvent } from 'react';
-import { Archive, Check, Edit2, GitBranch, Loader2, MoreHorizontal, Pin, PinOff, Trash2, X } from 'lucide-react';
+import { Check, MoreHorizontal, Pin } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
-import { Badge, Dialog, DialogContent, DialogTitle, LLMProviderLogo, Tooltip, buttonVariants } from '@/shared/ui';
-import { cn, formatCompactAge, isImeKeyEvent } from '@/shared/utils';
+import { Badge, LLMProviderLogo, Tooltip, buttonVariants } from '@/shared/ui';
+import { cn, formatCompactAge } from '@/shared/utils';
 import { SESSION_OWNERSHIP_DRAG_MIME } from '@/shared/constants';
 import type { LLMProvider, Project, ProjectSession, SessionAttentionLevel, SessionWithProvider } from '@/shared/types';
-import { useSessionForkingProviders } from '@/shared/hooks/useProviderCapabilities';
-import { PROVIDER_LABELS, createSessionViewModel } from '@/modules/sidebar/utils/sidebarProjectFormatting';
+import { createSessionViewModel } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import { ActivitySlot, AttentionSlot, DraftSlot } from '@/modules/sidebar/SessionStatusIndicators';
 import { useCompactSidebar } from '@/modules/sidebar/hooks/useCompactSidebar';
 import { useDraftScopes } from '@/modules/sidebar/hooks/useDraftScopes';
-import { useProviderSessionIdCopy } from '@/modules/sidebar/hooks/useProviderSessionIdCopy';
 import { useSessionParentPicker } from '@/modules/sidebar/context/SessionParentPickerContext';
-import SessionOwnershipSheetActions from '@/modules/sidebar/SessionOwnershipSheetActions';
 import SessionOptions from '@/modules/sidebar/SessionOptions';
+import SessionOptionsSheet from '@/modules/sidebar/SessionOptionsSheet';
 
 type SidebarSessionItemProps = {
   project: Project;
@@ -108,18 +106,6 @@ function SidebarSessionItem({
   // A pen beside the unread dot: the scope holds input the user wrote but never
   // sent. Survives opening the session, unlike the dot.
   const hasDraft = useDraftScopes().has(session.id);
-  const providerLabel = PROVIDER_LABELS[session.__provider];
-
-  // The desktop controls live in SessionOptions, which owns the rename panel and
-  // its outside-click dismissal. The mobile rename sits inside the bottom sheet,
-  // which owns its own.
-  const { copyState, copyLabel, setOptionsOpen, handleCopyAction, isCopyPending, CopyStateIcon } =
-    useProviderSessionIdCopy(session.id, providerLabel, t);
-
-  // The mobile sheet follows the same capability and running-session rules as
-  // the desktop SessionOptions menu. The capability request is shared by rows.
-  const forkableProviders = useSessionForkingProviders();
-  const canFork = Boolean(onForkSession) && forkableProviders.has(session.__provider) && !isProcessing;
 
   // Sessions are owned by a project identified by `projectId` (DB primary key)
   // after the projectName → projectId migration.
@@ -135,21 +121,11 @@ function SidebarSessionItem({
     onSessionSelect(session, project.projectId);
   };
 
-  const togglePinned = () => {
-    onTogglePinned(session.id, !session.isPinned);
-  };
-
-  const saveEditedSession = () => {
-    onSaveEditingSession(project.projectId, session.id, renameDraft, session.__provider);
-  };
-
-  const requestDeleteSession = () => {
-    onDeleteSession(session.id, sessionView.sessionName);
-  };
-
+  // The desktop menu and the touch sheet both read their actions from
+  // SessionOptions / SessionOptionsSheet; the row only owns the sheet's open
+  // state, which its trigger toggles.
   const setMobileOptionsOpen = (open: boolean) => {
     setIsMobileOptionsOpen(open);
-    setOptionsOpen(open);
     if (!open && isEditing) {
       onCancelEditingSession();
     }
@@ -232,15 +208,6 @@ function SidebarSessionItem({
     }
     event.preventDefault();
     onSessionDropOnRow(session.id);
-  };
-
-  const startMobileRename = () => {
-    onStartEditingSession(project.projectId, session.id, sessionView.sessionName);
-  };
-
-  const saveMobileRename = () => {
-    saveEditedSession();
-    setMobileOptionsOpen(false);
   };
 
   return (
@@ -342,189 +309,31 @@ function SidebarSessionItem({
           </div>
         </div>
 
-        <Dialog open={isMobileOptionsOpen} onOpenChange={setMobileOptionsOpen}>
-          <DialogContent
-            aria-describedby="mobile-session-options-description"
-            wrapperClassName="md:hidden"
-            style={{ bottom: 'var(--keyboard-height, 0px)' }}
-            animationClassName="animate-bottom-sheet-content-show motion-reduce:animate-none"
-            className="bottom-0 left-0 top-auto max-w-none translate-x-0 translate-y-0 rounded-b-none rounded-t-2xl border-x-0 border-b-0 px-4 pb-safe-area-inset-bottom pt-3"
-          >
-            <DialogTitle>{t('sessions.sessionOptions')}</DialogTitle>
-            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-muted-foreground/30" aria-hidden="true" />
-
-            <div className="mb-4 flex items-center gap-3 px-1">
-              <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-muted">
-                <LLMProviderLogo provider={session.__provider} className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-foreground" title={sessionView.sessionName}>
-                  {sessionView.sessionName}
-                </p>
-                <p id="mobile-session-options-description" className="text-xs text-muted-foreground">
-                  {t('sessions.providerSession', { provider: providerLabel })}
-                </p>
-              </div>
-            </div>
-
-            {isEditing ? (
-              <div className="mb-3 space-y-2">
-                <label htmlFor={`mobile-session-rename-${session.id}`} className="block px-1 text-xs font-medium text-muted-foreground">
-                  {t('sessions.sessionName')}
-                </label>
-                <input
-                  id={`mobile-session-rename-${session.id}`}
-                  type="text"
-                  value={renameDraft}
-                  onChange={(event) => onRenameDraftChange(event.target.value)}
-                  onKeyDown={(event) => {
-                    event.stopPropagation();
-                    if (event.key === 'Enter' && !isImeKeyEvent(event)) {
-                      saveMobileRename();
-                    }
-                  }}
-                  className="w-full rounded-xl border-2 border-primary/40 bg-background px-3 py-3 text-foreground shadow-sm focus:border-primary focus:outline-none"
-                  autoFocus
-                  autoComplete="off"
-                  // 16px keeps iOS Safari from zooming the viewport on focus.
-                  style={{ fontSize: '16px' }}
-                />
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={saveMobileRename}
-                    className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 text-sm font-medium text-primary-foreground transition-transform active:scale-95"
-                  >
-                    <Check className="h-5 w-5 flex-shrink-0" />
-                    {t('actions.save')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onCancelEditingSession}
-                    className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl border border-border bg-muted/35 px-4 py-3 text-sm font-medium text-foreground transition-colors active:bg-muted"
-                  >
-                    <X className="h-5 w-5 flex-shrink-0" />
-                    {t('actions.cancel')}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={togglePinned}
-                  className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-muted/35 px-4 py-3 text-left text-foreground transition-colors active:bg-muted"
-                >
-                  {session.isPinned ? <PinOff className="h-5 w-5 flex-shrink-0" /> : <Pin className="h-5 w-5 flex-shrink-0" />}
-                  <span className="text-sm font-medium">
-                    {session.isPinned ? t('sessions.unpinSession') : t('sessions.pinSession')}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={startMobileRename}
-                  className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-muted/35 px-4 py-3 text-left text-foreground transition-colors active:bg-muted"
-                >
-                  <Edit2 className="h-5 w-5 flex-shrink-0" />
-                  <span className="text-sm font-medium">{t('sessions.renameSession')}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleCopyAction}
-                  disabled={isCopyPending}
-                  className={cn(
-                    'flex min-h-12 w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition-colors',
-                    copyState === 'copied'
-                      ? 'border-green-500/30 bg-green-500/10 text-green-700 dark:text-green-300'
-                      : copyState === 'error'
-                        ? 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300'
-                        : 'border-border bg-muted/35 text-foreground active:bg-muted',
-                  )}
-                >
-                  {isCopyPending ? (
-                    <Loader2 className="h-5 w-5 flex-shrink-0 animate-spin" />
-                  ) : (
-                    <CopyStateIcon className="h-5 w-5 flex-shrink-0" />
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-medium">{copyLabel}</span>
-                    {copyState === 'error' && (
-                      <span className="mt-0.5 block text-xs">{t('sessions.tapToTryAgain')}</span>
-                    )}
-                  </span>
-                </button>
-
-                <SessionOwnershipSheetActions
-                  parentSessionId={parentSessionId}
-                  canAssignParent={canAssignParent}
-                  onRequestAssignParent={requestAssignParent}
-                  onClearParent={clearParent}
-                  onBeforeAction={() => setMobileOptionsOpen(false)}
-                  t={t}
-                />
-
-                {canFork && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileOptionsOpen(false);
-                      onForkSession?.(session);
-                    }}
-                    className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-muted/35 px-4 py-3 text-left text-foreground transition-colors active:bg-muted"
-                  >
-                    <GitBranch className="h-5 w-5 flex-shrink-0" />
-                    <span>
-                      <span className="block text-sm font-medium">{t('sessions.forkSession')}</span>
-                      <span className="mt-0.5 block text-xs text-muted-foreground">
-                        {t('sessions.forkSessionDescription')}
-                      </span>
-                    </span>
-                  </button>
-                )}
-
-                {!isProcessing && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileOptionsOpen(false);
-                        onArchiveSession(session.id);
-                      }}
-                      className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-muted/35 px-4 py-3 text-left text-foreground transition-colors active:bg-muted"
-                    >
-                      <Archive className="h-5 w-5 flex-shrink-0" />
-                      <span className="text-sm font-medium">{t('sessions.archiveSession')}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileOptionsOpen(false);
-                        requestDeleteSession();
-                      }}
-                      className="flex min-h-12 w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-red-600 transition-colors active:bg-red-500/10 dark:text-red-400"
-                    >
-                      <Trash2 className="h-5 w-5 flex-shrink-0" />
-                      <span className="text-sm font-medium">{t('sessions.deleteSession')}</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-
-            {!isEditing && (
-              <button
-                type="button"
-                onClick={() => setMobileOptionsOpen(false)}
-                className="mb-3 mt-2 min-h-11 w-full rounded-xl text-sm font-medium text-muted-foreground transition-colors active:bg-muted"
-              >
-                {t('actions.cancel')}
-              </button>
-            )}
-          </DialogContent>
-        </Dialog>
+        <SessionOptionsSheet
+          open={isMobileOptionsOpen}
+          onOpenChange={setMobileOptionsOpen}
+          sessionId={session.id}
+          sessionName={sessionView.sessionName}
+          provider={session.__provider}
+          projectId={project.projectId}
+          isProcessing={isProcessing}
+          isEditing={isEditing}
+          renameDraft={renameDraft}
+          onRenameDraftChange={onRenameDraftChange}
+          onStartEditingSession={onStartEditingSession}
+          onCancelEditingSession={onCancelEditingSession}
+          onSaveEditingSession={onSaveEditingSession}
+          onArchiveSession={onArchiveSession}
+          onDeleteSession={onDeleteSession}
+          onFork={onForkSession ? () => onForkSession(session) : undefined}
+          isPinned={session.isPinned}
+          onTogglePinned={onTogglePinned}
+          parentSessionId={parentPicker ? parentSessionId : undefined}
+          canAssignParent={canAssignParent}
+          onRequestAssignParent={requestAssignParent}
+          onClearParent={clearParent}
+          t={t}
+        />
       </div>
       )}
 

@@ -1,21 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, MouseEvent } from 'react';
-import { Archive, Check, ChevronRight, Edit2, Folder, Loader2, MessageSquare, MoreHorizontal, Pin, PinOff, Plus, Trash2, X } from 'lucide-react';
+import { Check, ChevronRight, Folder, Loader2, MessageSquare, MoreHorizontal, Pin, Plus } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
-import { ActionMenu, Button, Dialog, DialogContent, DialogTitle, LLMProviderLogo } from '@/shared/ui';
+import { ActionMenu, Button, LLMProviderLogo } from '@/shared/ui';
 import { SESSION_OWNERSHIP_DRAG_MIME } from '@/shared/constants';
-import { cn, formatCompactAge, isImeKeyEvent } from '@/shared/utils';
+import { cn, formatCompactAge } from '@/shared/utils';
 import type { LLMProvider, Project, ProjectSession, RecentConversationListItem, SessionAttentionLevel, SessionWithProvider } from '@/shared/types';
-import { buildSessionOwnershipMenuItems } from '@/modules/sidebar/utils/sessionOwnershipMenuItems';
 import { buildSessionTree } from '@/modules/sidebar/utils/sessionTree';
 import { ActivitySlot, AttentionSlot, DraftSlot } from '@/modules/sidebar/SessionStatusIndicators';
-import { useCopyProviderSessionId } from '@/modules/sidebar/hooks/useCopyProviderSessionId';
 import { useDraftScopes } from '@/modules/sidebar/hooks/useDraftScopes';
 import { useSessionParentPicker } from '@/modules/sidebar/context/SessionParentPickerContext';
-import SessionOwnershipSheetActions from '@/modules/sidebar/SessionOwnershipSheetActions';
 import SidebarBatchSessionActions from '@/modules/sidebar/SidebarBatchSessionActions';
 import SidebarSessionTree from '@/modules/sidebar/SidebarSessionTree';
+import SessionOptions from '@/modules/sidebar/SessionOptions';
+import SessionOptionsSheet from '@/modules/sidebar/SessionOptionsSheet';
 
 type SidebarRecentConversationsProps = {
   conversations: RecentConversationListItem[];
@@ -42,6 +41,8 @@ type SidebarRecentConversationsProps = {
   onTogglePinned: (sessionId: string, isPinned: boolean) => void;
   onArchiveSession: (sessionId: string) => void;
   onDeleteSession: (sessionId: string, sessionTitle: string) => void;
+  /** Branches this session into an independent one; absent when its provider cannot. */
+  onForkSession?: (session: SessionWithProvider) => void;
   onRequestBatchArchive: (sessionIds: string[], onCompleted: (archivedSessionIds: string[]) => void) => void;
   /** Active projects, used by the new-session entry when no project is selected. */
   projects: Project[];
@@ -49,20 +50,6 @@ type SidebarRecentConversationsProps = {
   selectedProject: Project | null;
   onNewSession: (project: Project) => void;
   t: TFunction;
-};
-
-const PROVIDER_LABELS: Record<LLMProvider, string> = {
-  claude: 'Claude',
-  codex: 'Codex',
-  cursor: 'Cursor',
-  opencode: 'OpenCode',
-  dsh: 'DeepSeek Harness',
-  workbuddy: 'WorkBuddy',
-  pi: 'Pi',
-  zcode: 'ZCode',
-  omp: 'OMP',
-  openclaw: 'OpenClaw',
-  traecli: 'TRAE',
 };
 
 /**
@@ -121,6 +108,7 @@ type RecentConversationRowProps = {
   ) => void;
   onDeleteSession: (sessionId: string, sessionTitle: string) => void;
   onArchiveSession: (sessionId: string) => void;
+  onForkSession?: (session: SessionWithProvider) => void;
   onToggleBatchSelection: (sessionId: string) => void;
   /**
    * The session the list is currently dragging, or null. Owned by the list so
@@ -164,6 +152,7 @@ function RecentConversationRow({
   onOpenParentSession,
   onDeleteSession,
   onArchiveSession,
+  onForkSession,
   onToggleBatchSelection,
   draggingSessionId,
   isDropHighlighted,
@@ -176,7 +165,6 @@ function RecentConversationRow({
 }: RecentConversationRowProps) {
   const [isMobileOptionsOpen, setIsMobileOptionsOpen] = useState(false);
   const isEditing = editingSessionId === conversation.sessionId;
-  const providerLabel = PROVIDER_LABELS[conversation.provider];
   const age = formatCompactAge(conversation.lastActivity, currentTime);
   // Unread is a channel of its own, drawn on the right edge while the row's
   // own activity stays on the left and its age inline below.
@@ -184,14 +172,6 @@ function RecentConversationRow({
   // A pen beside the unread dot: input the user wrote but never sent. Survives
   // opening the session, unlike the dot.
   const hasDraft = useDraftScopes().has(conversation.sessionId);
-  const {
-    copyState,
-    copyLabel,
-    isCopyPending,
-    CopyStateIcon,
-    handleCopyAction,
-    onOptionsOpen,
-  } = useCopyProviderSessionId({ sessionId: conversation.sessionId, providerLabel, t });
 
   const selectConversation = () => {
     if (isManaging) {
@@ -218,26 +198,28 @@ function RecentConversationRow({
     selectConversation();
   };
 
-  const saveEditedSession = () => {
-    onSaveEditingSession(conversation.sessionId, editingSessionName, conversation.provider);
+  // The shared menu is keyed by project, but this feed's rename is scoped by
+  // session id alone (the controller ignores the project slot), so the row
+  // drops it. Forking still needs the session shape the controller resolves.
+  const startRowRename = (_projectId: string, sessionId: string, initialName: string) => {
+    onStartEditingSession(sessionId, initialName);
   };
 
-  const requestDeleteSession = () => {
-    onDeleteSession(conversation.sessionId, conversation.sessionTitle);
+  const saveRowRename = (_projectId: string, sessionId: string, summary: string, provider: LLMProvider) => {
+    onSaveEditingSession(sessionId, summary, provider);
   };
 
-  const startMobileRename = () => {
-    onStartEditingSession(conversation.sessionId, conversation.sessionTitle);
-  };
-
-  const saveMobileRename = () => {
-    saveEditedSession();
-    setIsMobileOptionsOpen(false);
-  };
+  const forkSession = onForkSession
+    ? () => onForkSession({
+        id: conversation.sessionId,
+        summary: conversation.sessionTitle,
+        __provider: conversation.provider,
+        __projectId: conversation.projectId ?? undefined,
+      })
+    : undefined;
 
   const setMobileOptionsOpen = (open: boolean) => {
     setIsMobileOptionsOpen(open);
-    onOptionsOpen(open);
     if (!open && isEditing) {
       onCancelEditingSession();
     }
@@ -456,169 +438,32 @@ function RecentConversationRow({
           </button>}
         </div>
 
-        <Dialog open={isMobileOptionsOpen} onOpenChange={setMobileOptionsOpen}>
-          <DialogContent
-            aria-describedby="mobile-recent-session-options-description"
-            wrapperClassName="md:hidden"
-            style={{ bottom: 'var(--keyboard-height, 0px)' }}
-            animationClassName="animate-bottom-sheet-content-show motion-reduce:animate-none"
-            className="bottom-0 left-0 top-auto max-w-none translate-x-0 translate-y-0 rounded-b-none rounded-t-2xl border-x-0 border-b-0 px-4 pb-safe-area-inset-bottom pt-3"
-          >
-            <DialogTitle>{t('sessions.sessionOptions')}</DialogTitle>
-            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-muted-foreground/30" aria-hidden="true" />
-
-            <div className="mb-4 flex items-center gap-3 px-1">
-              <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-muted">
-                <LLMProviderLogo provider={conversation.provider} className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-foreground" title={conversation.sessionTitle}>
-                  {conversation.sessionTitle}
-                </p>
-                <p id="mobile-recent-session-options-description" className="text-xs text-muted-foreground">
-                  {t('sessions.providerSession', { provider: providerLabel })}
-                </p>
-              </div>
-            </div>
-
-            {isEditing ? (
-              <div className="mb-3 space-y-2">
-                <label htmlFor={`mobile-recent-session-rename-${conversation.sessionId}`} className="block px-1 text-xs font-medium text-muted-foreground">
-                  {t('sessions.sessionName')}
-                </label>
-                <input
-                  id={`mobile-recent-session-rename-${conversation.sessionId}`}
-                  type="text"
-                  value={editingSessionName}
-                  onChange={(event) => onEditingSessionNameChange(event.target.value)}
-                  onKeyDown={(event) => {
-                    event.stopPropagation();
-                    if (event.key === 'Enter' && !isImeKeyEvent(event)) {
-                      saveMobileRename();
-                    }
-                  }}
-                  className="w-full rounded-xl border-2 border-primary/40 bg-background px-3 py-3 text-foreground shadow-sm focus:border-primary focus:outline-none"
-                  autoFocus
-                  autoComplete="off"
-                  style={{ fontSize: '16px' }}
-                />
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={saveMobileRename}
-                    className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 text-sm font-medium text-primary-foreground transition-transform active:scale-95"
-                  >
-                    <Check className="h-5 w-5 flex-shrink-0" />
-                    {t('actions.save')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onCancelEditingSession}
-                    className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl border border-border bg-muted/35 px-4 py-3 text-sm font-medium text-foreground transition-colors active:bg-muted"
-                  >
-                    <X className="h-5 w-5 flex-shrink-0" />
-                    {t('actions.cancel')}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={() => onTogglePinned(conversation.sessionId, !conversation.isPinned)}
-                  className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-muted/35 px-4 py-3 text-left text-foreground transition-colors active:bg-muted"
-                >
-                  {conversation.isPinned ? <PinOff className="h-5 w-5 flex-shrink-0" /> : <Pin className="h-5 w-5 flex-shrink-0" />}
-                  <span className="text-sm font-medium">
-                    {conversation.isPinned ? t('sessions.unpinSession') : t('sessions.pinSession')}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={startMobileRename}
-                  className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-muted/35 px-4 py-3 text-left text-foreground transition-colors active:bg-muted"
-                >
-                  <Edit2 className="h-5 w-5 flex-shrink-0" />
-                  <span className="text-sm font-medium">{t('sessions.renameSession')}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleCopyAction}
-                  disabled={isCopyPending}
-                  className={cn(
-                    'flex min-h-12 w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition-colors',
-                    copyState === 'copied'
-                      ? 'border-green-500/30 bg-green-500/10 text-green-700 dark:text-green-300'
-                      : copyState === 'error'
-                        ? 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300'
-                        : 'border-border bg-muted/35 text-foreground active:bg-muted',
-                  )}
-                >
-                  {isCopyPending ? (
-                    <Loader2 className="h-5 w-5 flex-shrink-0 animate-spin" />
-                  ) : (
-                    <CopyStateIcon className="h-5 w-5 flex-shrink-0" />
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-medium">{copyLabel}</span>
-                    {copyState === 'error' && (
-                      <span className="mt-0.5 block text-xs">{t('sessions.tapToTryAgain')}</span>
-                    )}
-                  </span>
-                </button>
-
-                <SessionOwnershipSheetActions
-                  parentSessionId={parentSessionId}
-                  canAssignParent={canAssignParent}
-                  onRequestAssignParent={requestAssignParent}
-                  onClearParent={clearParent}
-                  onBeforeAction={() => setMobileOptionsOpen(false)}
-                  t={t}
-                />
-
-                {!isProcessing && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileOptionsOpen(false);
-                      onArchiveSession(conversation.sessionId);
-                    }}
-                    className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-muted/35 px-4 py-3 text-left text-foreground transition-colors active:bg-muted"
-                  >
-                    <Archive className="h-5 w-5 flex-shrink-0" />
-                    <span className="text-sm font-medium">{t('sessions.archiveSession')}</span>
-                  </button>
-                )}
-
-                {!isProcessing && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileOptionsOpen(false);
-                      requestDeleteSession();
-                    }}
-                    className="flex min-h-12 w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-red-600 transition-colors active:bg-red-500/10 dark:text-red-400"
-                  >
-                    <Trash2 className="h-5 w-5 flex-shrink-0" />
-                    <span className="text-sm font-medium">{t('sessions.deleteSession')}</span>
-                  </button>
-                )}
-              </div>
-            )}
-
-            {!isEditing && (
-              <button
-                type="button"
-                onClick={() => setMobileOptionsOpen(false)}
-                className="mb-3 mt-2 min-h-11 w-full rounded-xl text-sm font-medium text-muted-foreground transition-colors active:bg-muted"
-              >
-                {t('actions.cancel')}
-              </button>
-            )}
-          </DialogContent>
-        </Dialog>
+        <SessionOptionsSheet
+          open={isMobileOptionsOpen}
+          onOpenChange={setMobileOptionsOpen}
+          sessionId={conversation.sessionId}
+          sessionName={conversation.sessionTitle}
+          provider={conversation.provider}
+          projectId={conversation.projectId}
+          isProcessing={isProcessing}
+          isEditing={isEditing}
+          renameDraft={editingSessionName}
+          onRenameDraftChange={onEditingSessionNameChange}
+          onStartEditingSession={startRowRename}
+          onCancelEditingSession={onCancelEditingSession}
+          onSaveEditingSession={saveRowRename}
+          onArchiveSession={onArchiveSession}
+          onDeleteSession={onDeleteSession}
+          onFork={forkSession}
+          isPinned={conversation.isPinned}
+          onTogglePinned={onTogglePinned}
+          parentSessionId={parentPicker ? parentSessionId : undefined}
+          canAssignParent={canAssignParent}
+          onRequestAssignParent={requestAssignParent}
+          onClearParent={clearParent}
+          canRename
+          t={t}
+        />
       </div>
 
       <div className="hidden md:block">
@@ -646,116 +491,33 @@ function RecentConversationRow({
           {!isManaging && <ChevronRight className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground/40 transition-transform group-hover:translate-x-0.5 group-hover:text-muted-foreground" />}
         </a>
 
-        {!isManaging && <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 transform items-center gap-1">
-          {isEditing ? (
-            <>
-              <input
-                type="text"
-                value={editingSessionName}
-                onChange={(event) => onEditingSessionNameChange(event.target.value)}
-                onKeyDown={(event) => {
-                  event.stopPropagation();
-                  if (event.key === 'Enter' && !isImeKeyEvent(event)) {
-                    saveEditedSession();
-                  } else if (event.key === 'Escape' && !isImeKeyEvent(event)) {
-                    onCancelEditingSession();
-                  }
-                }}
-                onClick={(event) => event.stopPropagation()}
-                className="w-32 rounded border border-border bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
-                autoFocus
-              />
-              <button
-                className="flex h-6 w-6 items-center justify-center rounded bg-green-50 hover:bg-green-100 dark:bg-green-900/20 dark:hover:bg-green-900/40"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  saveEditedSession();
-                }}
-                title={t('tooltips.save')}
-              >
-                <Check className="h-3 w-3 text-green-600 dark:text-green-400" />
-              </button>
-              <button
-                className="flex h-6 w-6 items-center justify-center rounded bg-muted/50 hover:bg-muted"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onCancelEditingSession();
-                }}
-                title={t('tooltips.cancel')}
-              >
-                <X className="h-3 w-3 text-muted-foreground" />
-              </button>
-            </>
-          ) : (
-            <ActionMenu
-              label={t('sessions.sessionOptions')}
-              ariaLabel={t('sessions.sessionOptionsFor', { name: conversation.sessionTitle })}
-              icon={MoreHorizontal}
-              iconOnly
-              portal
-              variant="ghost"
-              size="icon"
-              onOpenChange={onOptionsOpen}
-              triggerClassName="h-7 w-7 text-muted-foreground opacity-70 hover:bg-muted hover:opacity-100"
-              menuClassName="w-[260px] rounded-xl p-1.5 shadow-xl"
-              header={(
-                <div className="mb-1 border-b border-border px-3 py-2">
-                  <p className="truncate text-xs font-medium text-foreground" title={conversation.sessionTitle}>
-                    {conversation.sessionTitle}
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">
-                    {t('sessions.providerSession', { provider: providerLabel })}
-                  </p>
-                </div>
-              )}
-              items={[
-                // Pinned-first, matching the mobile bottom sheets and SessionOptions.
-                {
-                  key: 'pin',
-                  label: conversation.isPinned ? t('sessions.unpinSession') : t('sessions.pinSession'),
-                  icon: conversation.isPinned ? PinOff : Pin,
-                  onSelect: () => onTogglePinned(conversation.sessionId, !conversation.isPinned),
-                },
-                {
-                  key: 'rename',
-                  label: t('sessions.renameSession'),
-                  icon: Edit2,
-                  onSelect: () => onStartEditingSession(conversation.sessionId, conversation.sessionTitle),
-                },
-                {
-                  key: 'copy',
-                  label: copyLabel,
-                  description: copyState === 'error' ? t('sessions.clickToTryAgain') : undefined,
-                  icon: CopyStateIcon,
-                  loading: isCopyPending,
-                  closeOnSelect: false,
-                  onSelect: handleCopyAction,
-                },
-                ...buildSessionOwnershipMenuItems({
-                  parentSessionId,
-                  canAssignParent,
-                  onRequestAssignParent: requestAssignParent,
-                  onClearParent: clearParent,
-                  t,
-                }),
-                {
-                  key: 'archive',
-                  label: t('sessions.archiveSession'),
-                  icon: Archive,
-                  onSelect: () => onArchiveSession(conversation.sessionId),
-                },
-                {
-                  key: 'delete',
-                  label: t('sessions.deleteSession'),
-                  icon: Trash2,
-                  isDanger: true,
-                  showDividerBefore: true,
-                  onSelect: requestDeleteSession,
-                },
-              ]}
-            />
-          )}
-        </div>}
+        {!isManaging && (
+          <SessionOptions
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 transform transition-all duration-200"
+            sessionId={conversation.sessionId}
+            sessionName={conversation.sessionTitle}
+            provider={conversation.provider}
+            projectId={conversation.projectId}
+            isProcessing={isProcessing}
+            isEditing={isEditing}
+            renameDraft={editingSessionName}
+            onRenameDraftChange={onEditingSessionNameChange}
+            onStartEditingSession={startRowRename}
+            onCancelEditingSession={onCancelEditingSession}
+            onSaveEditingSession={saveRowRename}
+            onArchiveSession={onArchiveSession}
+            onDeleteSession={onDeleteSession}
+            onFork={forkSession}
+            isPinned={conversation.isPinned}
+            onTogglePinned={onTogglePinned}
+            parentSessionId={parentPicker ? parentSessionId : undefined}
+            canAssignParent={canAssignParent}
+            onRequestAssignParent={requestAssignParent}
+            onClearParent={clearParent}
+            canRename
+            t={t}
+          />
+        )}
       </div>
     </div>
   );
@@ -797,6 +559,7 @@ export default function SidebarRecentConversations({
   onTogglePinned,
   onArchiveSession,
   onDeleteSession,
+  onForkSession,
   onRequestBatchArchive,
   projects,
   selectedProject,
@@ -1082,6 +845,7 @@ export default function SidebarRecentConversations({
         onOpenParentSession={openParentSession}
         onArchiveSession={onArchiveSession}
         onDeleteSession={onDeleteSession}
+        onForkSession={onForkSession}
         onToggleBatchSelection={toggleBatchSelection}
         draggingSessionId={draggingConversation?.sessionId ?? null}
         isDropHighlighted={dropTargetSessionId === conversation.sessionId}

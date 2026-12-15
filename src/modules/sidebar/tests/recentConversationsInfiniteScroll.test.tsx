@@ -15,6 +15,12 @@ vi.mock('@/modules/sidebar/SessionOptions', () => ({
   default: () => null,
 }));
 
+// The row's options sheet asks the capability matrix whether it can offer a
+// fork; these assertions do not depend on the answer.
+vi.mock('@/shared/hooks/useProviderCapabilities', () => ({
+  useSessionForkingProviders: () => new Set<string>(),
+}));
+
 const { default: SidebarRecentConversations } = await import('@/modules/sidebar/SidebarRecentConversations');
 
 class StubIntersectionObserver {

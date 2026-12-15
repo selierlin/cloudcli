@@ -5,7 +5,7 @@ import type { TFunction } from 'i18next';
 import { useAutoHideScrollbar } from '@/shared/hooks/useAutoHideScrollbar';
 import { ActionMenu, Dialog, DialogContent, DialogTitle, LLMProviderLogo, ScrollArea } from '@/shared/ui';
 import { cn, formatCompactAge, isImeKeyEvent } from '@/shared/utils';
-import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, RecentConversationListItem, ReleaseInfo, SearchProgress, SessionTitleSearchResult, SidebarProjectListProps, SidebarSearchMode } from '@/shared/types';
+import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, RecentConversationListItem, ReleaseInfo, SearchProgress, SessionTitleSearchResult, SessionWithProvider, SidebarProjectListProps, SidebarSearchMode } from '@/shared/types';
 import { getAllSessions, PROVIDER_LABELS } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import { buildSessionOwnershipMenuItems } from '@/modules/sidebar/utils/sessionOwnershipMenuItems';
 import { useCopyProviderSessionId } from '@/modules/sidebar/hooks/useCopyProviderSessionId';
@@ -917,6 +917,8 @@ type SidebarContentProps = {
   onConversationResultClick: (projectId: string | null, sessionId: string, provider: string, messageTimestamp?: string | null, messageSnippet?: string | null, isArchived?: boolean, messageAnchorId?: string | null) => void;
   /** Renames a session reached from the recent-conversations list. */
   onRenameRecentSession: (sessionId: string, summary: string, provider: LLMProvider) => void;
+  /** Branches a session reached from the recent-conversations list; absent when the caller cannot fork. */
+  onForkRecentSession?: (session: SessionWithProvider) => void;
   onToggleSessionPinned: (sessionId: string, isPinned: boolean) => void;
   onRequestBatchArchive: (sessionIds: string[], onCompleted: (archivedSessionIds: string[]) => void) => void;
   onRequestBatchPermanentDelete: (sessionIds: string[], onCompleted: (deletedSessionIds: string[]) => void) => void;
@@ -973,6 +975,7 @@ export default function SidebarContent({
   onDeleteArchivedSession,
   onConversationResultClick,
   onRenameRecentSession,
+  onForkRecentSession,
   onToggleSessionPinned,
   onRequestBatchArchive,
   onRequestBatchPermanentDelete,
@@ -1402,6 +1405,7 @@ export default function SidebarContent({
             onTogglePinned={onToggleSessionPinned}
             onArchiveSession={projectListProps.onArchiveSession}
             onDeleteSession={projectListProps.onDeleteSession}
+            onForkSession={onForkRecentSession}
             onRequestBatchArchive={onRequestBatchArchive}
             projects={projectListProps.projects}
             selectedProject={projectListProps.selectedProject}

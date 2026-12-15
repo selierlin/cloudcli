@@ -13,6 +13,12 @@ import type { LLMProvider, ProjectSession, RecentConversationListItem, SessionAt
  * opens the parent; a deleted parent degrades to plain text, not a dead click.
  */
 
+// The row's options menu asks the capability matrix whether it can offer a
+// fork; these assertions do not depend on the answer.
+vi.mock('@/shared/hooks/useProviderCapabilities', () => ({
+  useSessionForkingProviders: () => new Set<string>(),
+}));
+
 const { default: SidebarRecentConversations } = await import('@/modules/sidebar/SidebarRecentConversations');
 
 const NOW = new Date('2026-08-21T10:00:00.000Z');

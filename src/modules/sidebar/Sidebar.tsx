@@ -359,6 +359,7 @@ function Sidebar({
             onLoadMoreRecentConversations={loadMoreRecentConversations}
             onRetryRecentConversations={reloadRecentConversations}
             onRenameRecentSession={handleRenameRecentSession}
+            onForkRecentSession={forkSession}
             onToggleSessionPinned={updateSessionPinned}
             onRequestBatchArchive={showBatchSessionArchiveConfirmation}
             onRequestBatchPermanentDelete={showBatchArchivedSessionDeleteConfirmation}
