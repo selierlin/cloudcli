@@ -400,6 +400,38 @@ test('a rollout without compaction keeps every anchor', async () => {
   }
 });
 
+test('a trailing turn without a reply withholds the previous fork anchors', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'traecli-running-turn-'));
+  const filePath = path.join(directory, 'rollout.jsonl');
+  fs.writeFileSync(filePath, [
+    turnRow('user', 'turn-a', 'first prompt'),
+    turnRow('assistant', 'turn-a', 'first answer', 'msg_a'),
+    turnRow('user', 'turn-b', 'second prompt'),
+    turnRow('assistant', 'turn-b', 'second answer', 'msg_b'),
+    turnRow('user', 'turn-c', 'third prompt'),
+  ].join('\n'));
+
+  try {
+    const history = await new TraecliSessionsProvider().fetchHistory('session-1', {
+      limit: null,
+      offset: 0,
+      transcriptPath: filePath,
+    });
+    const [, firstAnswer, secondPrompt, secondAnswer, thirdPrompt] = history.messages;
+
+    // Keeping turn-b needs turn-c's first reply, which has not been written
+    // yet, so the reply the reader just clicked cannot anchor a branch.
+    assert.equal(firstAnswer!.forkAnchorId, 'turn-a');
+    assert.equal(secondPrompt!.forkAnchorId, undefined);
+    assert.equal(secondAnswer!.forkAnchorId, undefined);
+
+    // The prompt of the trailing turn is its own whole-turn copy.
+    assert.equal(thirdPrompt!.forkAnchorId, 'turn-c');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('index summary skips injected context and uses the slash command as the title fallback', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'traecli-summary-'));
   const filePath = path.join(directory, 'rollout.jsonl');

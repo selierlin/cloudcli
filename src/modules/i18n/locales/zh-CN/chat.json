@@ -798,7 +798,7 @@
       "stop": "停止"
     },
     "errors": {
-      "anchorInvalid": "这条消息不能作为锚点，或 provider 未提供它的锚点。",
+      "anchorInvalid": "这条消息现在不能作为分支点：它后面的一轮还没有回复，或该位置已被上下文压缩移除。请等这一轮结束后再试，或改从更靠后的消息开始。",
       "notEphemeral": "该会话不是侧边提问。",
       "titleInvalid": "标题太长。",
       "stillRunning": "侧边提问仍在运行。",

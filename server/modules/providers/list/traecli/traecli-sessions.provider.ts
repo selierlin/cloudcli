@@ -422,31 +422,38 @@ function normalizeRolloutEntry(
 }
 
 /**
- * Drops anchors whose fork cut predates the newest context compaction.
+ * Drops fork anchors TRAE cannot materialise right now.
  *
- * TRAE's `session/fork` only anchors at messages still present in the
- * post-compaction thread; an older id answers `-32602 Invalid params`, so the
- * edit or fork would fail after the UI already accepted it. Withdrawing the
- * anchor hides the action instead. The first prompt keeps its edit anchor: it
- * starts the thread over rather than forking, so compaction cannot invalidate
- * it, and a fork of the last turn is the whole-conversation copy.
+ * A fork copies everything before its anchor's turn, so keeping turn N needs
+ * the first assistant item of turn N+1. That cut is missing in two cases: turn
+ * N+1 has not produced an assistant message yet (a turn that was just started,
+ * or a tool-only turn still running), or the cut row predates the newest
+ * context compaction. TRAE answers either with `-32602 Invalid params`, so the
+ * anchor is withdrawn and the UI hides the action instead of offering a branch
+ * point that cannot work. Withdrawing it also makes the default aside cut move
+ * to the newest turn that is actually forkable.
+ *
+ * Edit anchors are different: editing turn N cuts at turn N's own assistant
+ * rows, so only compaction can invalidate them. The first prompt keeps its edit
+ * anchor because it starts the thread over, and a fork of the last turn is the
+ * whole-conversation copy.
  */
-function withdrawPreCompactionAnchors(
+function withdrawUnforkableAnchors(
   messages: NormalizedMessage[],
   window: TraecliAnchorWindow,
 ): void {
   const { turns, cutAnchorOrdinal, lastCompactedOrdinal } = window;
-  if (lastCompactedOrdinal === null) {
-    return;
-  }
   const indexByTurn = new Map(turns.map((turn, index) => [turn.turnId, index]));
   const cutSurvived = (turnId: string): boolean => {
     const ordinal = cutAnchorOrdinal.get(turnId);
-    return ordinal !== undefined && ordinal > lastCompactedOrdinal;
+    if (ordinal === undefined) {
+      return false;
+    }
+    return lastCompactedOrdinal === null || ordinal > lastCompactedOrdinal;
   };
 
   for (const message of messages) {
-    if (message.transcriptAnchorId) {
+    if (message.transcriptAnchorId && lastCompactedOrdinal !== null) {
       const index = indexByTurn.get(message.transcriptAnchorId);
       // Editing turn N forks at turn N's own assistant rows.
       if (index !== undefined && index > 0 && !cutSurvived(message.transcriptAnchorId)) {
@@ -596,7 +603,7 @@ function readRollout(rolloutPath: string, sessionId: string): RolloutParseResult
     }
   });
 
-  withdrawPreCompactionAnchors(messages, parseTraecliAnchorWindow(content));
+  withdrawUnforkableAnchors(messages, parseTraecliAnchorWindow(content));
   attachTraecliSubagents(subagentsByCallId);
 
   return { messages, ...(tokenUsage ? { tokenUsage } : {}) };

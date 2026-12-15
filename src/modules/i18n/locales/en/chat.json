@@ -812,7 +812,7 @@
       "stop": "Stop"
     },
     "errors": {
-      "anchorInvalid": "That message cannot anchor a side question, or the provider gave it no anchor.",
+      "anchorInvalid": "That message cannot anchor a branch right now: the turn after it has not replied yet, or the point was removed by context compaction. Wait for the current turn to finish, or branch from a later message.",
       "notEphemeral": "That conversation is not a side question.",
       "titleInvalid": "That title is too long.",
       "stillRunning": "The side question is still running.",
