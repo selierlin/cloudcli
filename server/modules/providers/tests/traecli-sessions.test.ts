@@ -438,3 +438,62 @@ test('index summary skips injected context and uses the slash command as the tit
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('rollout history attaches user images and keeps image-only turns', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'traecli-images-'));
+  const filePath = path.join(directory, 'rollout.jsonl');
+  const blobHash = 'ab'.repeat(32);
+  const blobPath = path.join(
+    `${filePath.replace(/\.jsonl$/, '')}.artifacts`,
+    'rollout-blobs',
+    'sha256',
+    blobHash.slice(0, 2),
+    blobHash,
+  );
+  fs.mkdirSync(path.dirname(blobPath), { recursive: true });
+  fs.writeFileSync(blobPath, 'data:image/jpeg;base64,BBBB');
+
+  fs.writeFileSync(filePath, [
+    JSON.stringify({ type: 'session_meta', payload: { id: 'thread-1' } }),
+    JSON.stringify({
+      type: 'response_item',
+      payload: {
+        type: 'message',
+        role: 'user',
+        content: [
+          { type: 'input_text', text: '看图' },
+          { type: 'input_image', image_url: 'data:image/png;base64,AAAA' },
+        ],
+      },
+    }),
+    JSON.stringify({
+      type: 'response_item',
+      payload: {
+        type: 'message',
+        role: 'user',
+        content: [{ type: 'input_image', image_url: `traex-rollout-blob:v1:sha256:${blobHash}:123` }],
+      },
+    }),
+    JSON.stringify({
+      type: 'response_item',
+      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '收到' }] },
+    }),
+  ].join('\n'));
+
+  try {
+    const history = await new TraecliSessionsProvider().fetchHistory('session-1', {
+      limit: null,
+      offset: 0,
+      transcriptPath: filePath,
+    });
+
+    const userMessages = history.messages.filter((message) => message.role === 'user');
+    assert.equal(userMessages.length, 2);
+    assert.equal(userMessages[0]!.content, '看图');
+    assert.deepEqual(userMessages[0]!.images, [{ data: 'data:image/png;base64,AAAA' }]);
+    assert.equal(userMessages[1]!.content, '');
+    assert.deepEqual(userMessages[1]!.images, [{ data: 'data:image/jpeg;base64,BBBB' }]);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

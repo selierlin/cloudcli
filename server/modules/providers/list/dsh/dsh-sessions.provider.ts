@@ -37,6 +37,31 @@ export function extractText(content: unknown): string {
 }
 
 /**
+ * Reads the `image` blocks of a DSH user message as inline data URLs.
+ *
+ * DSH sends and persists ACP image blocks as `{ type:'image', mimeType, data }`
+ * with base64 `data`; older logs can omit `mimeType`, in which case the payload
+ * is treated as PNG. Images without data cannot be rendered and are skipped.
+ */
+function extractImages(content: unknown): Array<{ data: string }> {
+  if (!Array.isArray(content)) {
+    return [];
+  }
+  const images: Array<{ data: string }> = [];
+  for (const block of content) {
+    const record = block as AnyRecord | null;
+    if (record?.type !== 'image' || typeof record.data !== 'string' || !record.data) {
+      continue;
+    }
+    const mimeType = typeof record.mimeType === 'string' && record.mimeType
+      ? record.mimeType
+      : 'image/png';
+    images.push({ data: `data:${mimeType};base64,${record.data}` });
+  }
+  return images;
+}
+
+/**
  * Fallback for sessions created before the runtime announced their ACP id:
  * picks the session log under the project's directory. Only reliable when the
  * project has a single DSH session — with more than one we cannot tell which
@@ -178,11 +203,13 @@ function decodeSessionLog(text: string, appSessionId: string): NormalizedMessage
         continue;
       }
       const content = extractText(data.content);
-      if (content) {
+      const images = extractImages(data.content);
+      if (content || images.length > 0) {
         const message = createNormalizedMessage({
           kind: 'text',
           role: 'user',
           content,
+          ...(images.length > 0 ? { images } : {}),
           sessionId: appSessionId,
           provider: 'dsh',
           ...(timestamp ? { timestamp } : {}),

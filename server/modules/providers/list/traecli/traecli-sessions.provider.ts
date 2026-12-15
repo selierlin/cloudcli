@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import { TraecliForkProvider } from '@/modules/providers/list/traecli/traecli-fork.provider.js';
@@ -66,6 +67,82 @@ function renderToolOutput(output: unknown): string {
   } catch {
     return String(output);
   }
+}
+
+const TRAE_ROLLOUT_BLOB_RE = /^traex-rollout-blob:v1:sha256:([0-9a-f]+)(?::\d+)?$/;
+
+/**
+ * Resolves a `traex-rollout-blob:` reference to its inline data URL.
+ *
+ * TRAE stores attachment bytes next to the rollout under
+ * `<rollout>.artifacts/rollout-blobs/sha256/<first2>/<hash>`; the file content
+ * is itself a `data:image/...` string. A missing or non-image blob is skipped
+ * because `ChatImage` has no remote-URL carrier.
+ */
+function readTraeRolloutBlob(rolloutPath: string, imageUrl: string): string | undefined {
+  const match = TRAE_ROLLOUT_BLOB_RE.exec(imageUrl);
+  if (!match) {
+    return undefined;
+  }
+  const hash = match[1];
+  const blobPath = path.join(
+    `${rolloutPath.replace(/\.jsonl$/i, '')}.artifacts`,
+    'rollout-blobs',
+    'sha256',
+    hash.slice(0, 2),
+    hash,
+  );
+  try {
+    const value = fs.readFileSync(blobPath, 'utf8').trim();
+    return value.startsWith('data:image/') ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Reads the image attachments of a TRAE message. Inline `data:` URLs and
+ * resolved rollout blobs become `ChatImage.data`; `local_image.path` keeps the
+ * file attachment. Remote URLs are skipped because the contract cannot carry
+ * them.
+ */
+function readTraeMessageImages(
+  content: unknown,
+  rolloutPath: string,
+): Array<{ data?: string; path?: string }> {
+  if (!Array.isArray(content)) {
+    return [];
+  }
+  const images: Array<{ data?: string; path?: string }> = [];
+  for (const raw of content) {
+    const block = readObjectRecord(raw);
+    if (!block) {
+      continue;
+    }
+    if (block.type === 'local_image') {
+      const imagePath = readOptionalString(block.path);
+      if (imagePath) {
+        images.push({ path: imagePath });
+      }
+      continue;
+    }
+    if (block.type !== 'input_image' && block.type !== 'image') {
+      continue;
+    }
+    const value = readOptionalString(block.image_url);
+    if (!value) {
+      continue;
+    }
+    if (value.startsWith('data:image/')) {
+      images.push({ data: value });
+      continue;
+    }
+    const blob = readTraeRolloutBlob(rolloutPath, value);
+    if (blob) {
+      images.push({ data: blob });
+    }
+  }
+  return images;
 }
 
 /** Parses one `function_call.arguments` JSON string into the tool-input object. */
@@ -242,6 +319,7 @@ function normalizeRolloutEntry(
   entry: AnyRecord,
   index: number,
   sessionId: string,
+  rolloutPath: string,
 ): NormalizedMessage[] {
   const type = readOptionalString(entry.type);
   const timestamp = readOptionalString(entry.timestamp) ?? undefined;
@@ -259,16 +337,17 @@ function normalizeRolloutEntry(
       if (role !== 'user' && role !== 'assistant') {
         return [];
       }
+      const images = role === 'user' ? readTraeMessageImages(payload.content, rolloutPath) : [];
       let content = readContentText(payload.content);
-      if (!content) {
+      if (!content && images.length === 0) {
         return [];
       }
       if (role === 'user') {
-        if (INJECTED_USER_MESSAGE_RE.test(content) || INSTRUCTIONS_FILE_MESSAGE_RE.test(content)) {
+        if (content && (INJECTED_USER_MESSAGE_RE.test(content) || INSTRUCTIONS_FILE_MESSAGE_RE.test(content))) {
           return [];
         }
-        content = cleanUserText(content);
-        if (!content) {
+        content = content ? cleanUserText(content) : '';
+        if (!content && images.length === 0) {
           return [];
         }
       }
@@ -281,6 +360,7 @@ function normalizeRolloutEntry(
         kind: 'text',
         role,
         content,
+        ...(images.length > 0 ? { images } : {}),
         sessionId,
         provider: PROVIDER,
         ...(timestamp ? { timestamp } : {}),
@@ -488,14 +568,14 @@ function readRollout(rolloutPath: string, sessionId: string): RolloutParseResult
         previous.content = buildSkillDisplayText(skill.command, skill.args, previous.content ?? '');
         return;
       }
-      for (const message of normalizeRolloutEntry(entry, index, sessionId)) {
+      for (const message of normalizeRolloutEntry(entry, index, sessionId, rolloutPath)) {
         message.content = buildSkillDisplayText(skill.command, skill.args, '');
         messages.push(message);
       }
       return;
     }
 
-    const normalized = normalizeRolloutEntry(entry, index, sessionId);
+    const normalized = normalizeRolloutEntry(entry, index, sessionId, rolloutPath);
     messages.push(...normalized);
 
     // TRAE records a spawn as an `Agent` function call whose arguments carry

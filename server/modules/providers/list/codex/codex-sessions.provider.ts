@@ -1640,6 +1640,29 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
         continue;
       }
 
+      // Newer rollouts report a web search only as an item_completed event; the
+      // response_item.web_search_call row above is absent there, so without
+      // this branch the search disappears from history.
+      if (payload.type === 'item_completed' && payload.item?.type === 'WebSearch') {
+        const item = payload.item as AnyRecord;
+        const action = readObjectRecord(item.action);
+        const actionQueries = Array.isArray(action?.queries)
+          ? action.queries.filter((query): query is string => typeof query === 'string' && query.trim().length > 0)
+          : [];
+        const query = readNonEmptyString(item.query)
+          ?? (actionQueries.length > 0 ? actionQueries.join(' | ') : undefined);
+        if (query) {
+          messages.push({
+            type: 'tool_use',
+            timestamp,
+            toolName: 'WebSearch',
+            toolInput: JSON.stringify({ query }),
+            toolCallId: readNonEmptyString(item.id) ?? generateMessageId('codex-search'),
+          });
+        }
+        continue;
+      }
+
       // Codex reports patch results out of band. They carry the real unified
       // diffs, so they replace whatever was reconstructed from the call input.
       // Codex reports the applied patch out of band, and it is the only place

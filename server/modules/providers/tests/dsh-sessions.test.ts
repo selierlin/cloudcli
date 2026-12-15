@@ -1085,3 +1085,46 @@ test('fetchHistory leaves every row without an anchor when no turn has closed', 
     assert.equal(history.messages[0].transcriptAnchorId, undefined);
   });
 });
+
+test('fetchHistory attaches user images and keeps image-only turns', async () => {
+  await withIsolatedEnvironment(async ({ sessionsRoot, cwd }) => {
+    await writeSessionLog(sessionsRoot, cwd, 'acp-images', [
+      {
+        type: 'user/message',
+        seq: 1,
+        time: 1,
+        data: {
+          content: [
+            { type: 'text', text: '看图' },
+            { type: 'image', data: 'AAAA', mimeType: 'image/png' },
+          ],
+          source: { kind: 'user' },
+          role: 'user',
+          id: 'user-1',
+        },
+      },
+      {
+        type: 'user/message',
+        seq: 2,
+        time: 2,
+        data: {
+          content: [{ type: 'image', data: 'BBBB' }],
+          source: { kind: 'user' },
+          role: 'user',
+          id: 'user-2',
+        },
+      },
+    ]);
+    await sessionsDb.createAppSession('app-images', 'dsh', cwd, 'Images session');
+    sessionsDb.assignProviderSessionId('app-images', 'acp-images');
+
+    const history = await new DshSessionsProvider().fetchHistory('app-images');
+    const users = history.messages.filter((message) => message.kind === 'text' && message.role === 'user');
+
+    assert.equal(users.length, 2);
+    assert.equal(users[0]!.content, '看图');
+    assert.deepEqual(users[0]!.images, [{ data: 'data:image/png;base64,AAAA' }]);
+    assert.equal(users[1]!.content, '');
+    assert.deepEqual(users[1]!.images, [{ data: 'data:image/png;base64,BBBB' }]);
+  });
+});

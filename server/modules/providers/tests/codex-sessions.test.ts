@@ -1071,3 +1071,47 @@ test('Codex search indexes a prompt that only exists as item_completed.UserMessa
     await rm(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('Codex history reads WebSearch items from item_completed', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'codex-web-search-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tempRoot);
+
+  try {
+    const providerSessionId = 'codex-search-1';
+    const transcriptPath = await writeCodexTranscript(tempRoot, providerSessionId, workspacePath);
+    await writeFile(transcriptPath, `${[
+      JSON.stringify({ type: 'session_meta', payload: { id: providerSessionId, cwd: workspacePath } }),
+      JSON.stringify({
+        type: 'event_msg',
+        payload: {
+          type: 'item_completed',
+          item: {
+            type: 'WebSearch',
+            id: 'exec-search-1',
+            query: 'cloudcli compat check',
+            action: { type: 'search', queries: ['cloudcli compat check', 'harness compatibility'] },
+            results: [{ type: 'text_result', title: 'Example', url: 'https://example.com' }],
+          },
+        },
+      }),
+    ].join('\n')}\n`, 'utf8');
+
+    await withIsolatedDatabase(async () => {
+      sessionsDb.createAppSession('app-search-1', 'codex', workspacePath);
+      sessionsDb.assignProviderSessionId('app-search-1', providerSessionId);
+      await new CodexSessionSynchronizer().synchronize();
+
+      const history = await new CodexSessionsProvider().fetchHistory('app-search-1');
+      const search = history.messages.find((message) => message.kind === 'tool_use');
+
+      assert.equal(search?.toolName, 'WebSearch');
+      assert.equal(search?.toolId, 'exec-search-1');
+      assert.deepEqual(JSON.parse(String(search?.toolInput)), { query: 'cloudcli compat check' });
+    });
+  } finally {
+    restoreHomeDir();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
