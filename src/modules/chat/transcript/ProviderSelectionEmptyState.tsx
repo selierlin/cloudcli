@@ -269,7 +269,7 @@ export default function ProviderSelectionEmptyState({
 
           {/* Step 1: pick the tool (provider) whose config drives this chat. */}
           <div>
-            <p className="text-center text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            <p className="text-center text-xs font-medium tracking-normal text-muted-foreground">
               {t("providerSelection.chooseTool", { defaultValue: "1 · Choose your tool" })}
             </p>
             <div className="mt-2 grid grid-cols-2 gap-2">
@@ -283,10 +283,10 @@ export default function ProviderSelectionEmptyState({
                     onClick={() => handleToolSelect(p.id)}
                     aria-pressed={isActive}
                     title={`${getProviderDisplayName(p.id)} · ${toolModelLabel}`}
-                    className={`group flex items-center gap-2 rounded-xl border p-3 text-left transition-all duration-150 active:scale-[0.99] ${
+                    className={`group flex items-center gap-2 rounded-xl border p-3 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
                       isActive
                         ? "border-primary/50 bg-primary/[0.06] shadow-sm"
-                        : "border-border/60 hover:border-border hover:shadow-md"
+                        : "border-border/60 hover:border-primary/30 hover:bg-card/50"
                     }`}
                   >
                     <LLMProviderLogo provider={p.id} className="h-5 w-5 shrink-0" />
@@ -321,7 +321,7 @@ export default function ProviderSelectionEmptyState({
 
           {/* Step 2: pick the active tool's model from its config. */}
           <div className="mt-5">
-            <p className="text-center text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            <p className="text-center text-xs font-medium tracking-normal text-muted-foreground">
               {t("providerSelection.chooseModelStep", { defaultValue: "2 · Choose a model" })}
             </p>
 
