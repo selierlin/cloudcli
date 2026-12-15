@@ -82,28 +82,35 @@ export type TraecliTurnPlan = {
 };
 
 /**
- * Reads the conversation-bearing turns of a rollout, in order.
+ * The rollout rows the anchor rules need, read in one pass.
  *
- * Rows the history reader drops (injected context, instruction files, empty
- * messages) do not create a turn either: an anchor that pointed at one of them
- * would cut at a boundary the user cannot see.
- *
- * Consumers: `TraecliSessionsProvider.resolveEditAnchor` and
- * `TraecliForkProvider.forkSession`.
+ * `turns` is the plan a fork or an edit cuts against. `cutAnchorOrdinal` maps
+ * each turn to the rollout row a fork anchors on when it keeps everything
+ * before that turn; compaction rows are line positions in the same rollout, so
+ * the two are directly comparable. `lastCompactedOrdinal` is the newest
+ * `compacted` row, which is the earliest point `session/fork` still accepts.
  */
-export function readTraecliTurnPlan(rolloutPath: string): TraecliTurnPlan[] {
-  let content: string;
-  try {
-    content = fs.readFileSync(rolloutPath, 'utf8');
-  } catch {
-    return [];
-  }
+export type TraecliAnchorWindow = {
+  turns: TraecliTurnPlan[];
+  cutAnchorOrdinal: Map<string, number>;
+  lastCompactedOrdinal: number | null;
+};
 
-  const turns: TraecliTurnPlan[] = [];
-  const byId = new Map<string, TraecliTurnPlan>();
+type TraecliTurnScan = {
+  turnId: string;
+  assistantRows: Array<{ id: string; ordinal: number }>;
+  hasUserPrompt: boolean;
+};
 
-  for (const line of content.split(/\r?\n/)) {
-    const trimmed = line.trim();
+/** Parses one rollout's text into the anchor window (see `TraecliAnchorWindow`). */
+export function parseTraecliAnchorWindow(content: string): TraecliAnchorWindow {
+  const scans: TraecliTurnScan[] = [];
+  const byId = new Map<string, TraecliTurnScan>();
+  let lastCompactedOrdinal: number | null = null;
+
+  const lines = content.split(/\r?\n/);
+  for (let ordinal = 0; ordinal < lines.length; ordinal += 1) {
+    const trimmed = lines[ordinal]!.trim();
     if (!trimmed) {
       continue;
     }
@@ -114,7 +121,15 @@ export function readTraecliTurnPlan(rolloutPath: string): TraecliTurnPlan[] {
       continue;
     }
     const entry = readObjectRecord(parsed);
-    if (!entry || entry.type !== 'response_item') {
+    if (!entry) {
+      continue;
+    }
+
+    if (entry.type === 'compacted') {
+      lastCompactedOrdinal = ordinal;
+      continue;
+    }
+    if (entry.type !== 'response_item') {
       continue;
     }
     const payload = readObjectRecord(entry.payload);
@@ -130,10 +145,10 @@ export function readTraecliTurnPlan(rolloutPath: string): TraecliTurnPlan[] {
       continue;
     }
 
-    const text = readContentText(payload.content);
     if (role === 'user') {
       // Only a displayed prompt starts a turn; injected context and empty rows
       // are not boundaries a fork or an edit could address.
+      const text = readContentText(payload.content);
       if (!text) {
         continue;
       }
@@ -147,21 +162,71 @@ export function readTraecliTurnPlan(rolloutPath: string): TraecliTurnPlan[] {
 
     let turn = byId.get(turnId);
     if (!turn) {
-      turn = { turnId, assistantIds: [], hasUserPrompt: false };
+      turn = { turnId, assistantRows: [], hasUserPrompt: false };
       byId.set(turnId, turn);
-      turns.push(turn);
+      scans.push(turn);
     }
     if (role === 'user') {
       turn.hasUserPrompt = true;
     } else {
       const messageId = readOptionalString(payload.id);
       if (messageId) {
-        turn.assistantIds.push(messageId);
+        turn.assistantRows.push({ id: messageId, ordinal });
       }
     }
   }
 
-  return turns;
+  // A fork cuts at the first assistant id that is unique across the transcript
+  // (see `resolveTraecliForkMessageId`); remember that row's position so the
+  // history reader can tell whether the cut survived the newest compaction.
+  const counts = new Map<string, number>();
+  for (const turn of scans) {
+    for (const row of turn.assistantRows) {
+      counts.set(row.id, (counts.get(row.id) ?? 0) + 1);
+    }
+  }
+  const cutAnchorOrdinal = new Map<string, number>();
+  for (const turn of scans) {
+    const cut = turn.assistantRows.find((row) => (counts.get(row.id) ?? 0) === 1);
+    if (cut) {
+      cutAnchorOrdinal.set(turn.turnId, cut.ordinal);
+    }
+  }
+
+  return {
+    turns: scans.map((turn) => ({
+      turnId: turn.turnId,
+      assistantIds: turn.assistantRows.map((row) => row.id),
+      hasUserPrompt: turn.hasUserPrompt,
+    })),
+    cutAnchorOrdinal,
+    lastCompactedOrdinal,
+  };
+}
+
+/** Reads one rollout's anchor window; a missing file has no turns and no compaction. */
+export function readTraecliAnchorWindow(rolloutPath: string): TraecliAnchorWindow {
+  let content: string;
+  try {
+    content = fs.readFileSync(rolloutPath, 'utf8');
+  } catch {
+    return { turns: [], cutAnchorOrdinal: new Map(), lastCompactedOrdinal: null };
+  }
+  return parseTraecliAnchorWindow(content);
+}
+
+/**
+ * Reads the conversation-bearing turns of a rollout, in order.
+ *
+ * Rows the history reader drops (injected context, instruction files, empty
+ * messages) do not create a turn either: an anchor that pointed at one of them
+ * would cut at a boundary the user cannot see.
+ *
+ * Consumers: `TraecliSessionsProvider.resolveEditAnchor` and
+ * `TraecliForkProvider.forkSession`.
+ */
+export function readTraecliTurnPlan(rolloutPath: string): TraecliTurnPlan[] {
+  return readTraecliAnchorWindow(rolloutPath).turns;
 }
 
 /** Counts assistant message ids across every turn, for duplicate detection. */

@@ -279,6 +279,127 @@ test('a bare skill invocation renders as one slash-command line', async () => {
   }
 });
 
+/** One conversation row with the turn id TRAE attaches to every message. */
+function turnRow(
+  role: 'user' | 'assistant',
+  turnId: string,
+  text: string,
+  messageId?: string,
+): string {
+  return JSON.stringify({
+    type: 'response_item',
+    payload: {
+      ...(messageId ? { id: messageId } : {}),
+      type: 'message',
+      role,
+      content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }],
+      internal_chat_message_metadata_passthrough: { turn_id: turnId },
+    },
+  });
+}
+
+const COMPACTED_ROW = JSON.stringify({ type: 'compacted', payload: {} });
+
+test('compaction withdraws anchors whose fork cut predates it', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'traecli-compacted-'));
+  const filePath = path.join(directory, 'rollout.jsonl');
+  fs.writeFileSync(filePath, [
+    turnRow('user', 'turn-a', 'first prompt'),
+    turnRow('assistant', 'turn-a', 'first answer', 'msg_a'),
+    turnRow('user', 'turn-b', 'second prompt'),
+    turnRow('assistant', 'turn-b', 'second answer', 'msg_b'),
+    COMPACTED_ROW,
+    turnRow('user', 'turn-c', 'third prompt'),
+    turnRow('assistant', 'turn-c', 'third answer', 'msg_c'),
+  ].join('\n'));
+
+  try {
+    const history = await new TraecliSessionsProvider().fetchHistory('session-1', {
+      limit: null,
+      offset: 0,
+      transcriptPath: filePath,
+    });
+    const [firstPrompt, firstAnswer, secondPrompt, secondAnswer, thirdPrompt, thirdAnswer]
+      = history.messages;
+
+    // The first prompt starts the thread over instead of forking, so it stays
+    // editable; forking from its turn would cut at turn-b, which was compacted.
+    assert.equal(firstPrompt!.transcriptAnchorId, 'turn-a');
+    assert.equal(firstPrompt!.forkAnchorId, undefined);
+    assert.equal(firstAnswer!.forkAnchorId, undefined);
+
+    // Editing turn-b also cuts at turn-b's own answer, which predates the
+    // compaction; forking through it cuts at turn-c, which survived.
+    assert.equal(secondPrompt!.transcriptAnchorId, undefined);
+    assert.equal(secondPrompt!.forkAnchorId, 'turn-b');
+    assert.equal(secondAnswer!.forkAnchorId, 'turn-b');
+
+    assert.equal(thirdPrompt!.transcriptAnchorId, 'turn-c');
+    assert.equal(thirdPrompt!.forkAnchorId, 'turn-c');
+    assert.equal(thirdAnswer!.forkAnchorId, 'turn-c');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('a compaction before a turn reply keeps that prompt editable', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'traecli-compacted-mid-turn-'));
+  const filePath = path.join(directory, 'rollout.jsonl');
+  fs.writeFileSync(filePath, [
+    turnRow('user', 'turn-a', 'first prompt'),
+    turnRow('assistant', 'turn-a', 'first answer', 'msg_a'),
+    turnRow('user', 'turn-b', 'second prompt'),
+    COMPACTED_ROW,
+    turnRow('assistant', 'turn-b', 'second answer', 'msg_b'),
+  ].join('\n'));
+
+  try {
+    const history = await new TraecliSessionsProvider().fetchHistory('session-1', {
+      limit: null,
+      offset: 0,
+      transcriptPath: filePath,
+    });
+    const secondPrompt = history.messages[2]!;
+
+    // The cut for editing turn-b is its answer, which the compaction kept.
+    assert.equal(secondPrompt.transcriptAnchorId, 'turn-b');
+    assert.equal(secondPrompt.forkAnchorId, 'turn-b');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('a rollout without compaction keeps every anchor', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'traecli-uncompacted-'));
+  const filePath = path.join(directory, 'rollout.jsonl');
+  fs.writeFileSync(filePath, [
+    turnRow('user', 'turn-a', 'first prompt'),
+    turnRow('assistant', 'turn-a', 'first answer', 'msg_a'),
+    turnRow('user', 'turn-b', 'second prompt'),
+    turnRow('assistant', 'turn-b', 'second answer', 'msg_b'),
+  ].join('\n'));
+
+  try {
+    const history = await new TraecliSessionsProvider().fetchHistory('session-1', {
+      limit: null,
+      offset: 0,
+      transcriptPath: filePath,
+    });
+
+    assert.deepEqual(
+      history.messages.map((message) => [message.transcriptAnchorId, message.forkAnchorId]),
+      [
+        ['turn-a', 'turn-a'],
+        [undefined, 'turn-a'],
+        ['turn-b', 'turn-b'],
+        [undefined, 'turn-b'],
+      ],
+    );
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('index summary skips injected context and uses the slash command as the title fallback', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'traecli-summary-'));
   const filePath = path.join(directory, 'rollout.jsonl');

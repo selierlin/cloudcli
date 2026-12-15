@@ -1651,6 +1651,50 @@ test('a fork keeps the stamped branch while the other writer is still open', { c
   assert.deepEqual(texts, [...SHARED_TURN, 'chat prompt', 'chat answer']);
 });
 
+test('an edit branched through an attachment row still hides the abandoned prompts', { concurrency: false }, async () => {
+  // The CLI inserts attachment/system rows between turns, so an edit's
+  // replacement prompt does not share a parent with the prompt it replaced.
+  // Reading every prompt then showed the abandoned turns stacked above the
+  // replacement after a reload.
+  const sessionId = CONCURRENT_SESSION_ID;
+  // Rows are appended in order, so the clock has to move with them: the reader
+  // orders turns by their timestamps.
+  let clock = 0;
+  const timestamp = () => new Date(Date.UTC(2026, 7, 23, 10, 0, clock++)).toISOString();
+  const user = (uuid: string, parentUuid: string | null, text: string) => ({
+    type: 'user', uuid, parentUuid, sessionId,
+    timestamp: timestamp(),
+    message: { role: 'user', content: [{ type: 'text', text }] },
+  });
+  const assistant = (uuid: string, parentUuid: string, text: string) => ({
+    type: 'assistant', uuid, parentUuid, sessionId,
+    timestamp: timestamp(),
+    message: { role: 'assistant', model: 'claude-opus-5', content: [{ type: 'text', text }] },
+  });
+  const attachment = (uuid: string, parentUuid: string) => ({
+    type: 'attachment', uuid, parentUuid, sessionId,
+    timestamp: timestamp(),
+  });
+
+  const texts = await readConcurrentlyForkedHistory([
+    user('u1', null, 'first prompt'),
+    assistant('a1', 'u1', 'first answer'),
+    attachment('at1', 'a1'),
+    user('u2', 'at1', 'second prompt'),
+    assistant('a2', 'u2', 'second answer'),
+    attachment('at2', 'a2'),
+    user('u3', 'at2', 'third prompt'),
+    assistant('a3', 'u3', 'third answer'),
+    // The edit resumed at the first answer and wrote its own prompt, so the
+    // second and third turns are an abandoned branch off `a1`.
+    user('u4', 'a1', 'edited second prompt'),
+    assistant('a4', 'u4', 'edited second answer'),
+    exitStamp('a4'),
+  ]);
+
+  assert.deepEqual(texts, ['first prompt', 'first answer', 'edited second prompt', 'edited second answer']);
+});
+
 test('parallel tool calls are not mistaken for an edit', { concurrency: false }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-parallel-tools-'));
   const sessionId = 'claude-parallel-session';

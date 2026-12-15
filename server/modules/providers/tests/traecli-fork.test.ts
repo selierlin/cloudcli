@@ -5,6 +5,8 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { TraecliSessionsProvider } from '@/modules/providers/list/traecli/traecli-sessions.provider.js';
+import { translateTraecliForkError } from '@/modules/providers/list/traecli/traecli-fork.provider.js';
+import { AcpRequestError } from '@/modules/providers/shared/acp/acp.client.js';
 import {
   readTraecliTurnPlan,
   resolveTraecliEditBoundary,
@@ -185,6 +187,24 @@ test('editing refuses a prompt whose turn has no reply to anchor the cut on', ()
     { turnId: 'turn-1', assistantIds: [], hasUserPrompt: true },
   ];
   assert.deepEqual(resolveTraecliEditBoundary(turns, 'turn-1'), { found: false, resumeThroughId: null });
+});
+
+test('a fork error naming a pre-compaction message becomes an actionable error', () => {
+  const translated = translateTraecliForkError(new AcpRequestError('Invalid params', {
+    code: -32602,
+    details: 'fork message `msg_4380` was not found in session `01a274a9`',
+  }));
+
+  assert.equal((translated as { code?: string }).code, 'FORK_ANCHOR_COMPACTED');
+  assert.match((translated as Error).message, /context compaction/);
+});
+
+test('other fork errors pass through unchanged', () => {
+  const acpError = new AcpRequestError('Invalid params', { code: -32602, details: 'something else' });
+  assert.equal(translateTraecliForkError(acpError), acpError);
+
+  const plainError = new Error('boom');
+  assert.equal(translateTraecliForkError(plainError), plainError);
 });
 
 test('history reads a cleared context through its superseded transcript path', async () => {

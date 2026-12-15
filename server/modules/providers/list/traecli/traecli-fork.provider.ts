@@ -4,6 +4,7 @@ import {
   resolveTraecliForkMessageId,
 } from '@/modules/providers/list/traecli/traecli-rollout.js';
 import { forkTraecliSession } from '@/modules/providers/list/traecli/traecli-runtime.provider.js';
+import { AcpRequestError } from '@/modules/providers/shared/acp/acp.client.js';
 import type { IProviderFork } from '@/shared/interfaces.js';
 import { AppError } from '@/shared/utils.js';
 
@@ -48,11 +49,20 @@ export class TraecliForkProvider implements IProviderFork {
     );
     const cwd = thread?.cwd ?? (input.projectPath || process.cwd());
 
-    const forked = await forkTraecliSession({
-      providerSessionId: input.providerSessionId,
-      cwd,
-      ...(messageId ? { messageId } : {}),
-    });
+    let forked: Awaited<ReturnType<typeof forkTraecliSession>>;
+    try {
+      forked = await forkTraecliSession({
+        providerSessionId: input.providerSessionId,
+        cwd,
+        ...(messageId ? { messageId } : {}),
+      });
+    } catch (error) {
+      // TRAE can only fork at a message inside the thread's current (post
+      // compaction) history. An older anchor comes back as the opaque `-32602
+      // Invalid params` whose `data` names the missing message; translating it
+      // keeps the edit failure actionable instead of surfacing "Invalid params".
+      throw translateTraecliForkError(error);
+    }
 
     try {
       // The fork response is written after the CLI persisted the thread, so
@@ -70,4 +80,27 @@ export class TraecliForkProvider implements IProviderFork {
       await forked.release();
     }
   }
+}
+
+/**
+ * Turns TRAE's "fork message not found" ACP error into an actionable one.
+ *
+ * After a context compaction TRAE only keeps the current window addressable, so
+ * forking at a message from before that point fails with `-32602 Invalid
+ * params` even though the transcript still shows the message. Edit rewind, the
+ * "fork from here" action and side questions all fork, so they share this
+ * translation.
+ */
+export function translateTraecliForkError(error: unknown): unknown {
+  if (
+    error instanceof AcpRequestError
+    && error.details?.includes('fork message')
+    && error.details.includes('was not found in session')
+  ) {
+    return new AppError(
+      'TRAE cannot rewind to this message: it predates the thread\'s most recent context compaction, so that point can no longer be forked from. Edit a newer message or start a new session.',
+      { code: 'FORK_ANCHOR_COMPACTED', statusCode: 409 },
+    );
+  }
+  return error;
 }

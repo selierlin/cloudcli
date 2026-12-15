@@ -367,6 +367,16 @@ export function useChatComposerState({
   // chat that has not been sent yet and so has no session id. Drafts used to be
   // keyed by project alone, so every session in a project shared one draft.
   const draftScope = routeSessionId ?? sessionKey ?? (selectedProjectId ? `project:${selectedProjectId}` : null);
+  // An edit belongs to the chat it was started in. Carried into another chat it
+  // would turn the next send into an `edit-send` for an anchor that chat does
+  // not have, which the server refuses after the composer has already let go of
+  // the text. Adjusting during render is React's documented prop-change reset;
+  // an effect would add a cascading render for the same result.
+  const [editDraftScope, setEditDraftScope] = useState(draftScope);
+  if (editDraftScope !== draftScope) {
+    setEditDraftScope(draftScope);
+    setEditingAnchorId(null);
+  }
   const draftScopeRef = useRef(draftScope);
   draftScopeRef.current = draftScope;
   // Edits made while a submit is in progress are counted per draft scope.
@@ -1896,12 +1906,17 @@ export function useChatComposerState({
 
   // Only persist text that was typed for the scope it is about to be written
   // to; see the inputState declaration for why the scope travels with the text.
+  // An edit's prefill is not a draft: persisting it would restore the text of a
+  // message the user may never resend as a plain draft after a reload.
   useEffect(() => {
+    if (editingAnchorId) {
+      return;
+    }
     if (!draftScope || inputState.scope !== draftScope) {
       return;
     }
     writeDraftText(draftScope, inputState.value);
-  }, [inputState, draftScope]);
+  }, [editingAnchorId, inputState, draftScope]);
 
   // The card is never written back to storage: the server owns the queued
   // message, and this page's copy of it may already be out of date (sent, or

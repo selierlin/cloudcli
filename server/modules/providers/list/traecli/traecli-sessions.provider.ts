@@ -7,10 +7,12 @@ import {
   cleanUserText,
   INJECTED_USER_MESSAGE_RE,
   INSTRUCTIONS_FILE_MESSAGE_RE,
+  parseTraecliAnchorWindow,
   readContentText,
   readTraecliTurnPlan,
   resolveTraecliEditBoundary,
   readTurnId,
+  type TraecliAnchorWindow,
 } from '@/modules/providers/list/traecli/traecli-rollout.js';
 import { traecliRuntime } from '@/modules/providers/list/traecli/traecli-runtime.provider.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
@@ -339,6 +341,53 @@ function normalizeRolloutEntry(
   return [];
 }
 
+/**
+ * Drops anchors whose fork cut predates the newest context compaction.
+ *
+ * TRAE's `session/fork` only anchors at messages still present in the
+ * post-compaction thread; an older id answers `-32602 Invalid params`, so the
+ * edit or fork would fail after the UI already accepted it. Withdrawing the
+ * anchor hides the action instead. The first prompt keeps its edit anchor: it
+ * starts the thread over rather than forking, so compaction cannot invalidate
+ * it, and a fork of the last turn is the whole-conversation copy.
+ */
+function withdrawPreCompactionAnchors(
+  messages: NormalizedMessage[],
+  window: TraecliAnchorWindow,
+): void {
+  const { turns, cutAnchorOrdinal, lastCompactedOrdinal } = window;
+  if (lastCompactedOrdinal === null) {
+    return;
+  }
+  const indexByTurn = new Map(turns.map((turn, index) => [turn.turnId, index]));
+  const cutSurvived = (turnId: string): boolean => {
+    const ordinal = cutAnchorOrdinal.get(turnId);
+    return ordinal !== undefined && ordinal > lastCompactedOrdinal;
+  };
+
+  for (const message of messages) {
+    if (message.transcriptAnchorId) {
+      const index = indexByTurn.get(message.transcriptAnchorId);
+      // Editing turn N forks at turn N's own assistant rows.
+      if (index !== undefined && index > 0 && !cutSurvived(message.transcriptAnchorId)) {
+        delete message.transcriptAnchorId;
+      }
+    }
+    if (message.forkAnchorId) {
+      const index = indexByTurn.get(message.forkAnchorId);
+      if (index === undefined) {
+        continue;
+      }
+      const next = turns[index + 1];
+      // No next turn is the whole-conversation copy, which still works;
+      // otherwise the fork cuts at the next turn's first assistant.
+      if (next && !cutSurvived(next.turnId)) {
+        delete message.forkAnchorId;
+      }
+    }
+  }
+}
+
 /** Reads one rollout, keeping the newest token-count snapshot when it has one. */
 function readRollout(rolloutPath: string, sessionId: string): RolloutParseResult {
   let content: string;
@@ -467,6 +516,7 @@ function readRollout(rolloutPath: string, sessionId: string): RolloutParseResult
     }
   });
 
+  withdrawPreCompactionAnchors(messages, parseTraecliAnchorWindow(content));
   attachTraecliSubagents(subagentsByCallId);
 
   return { messages, ...(tokenUsage ? { tokenUsage } : {}) };

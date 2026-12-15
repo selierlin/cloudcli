@@ -284,12 +284,19 @@ export class AcpClient {
       }
       if (message.error) {
         const error = message.error as AnyRecord;
-        const data = error.data as AnyRecord | undefined;
+        const data = error.data;
+        // Some servers put the cause in `data.details`, others send `data` as
+        // the string itself (TRAE's `session/fork` does the latter).
+        const details = typeof data === 'string'
+          ? data
+          : typeof (data as AnyRecord | undefined)?.details === 'string'
+            ? (data as AnyRecord).details as string
+            : undefined;
         request.reject(new AcpRequestError(
           String(error.message ?? `${this.logPrefix} request failed`),
           {
             code: typeof error.code === 'number' ? error.code : undefined,
-            details: typeof data?.details === 'string' ? data.details : undefined,
+            details,
           },
         ));
       } else {

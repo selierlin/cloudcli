@@ -647,9 +647,6 @@ function dropSupersededPromptBranches(rows: AnyRecord[]): AnyRecord[] {
   }
 
   const forks = [...promptSiblings.values()].filter((siblings) => siblings.length > 1);
-  if (forks.length === 0) {
-    return rows;
-  }
 
   const resumePath = resolveResumePath(rows);
   let newestByUuid: Map<string, number> | undefined;
@@ -671,6 +668,29 @@ function dropSupersededPromptBranches(rows: AnyRecord[]): AnyRecord[] {
     }
     for (const row of siblings) {
       if (row !== live && typeof row.uuid === 'string') {
+        supersededRoots.add(row.uuid);
+      }
+    }
+  }
+
+  // A prompt the runtime will not replay is superseded whether or not it
+  // shares a parent with the live one. The CLI inserts attachment/system rows
+  // between turns, so an edit's replacement prompt does not parent onto the
+  // same row as the prompt it replaced; sibling detection alone missed those.
+  // Only when the resume path names a prompt, so a transcript without an exit
+  // stamp can never have its only branch dropped, and never a sidechain prompt,
+  // whose rows belong to a spawned agent.
+  const resumePathNamesPrompt = rows.some(
+    (row) => typeof row.uuid === 'string' && isUserPromptRow(row) && resumePath.has(row.uuid),
+  );
+  if (resumePathNamesPrompt) {
+    for (const row of rows) {
+      if (
+        row.isSidechain !== true
+        && typeof row.uuid === 'string'
+        && isUserPromptRow(row)
+        && !resumePath.has(row.uuid)
+      ) {
         supersededRoots.add(row.uuid);
       }
     }
