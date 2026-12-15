@@ -1,0 +1,4 @@
+{"type": "session_meta", "payload": {"id": "s1", "cwd": "/tmp"}}
+{"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "看这张图"}, {"type": "input_image", "image_url": "data:image/png;base64,AAAA"}]}}
+{"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "input_text", "text": "看这张图"}, {"type": "local_image", "path": "/tmp/a.png"}]}}}
+{"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "收到"}]}}

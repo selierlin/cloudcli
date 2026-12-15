@@ -89,5 +89,9 @@ CloudCLI 只**读取**各家 CLI 写下的历史会话与实时输出，从不�
 ## 资产
 
 - 脚本：`scripts/`（依赖仓库根的 `better-sqlite3`，必须在仓库内运行）。
+- 自检：`node .agents/skills/compat-check/scripts/self-test.mjs` —— 用 `fixtures/` 的固定样本
+  断言各脚本「该报的报、该过的不误报」；**改脚本后必跑**。
+- fixture：`fixtures/`，覆盖 Claude 图片（URL/base64）、Codex 图片、DSH 用户图片、
+  TRAE 消息图片与工具结果图片、Pi system/v1、OpenCode 数据库。全部为脱敏合成样本。
 - 基线：`references/`，按需加载，不随入口一起进上下文。
 - 路径约定：`.claude/skills` 是 `.agents/skills` 的软链，git 只跟踪 `.agents/skills`。

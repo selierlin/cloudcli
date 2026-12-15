@@ -1,0 +1,2 @@
+{"type": "user", "sessionId": "c1", "message": {"role": "user", "content": [{"type": "text", "text": "\u770b\u56fe"}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}}]}}
+{"type": "assistant", "sessionId": "c1", "message": {"role": "assistant", "content": [{"type": "text", "text": "\u6536\u5230"}]}}

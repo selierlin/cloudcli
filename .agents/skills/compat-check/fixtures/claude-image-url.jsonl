@@ -1,0 +1,2 @@
+{"type": "user", "sessionId": "c1", "message": {"role": "user", "content": [{"type": "text", "text": "看图"}, {"type": "image", "source": {"type": "url", "url": "https://x/a.png"}}]}}
+{"type": "assistant", "sessionId": "c1", "message": {"role": "assistant", "content": [{"type": "text", "text": "收到"}]}}

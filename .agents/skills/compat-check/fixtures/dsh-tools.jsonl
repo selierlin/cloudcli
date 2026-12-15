@@ -1,0 +1,5 @@
+{"type": "session", "version": 4, "time": 1}
+{"type": "user/message", "seq": 1, "time": 1, "data": {"source": {"kind": "user"}, "content": [{"type": "text", "text": "看图和跑命令"}, {"type": "image", "data": "AAAA"}, {"type": "tool-call", "name": "x"}]}}
+{"type": "assistant/message", "seq": 2, "time": 2, "data": {"message": {"role": "assistant", "source": {"kind": "model", "model": "m"}, "content": [{"type": "reasoning", "text": "先思考"}, {"type": "text", "text": "开始"}]}}}
+{"type": "tool/call", "seq": 3, "time": 3, "data": {"callId": "c1", "name": "Bash", "arguments": {"command": "ls"}}}
+{"type": "tool/result", "seq": 4, "time": 4, "data": {"message": {"toolCallId": "c1", "content": [{"type": "text", "text": "a.txt"}], "isError": false}}}

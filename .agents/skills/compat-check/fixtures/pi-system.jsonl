@@ -1,0 +1,4 @@
+{"type": "session", "id": "p1", "cwd": "/tmp", "version": 3}
+{"type": "message", "id": "a1", "parentId": null, "message": {"role": "system", "content": "", "sections": {"preamble": "sys"}}}
+{"type": "message", "id": "a2", "parentId": "a1", "message": {"role": "user", "content": [{"type": "text", "text": "看图"}, {"type": "image", "data": "AAAA", "mimeType": "image/png"}]}}
+{"type": "message", "id": "a3", "parentId": "a2", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "想"}, {"type": "toolCall", "id": "t1", "name": "read", "arguments": {"path": "a"}}]}}
