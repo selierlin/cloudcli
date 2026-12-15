@@ -16,6 +16,38 @@ import { AppError } from '@/shared/utils.js';
 
 type TestDependencies = Parameters<typeof startCloneProject>[2];
 
+/**
+ * Runs `startCloneProject` without the `GIT_CONFIG_*` variables the invoking
+ * CLI may export (TRAE's commit-attribution hook sets them). The service passes
+ * `process.env` through, so leaving them set would make the "no token adds no
+ * helper" assertion depend on the shell that ran the tests.
+ */
+async function withoutAmbientGitConfig<T>(run: () => Promise<T>): Promise<T> {
+  const keys = [
+    'GIT_CONFIG_COUNT',
+    'GIT_CONFIG_KEY_0',
+    'GIT_CONFIG_VALUE_0',
+    'GIT_CONFIG_KEY_1',
+    'GIT_CONFIG_VALUE_1',
+    'GIT_CONFIG_PARAMETERS',
+  ] as const;
+  const saved = new Map(keys.map((key) => [key, process.env[key]]));
+  for (const key of keys) {
+    delete process.env[key];
+  }
+  try {
+    return await run();
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  }
+}
+
 function buildDependencies(overrides: Partial<NonNullable<TestDependencies>> = {}): NonNullable<TestDependencies> {
   return {
     validatePath: async () => ({ valid: true, resolvedPath: '/workspace/root' }),
@@ -264,7 +296,7 @@ async function captureSpawnCall(input: {
   const gitProcess = createMockGitProcess();
   let spawnCall: SpawnCall | null = null;
 
-  const operation = await startCloneProject(
+  const operation = await withoutAmbientGitConfig(() => startCloneProject(
     {
       workspacePath: '/workspace/root',
       githubUrl: 'https://github.com/example/repo.git',
@@ -283,7 +315,7 @@ async function captureSpawnCall(input: {
         return gitProcess as any;
       },
     }),
-  );
+  ));
 
   gitProcess.emit('close', 0);
   await operation.waitForCompletion;
