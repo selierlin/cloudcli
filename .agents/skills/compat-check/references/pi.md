@@ -28,7 +28,7 @@ transcript（`~/.pi/agent/sessions/<encoded-cwd>/<ISO时间戳>_<uuid>.jsonl`）
   `firstKeptEntryId` 决定保留窗口。所以 Pi 的独特风险点是：
   **parentId 树回溯断裂 / compaction 语义变化 → 历史静默丢失分支或内容**。
 
-## 格式基线（截至 Pi 0.85.1）
+## 格式基线（截至 Pi 1.9.0）
 
 **存储**：`<sessions>/--<encoded-cwd>--/<ISO时间戳>_<session-id>.jsonl`。
 - session root 官方优先级：`--session-dir`（CLI 运行时 flag）> `PI_CODING_AGENT_SESSION_DIR` >
@@ -69,7 +69,7 @@ runtime 靠 `id` 发 `session_created`；readTranscript 解析时直接跳过 `s
 **第二棵合法树**（orphan 的另一来源，勿当断裂）。readTranscript 从「文件最后一条 entry」回溯，天然只走
 最后一条所在的树，另一棵树的 entries 会被跳过（与弃分支同等待遇）。
 
-**`message.role` 分类（AgentMessage）** —— 官方 union 共 7 个 role，项目已认 6 个：
+**`message.role` 分类（AgentMessage）** —— 官方 union 共 8 个 role（1.9 起含 `system`），项目已认 7 个：
 
 | role | 处理 |
 |---|---|
@@ -78,8 +78,13 @@ runtime 靠 `id` 发 `session_created`；readTranscript 解析时直接跳过 `s
 | `toolResult` | 独立 entry，`toolCallId`/`toolName`/`isError` + content 块（text/image）→ tool_result 行 |
 | `custom` | `display !== false` 时渲染文本（`normalizePiAgentMessage` 支持，历史主路径通常不出现） |
 | `compactionSummary` / `branchSummary` | `normalizePiAgentMessage` 内部角色（`readTranscript` 把 compaction / branch_summary entry 转成这两个 summary 文本） |
+| `system` | 官方系统提示 role（1.9 起写入历史）；`content` 通常为空、实际内容在 `sections`，解析器不读取、不渲染 —— 已知无影响；**若 `content` 非空会落入 assistant 兜底被当成回复渲染**，脚本对此告警 |
 | `bashExecution` | **官方 builtin role（`!`/`!!` 命令产物，字段 `command`/`output`/`exitCode`/`cancelled`/`truncated`，无 `content`）—— 项目不渲染**：落入 assistant 兜底因 content 非数组且为空而返回空数组（静默丢弃），与 Claude/Codex 对 `!` 命令结果不单独成行的一致取向；已知，非升级信号 |
 | 其他未知 role | `normalizePiAgentMessage` 走 assistant 分支兜底或返回空 —— 是升级信号 |
+
+**旧格式 role `hookMessage`**（v2 历史）：当前解析器未适配，会落入 assistant 兜底 —— 属**已知兼容缺口**，
+不是「未知新 role」。脚本单列为「旧格式未适配」，遇到 v2 transcript 时按真实缺口评估（通常历史会话已迁移到 v3，
+仅在读取很老的 v2 文件时可见）。
 
 **content block 类型**（`message.content` 数组元素，assistant/user/toolResult 共用）：`text` / `thinking` / `toolCall` / `image`。
 可选字段（渲染层不读，勿当升级信号）：`textSignature`（text）、`thinkingSignature` + `redacted?: boolean`（thinking，
@@ -140,9 +145,13 @@ node .agents/skills/compat-check/scripts/check-pi-format.mjs <路径>    # 指�
 
 3. 解读报告：
    - 顶层 type 标 `需评估` → 新 type，确认它是否被 readTranscript / normalizeMessage 处理。
-   - message role 标 `需评估` → 新 role（user/assistant/toolResult/custom/compactionSummary/branchSummary 之外）。
+   - message role 标 `需评估` → 新 role（user/assistant/toolResult/custom/system/compactionSummary/branchSummary 之外）。
      未识别 role 会被 assistant 分支兜底或返回空，历史可能渲染错。`bashExecution` 显示「官方存在但未渲染」，属已知，不需改。
+   - `system` role 显示「项目已适配」；仅当它带非空 content 时告警（会被当回复渲染）。
+   - `hookMessage` 显示「旧格式未适配」→ v2 历史 role，属真实缺口；v3 及以后不应再出现。
    - content block 标 `需评估` → 新 block 类型（text/thinking/toolCall/image 之外），normalize 不渲染。
+   - **`header version=1/2` 的 ℹ️ 提示** → 历史格式（v1 线性、v2 `hookMessage`），不是升级信号；v1 无 parentId 树，
+     脚本跳过回溯检查。只有 `version > 3` 才是需要确认的未来格式。
    - **`树形 parentId 回溯 ⚠️`** → Pi 最关键的信号：leaf 缺失或在文件中间、回溯断链、parentId 字段消失 —— readTranscript 会静默丢失分支/内容。
    - **`compaction 字段 ⚠️`** → summary/firstKeptEntryId/retainedTail 全缺失，或出现新字段 —— compaction 无法生效或语义漂移。
    - **`header 字段 ⚠️`** → 首行 `session` 缺 `id`/`cwd`，或文件名 uuid ≠ header id —— 同步器索引失败 / fetchHistory 定位错位。

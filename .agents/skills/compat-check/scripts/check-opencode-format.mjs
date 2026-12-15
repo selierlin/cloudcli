@@ -14,7 +14,7 @@
  * 两路取证：
  *   - 数据面：真实 opencode.db 的表/列、part 类型、role、session 行。
  *   - 契约面：从本机 opencode 二进制离线提取「part 类型 union」与「run 信封类型」，
- *     即使某类型还没出现在本地 DB 里也能发现漂移（1.18.31 的 union 有 10 个 part 类型，
+ *     即使某类型还没出现在本地 DB 里也能发现漂移（1.19.6 的 union 有 10 个 part 类型，
  *     真实 DB 里只出现了 5 个）。
  *
  * 用法：
@@ -58,7 +58,7 @@ const READ_COLUMNS = {
 };
 
 /**
- * `part.data.type` 全集 —— 1.18.31 二进制里 `switch(D.type)` 的 case 列表（见
+ * `part.data.type` 全集 —— 1.19.6 二进制里 `switch(D.type)` 的 case 列表（见
  * extractBinaryContract）。rendered 表示 normalizeHistoryRows 会产出消息；
  * 不在此表里的类型就是 🆕 升级信号（normalizeHistoryRows 是白名单 if 链，未知类型静默跳过）。
  */
@@ -108,8 +108,8 @@ const PART_SWITCH_ANCHOR = 'case"step-start"';
 const PART_CASE_PATTERN = /case"([a-z][a-z0-9-]{1,24})":/g;
 const PART_SANITY = ['text', 'tool', 'step-start', 'step-finish'];
 
-const ENVELOPE_ANCHOR = '{type:N,timestamp:Date.now(),sessionID:W,..._}';
-const ENVELOPE_CALL_PATTERN = /Z\("([a-z][a-z0-9_]{1,24})",\{/g;
+const ENVELOPE_ANCHOR = 'timestamp:Date.now(),sessionID:';
+const ENVELOPE_CALL_PATTERN = /\b[A-Za-z_$]\("([a-z][a-z0-9_]{1,24})",\{/g;
 const ENVELOPE_SANITY = ['text', 'step_finish', 'step_start', 'tool_use'];
 
 function resolveOpenCodeBinary() {
@@ -382,6 +382,26 @@ function printReport({ dbPath, binaryNote, contract, database, sessions, missing
   const unclassifiedContractParts = (contract?.partTypes ?? []).filter((type) => !KNOWN_PART_TYPES.has(type));
   const unclassifiedEnvelopes = (contract?.envelopeTypes ?? []).filter((type) => !KNOWN_ENVELOPE_TYPES.has(type));
 
+  // A contract face that extracted nothing is unverified, not compatible: the
+  // anchor may have moved and silently produced an empty union. Keep it a
+  // warning so the realtime (envelope) or history (part) face cannot be
+  // reported green on no evidence.
+  const contractProblems = [];
+  if (contract?.error) {
+    contractProblems.push(contract.error);
+  } else if (contract) {
+    if (contract.partTypes.length === 0) {
+      contractProblems.push('二进制契约里提取到 0 个 part 类型 —— 历史契约面未验证');
+    }
+    if (contract.envelopeTypes.length === 0) {
+      contractProblems.push('二进制契约里提取到 0 个 run --format json 信封类型 —— 实时契约面未验证（anchor 可能已变）');
+    }
+  }
+  const contractVerified = Boolean(contract)
+    && contractProblems.length === 0
+    && contract.partTypes.length > 0
+    && contract.envelopeTypes.length > 0;
+
   console.log('\n[DB 结构]');
   if (database.schema.issues.length === 0) {
     console.log('  ✅ session / message / part / project 的必需列齐全');
@@ -415,10 +435,16 @@ function printReport({ dbPath, binaryNote, contract, database, sessions, missing
 
   console.log('\n[二进制契约对照]');
   if (contract?.error) {
-    console.log(`  ℹ️ ${contract.error}`);
+    console.log(`  ⚠️ ${contract.error}`);
   } else if (contract) {
-    console.log(`  part 类型 union（${contract.partTypes.length}）: ${contract.partTypes.join(', ')}`);
-    console.log(`  run --format json 信封（${contract.envelopeTypes.length}）: ${contract.envelopeTypes.join(', ')}`);
+    const partFace = contract.partTypes.length > 0
+      ? contract.partTypes.join(', ')
+      : '⚠️ 未提取到（历史契约面未验证）';
+    const envelopeFace = contract.envelopeTypes.length > 0
+      ? contract.envelopeTypes.join(', ')
+      : '⚠️ 未提取到（实时契约面未验证，anchor 可能已变）';
+    console.log(`  part 类型 union（${contract.partTypes.length}）: ${partFace}`);
+    console.log(`  run --format json 信封（${contract.envelopeTypes.length}）: ${envelopeFace}`);
     const missingInBaseline = contract.partTypes.filter((type) => ![...database.partTypes.keys()].includes(type));
     if (missingInBaseline.length > 0) {
       console.log(`  ℹ️ 其中 ${missingInBaseline.join(', ')} 在本地 DB 里还没出现过 —— 只靠数据面会漏掉，故契约面是必需的`);
@@ -451,7 +477,7 @@ function printReport({ dbPath, binaryNote, contract, database, sessions, missing
   }
 
   console.log('\n[与项目读取逻辑对照]');
-  const problems = [
+  const dataProblems = [
     ...database.schema.issues,
     ...(s.noDirectory > 0 ? [`${s.noDirectory} 条 session 缺 directory（同步器跳过，不进侧栏）`] : []),
     ...missingSessionIds.map((id) => `指定的会话 ${id} 不在库里（已归档或 id 有误）—— 本次没有取到它的数据面证据`),
@@ -472,14 +498,18 @@ function printReport({ dbPath, binaryNote, contract, database, sessions, missing
     console.log('  🆕 二进制契约里出现未识别的 run --format json 信封 type:');
     for (const type of unclassifiedEnvelopes) console.log(`    🆕 ${type}`);
   }
-  for (const problem of problems) console.log(`  ⚠️ ${problem}`);
+  for (const problem of dataProblems) console.log(`  ⚠️ ${problem}`);
 
-  if (
-    unclassifiedPartTypes.length === 0 && unclassifiedRoles.length === 0
-    && unclassifiedContractParts.length === 0 && unclassifiedEnvelopes.length === 0
-    && problems.length === 0
-  ) {
+  const dataFaceClean = unclassifiedPartTypes.length === 0 && unclassifiedRoles.length === 0
+    && dataProblems.length === 0;
+  const contractFaceClean = unclassifiedContractParts.length === 0
+    && unclassifiedEnvelopes.length === 0 && contractProblems.length === 0;
+  if (dataFaceClean && contractVerified && contractFaceClean) {
     console.log('  ✅ 数据面与契约面都与 CloudCLI 的读取基线匹配');
+  } else if (dataFaceClean && !contract) {
+    console.log(`  ℹ️ 数据面与 CloudCLI 的读取基线匹配；契约面未验证（${binaryNote}）`);
+  } else if (dataFaceClean && contract) {
+    console.log('  ⚠️ 数据面与 CloudCLI 的读取基线匹配；契约面未完成验证（见上方 ⚠️）');
   }
 
   console.log('\n[下一步]');
@@ -492,9 +522,7 @@ function printReport({ dbPath, binaryNote, contract, database, sessions, missing
   console.log('     属块级粒度而非 token 级，不是 bug。');
   console.log('  5. 完整基线见 SKILL.md「格式基线」章节。\n');
 
-  return problems.length === 0
-    && unclassifiedPartTypes.length === 0 && unclassifiedRoles.length === 0
-    && unclassifiedContractParts.length === 0 && unclassifiedEnvelopes.length === 0;
+  return dataFaceClean && (!contract || (contractVerified && contractFaceClean));
 }
 
 // ---------------------------------------------------------------------------

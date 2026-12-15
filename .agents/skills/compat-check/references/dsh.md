@@ -19,20 +19,22 @@ CloudCLI 只读 DeepSeek Harness（DSH）写入的会话日志。Harness 升级�
 
 已确认的 header 版本为 `0`（旧，物理文件 `session.jsonl.zstd`）、`3`（`session.v3.jsonl.zstd`）与 `4`（当前，`session.v4.jsonl.zstd`，dsh `0.2.0-rc.2` 起）；三者的事件信封与 CloudCLI 读取的两个消息事件结构一致，同一套解码逻辑可读。未压缩根（`compression: none`）把同样的事件写成纯文本 `session[.vN].jsonl`，CloudCLI 已按后缀分派（`.zstd` 走帧解压，其余按 UTF-8 文本）读取。DSH 用一次迁移把会话重命名到新世代，因此升级后同一项目下的**全部**历史会一起失效。
 
-V3→V4 只改动两处表示，都不影响历史读取：`tool/result` 的 `data.message.role` 由 `user` 变为 `tool`、结果 content 直接作为数组（CloudCLI 只读 `user/message` 与 `assistant/message`，本来就不看工具结果）；注入消息的 `source` 由 `{ kind: 'plugin', plugin: 'X' }` 扁平化为 `kind` 本身（`runtime-context`、`compact-checkpoint`、`ptc-mode`、`compact-basic`、`system-prompt` 及 `plugin:<原插件名>`）。这些 kind 仍然全部不等于 `user`，跳过逻辑不变。V4 新增 `developer/message`（developer 指令与工具增删，带 `tool-addition`/`tool-removal` block），不携带用户输入。
+V3→V4 只改动两处表示，都不影响历史读取：`tool/result` 的 `data.message.role` 由 `user` 变为 `tool`、结果 content 直接作为数组（CloudCLI 读 `data.message.content`，不看 role，故不受影响）；注入消息的 `source` 由 `{ kind: 'plugin', plugin: 'X' }` 扁平化为 `kind` 本身（`runtime-context`、`compact-checkpoint`、`ptc-mode`、`compact-basic`、`system-prompt` 及 `plugin:<原插件名>`）。这些 kind 仍然全部不等于 `user`，跳过逻辑不变。V4 新增 `developer/message`（developer 指令与工具增删，带 `tool-addition`/`tool-removal` block），不携带用户输入。
 
 上游还支持一个 `cwd === undefined` 的兜底目录 `_no-cwd`（裸名，不带 `--` 包裹）。CloudCLI 不会用到它：runtime 的 `newSession(cwd)` 永远收到非空 cwd（最终兜底到 `process.cwd()`），且这类会话没有可归属的 project_path，所以同步器与历史读取都无需适配。
 
-CloudCLI 历史渲染的唯一事件是：
+CloudCLI 历史渲染的事件：
 
 | 事件 | 读取字段 | 输出 |
 | --- | --- | --- |
-| `user/message` | `data.content` 中的 `{ type: "text", text }` | 用户文本 |
-| `assistant/message` | `data.message.content` 中的 `{ type: "text", text }` | 助手文本 |
+| `user/message` | `data.content` 中的 `{ type: "text", text }` / `{ type: "image", mimeType, data }` | 用户文本 / 图片 |
+| `assistant/message` | `data.message.content` 中的 `{ type: "text", text }` / `{ type: "reasoning", text }` | 助手文本 / thinking |
+| `tool/call` | `data.callId`、`data.name`、`data.arguments` | tool_use |
+| `tool/result` | `data.message.toolCallId`、`data.message.content`、`data.message.isError` | tool_result |
 
 `user/message` 的 `data.source.kind === "user"` 才是真实用户输入。`plugin`、`agent-instructions`、`skill-catalog`、`runtime-context` 等非 user 来源是 Harness 注入上下文，CloudCLI 会跳过。`source.kind` 缺失仍会被当前代码当作用户消息渲染，是最高优先级的兼容性信号。
 
-已知但不渲染的内容块为 `reasoning`、`tool-call`、`image`；当前历史读取只展示 `text`。日志中常见的生命周期、工具、压缩行和标题事件也仅作元数据处理。已在真实日志中确认的无害元数据事件：`session/end-seed`（种子阶段结束，`data: {}`）、`session/title`、`session/title-llm-request`（内部标题生成请求）、`model/selection`（模型选择）、`system/message`（`role: system` 的系统提示词，非用户输入）、`assistant/attempt`（LLM 尝试记录：`data.stream[].chunk` 为流式 chunk 或失败 finish 原因，不携带助手正文，故调用失败且无 `assistant/message` 的会话在历史里只有用户提问），以及 V4 日志中的 `permission/preset`、`sandbox/mode`、`approval/policy`、`request/header`、`request/context`、`agent/inbox/spliced` 与 turn/step 生命周期。出现未分类事件或 block 时，不要猜测格式，以真实样本确认其是否携带需要展示的历史内容。
+内容块处理：`reasoning` 渲染为 thinking；`tool-call` 不单独渲染（工具调用由 `tool/call` 事件产出）；`user/message` 的 `image` 已适配（base64 + `mimeType` → `data:` URL 挂到用户消息 `images`，缺 `mimeType` 按 PNG），纯图片消息也会保留；`assistant/message` 与 `tool` 结果里的图片仍不渲染；`resource_link` 在历史读取中仍会被丢弃。日志中常见的生命周期、工具、压缩行和标题事件仅作元数据处理。已在真实日志中确认的无害元数据事件：`session/end-seed`（种子阶段结束，`data: {}`）、`session/title`、`session/title-llm-request`（内部标题生成请求）、`model/selection`（模型选择）、`system/message`（`role: system` 的系统提示词，非用户输入）、`assistant/attempt`（LLM 尝试记录：`data.stream[].chunk` 为流式 chunk 或失败 finish 原因，不携带助手正文，故调用失败且无 `assistant/message` 的会话在历史里只有用户提问），以及 V4 日志中的 `permission/preset`、`sandbox/mode`、`approval/policy`、`request/header`、`request/context`、`agent/inbox/spliced` 与 turn/step 生命周期。出现未分类事件或 block 时，不要猜测格式，以真实样本确认其是否携带需要展示的历史内容。
 
 ## 工作流
 
@@ -47,6 +49,8 @@ node .agents/skills/compat-check/scripts/check-dsh-format.mjs /absolute/path/to/
 - 默认检查最新日志；`--all` 检查最近 5 个。
 - 报告 `🆕`：真实的新顶层事件或 content block，需确认是否应进入历史渲染。
 - 报告 `⚠️ source.kind 缺失`：当前会把该 user/message 显示出来；先确认它不是新型注入上下文。
+- 报告 `⚠️ 历史读取会丢弃 ... block`：`resource_link` 或 assistant 图片仍不显示；用户消息图片已适配，不再计入。
+- 报告 `✅ 用户消息图片 N 个`：图片已挂到用户消息 `images`，可正常渲染。
 - 报告 `ℹ️ 未压缩根（compression: none）`：该 root 写纯文本行而非 Zstandard 帧，CloudCLI 已按后缀支持；这类日志的帧数为 0 属正常，不是损坏。
 - 报告 `⚠️ session header version`：当前解码不验证版本，需比较 Harness 的兼容承诺并决定是否加拒绝或适配。
 - 空目录或无日志不代表兼容；请先运行一次 DSH，或传入指定日志。
@@ -56,7 +60,7 @@ node .agents/skills/compat-check/scripts/check-dsh-format.mjs /absolute/path/to/
 1. 新的真实用户/助手事件或文本字段：修改 `decodeSessionLog()`，保留现有分支以兼容旧日志。
 2. 新注入来源：收紧用户来源判断，并同步 `DshSessionSynchronizer.extractSessionName()`，避免污染历史和会话名。
 3. 新的压缩或文件名：同时修改 `findDshSessionLogPath()`/`resolveSessionLogPath()`、同步器的扫描与删除路径、以及 watcher 规则；不能只改历史读取。
-4. 新 block：仅当用户确实需要在历史中看到它时扩展 `extractText()` 或归一化模型；不要把 tool/reasoning 元数据误当正文。
+4. 新 block：仅当用户确实需要在历史中看到它时扩展 `extractText()` 或归一化模型；`reasoning` 已渲染为 thinking，`tool-call` 由 `tool/call` 事件渲染，不要再按「工具元数据不读」处理；用户图片已由 `extractImages()` 适配，assistant/工具结果图片与 `resource_link` 仍会被丢弃，若要保留需扩对应分支。
 5. 在 `server/modules/providers/tests/dsh-sessions.test.ts` 增加使用新格式的 fixture，运行：
 
 ```bash

@@ -28,6 +28,7 @@ const PROJECT_READS = [
   { event: 'event_msg:user_message', label: '用户消息（旧格式 ≤0.146）', adapted: true, replacedBy: 'event_msg:item_completed:UserMessage' },
   { event: 'event_msg:sub_agent_activity', label: '子任务活动（旧格式）', adapted: true, replacedBy: 'event_msg:item_completed:SubAgentActivity' },
   { event: 'event_msg:item_completed:UserMessage', label: '用户消息（新格式 ≥0.150）', adapted: true, replacedBy: 'event_msg:user_message' },
+  { event: 'event_msg:item_completed:WebSearch', label: '联网搜索（新格式，item_completed.WebSearch）', adapted: true },
   { event: 'event_msg:item_completed:SubAgentActivity', label: '子任务活动（新格式 ≥0.150）', adapted: true, replacedBy: 'event_msg:sub_agent_activity' },
   { event: 'event_msg:token_count', label: 'token 统计', adapted: true },
   { event: 'response_item:message', label: '消息（assistant/user/developer）', adapted: true },
@@ -85,9 +86,61 @@ function extractTextBlocks(content) {
   return blocks;
 }
 
+const KNOWN_MESSAGE_BLOCK_TYPES = new Set([
+  'input_text', 'output_text', 'text', 'input_image', 'local_image', 'image',
+]);
+
+function bump(map, key) {
+  map.set(key, (map.get(key) ?? 0) + 1);
+}
+
+/**
+ * Records the image shapes the Codex parser reads. Type-only block counts would
+ * call every `image`/`input_image` compatible, while the parser requires
+ * different fields per carrier:
+ *   - response_item.message: `input_image.image_url` must be a data: URL
+ *   - item_completed.UserMessage: `local_image.path` or `image.image_url`
+ */
+function collectCodexImageInputs(content, where, shapes, issues) {
+  if (!Array.isArray(content)) return;
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue;
+    if (block.type === 'input_image') {
+      const url = typeof block.image_url === 'string' ? block.image_url : '';
+      const inline = url.startsWith('data:image/');
+      bump(shapes, `${where}: input_image ${inline ? 'inline data URL' : 'non-data URL'}`);
+      if (!inline) {
+        issues.push(`${where} 的 input_image 不是 data:image/ URL —— extractCodexInlineImages 只认内联 data URL，图片可能丢失`);
+      }
+    } else if (block.type === 'local_image') {
+      const hasPath = typeof block.path === 'string' && block.path.length > 0;
+      bump(shapes, `${where}: local_image ${hasPath ? 'path' : '缺 path'}`);
+      if (!hasPath) {
+        issues.push(`${where} 的 local_image 缺 path —— extractCodexTypedUserImages 取不到图片路径`);
+      }
+    } else if (block.type === 'image') {
+      const hasUrl = typeof block.image_url === 'string' && block.image_url.length > 0;
+      bump(shapes, `${where}: image ${hasUrl ? 'image_url' : '缺 image_url'}`);
+      if (!hasUrl) {
+        issues.push(`${where} 的 image 缺 image_url —— extractCodexTypedUserImages 取不到图片值`);
+      }
+    }
+  }
+}
+
+function collectCodexImageArrays(value, field, where, shapes, issues) {
+  if (!Array.isArray(value) || value.length === 0) return;
+  bump(shapes, `${where}: ${field}[] × ${value.length}`);
+  if (value.some((item) => typeof item !== 'string' || !item.trim())) {
+    issues.push(`${where} 的 ${field} 里有非字符串/空值 —— extractCodexUserImages 会跳过它`);
+  }
+}
+
 async function analyzeRollout(filePath) {
   const counts = new Map();
-  const blockTypes = new Map(); // 每个 response_item.message 的 content block 类型
+  const blockTypes = new Map(); // 每个 response_item.message / item_completed.UserMessage 的 content block 类型
+  const imageShapes = new Map();
+  const imageIssues = [];
   const reasoningSummaries = { total: 0, nonEmpty: 0 };
   const execCmdKeys = { total: 0, cmdKey: 0, commandKey: 0 };
   const messageRoles = new Map();
@@ -131,6 +184,20 @@ async function analyzeRollout(filePath) {
         const key = `message:${role}:${b}`;
         blockTypes.set(key, (blockTypes.get(key) ?? 0) + 1);
       }
+      collectCodexImageInputs(payload.content, `response_item:${role}`, imageShapes, imageIssues);
+    }
+    if (entry.type === 'event_msg' && payload.type === 'item_completed' && payload.item?.type === 'UserMessage') {
+      const content = payload.item.content;
+      for (const b of extractTextBlocks(content)) {
+        const key = `item_completed:UserMessage:${b}`;
+        blockTypes.set(key, (blockTypes.get(key) ?? 0) + 1);
+      }
+      collectCodexImageInputs(content, 'item_completed:UserMessage', imageShapes, imageIssues);
+      // Older branches read these arrays off the payload/item.
+      collectCodexImageArrays(payload.item.local_images, 'local_images', 'item_completed:UserMessage', imageShapes, imageIssues);
+      collectCodexImageArrays(payload.item.images, 'images', 'item_completed:UserMessage', imageShapes, imageIssues);
+      collectCodexImageArrays(payload.local_images, 'local_images', 'item_completed:UserMessage', imageShapes, imageIssues);
+      collectCodexImageArrays(payload.images, 'images', 'item_completed:UserMessage', imageShapes, imageIssues);
     }
     if (entry.type === 'response_item' && payload.type === 'reasoning') {
       reasoningSummaries.total += 1;
@@ -152,7 +219,7 @@ async function analyzeRollout(filePath) {
     }
   }
 
-  return { counts, blockTypes, reasoningSummaries, execCmdKeys, messageRoles, functionNames, isSubagentSession };
+  return { counts, blockTypes, imageShapes, imageIssues, reasoningSummaries, execCmdKeys, messageRoles, functionNames, isSubagentSession };
 }
 
 function findRolloutFiles(limit) {
@@ -194,7 +261,7 @@ function versionInfo() {
 }
 
 function printReport(filePath, data) {
-  const { counts, blockTypes, reasoningSummaries, execCmdKeys, messageRoles, functionNames, isSubagentSession } = data;
+  const { counts, blockTypes, imageShapes, imageIssues, reasoningSummaries, execCmdKeys, messageRoles, functionNames, isSubagentSession } = data;
   const rel = path.relative(SESSIONS_ROOT, filePath);
 
   console.log('\n=== CodeX rollout 格式兼容性检查 ===\n');
@@ -215,22 +282,52 @@ function printReport(filePath, data) {
     console.log(`  ${String(n).padStart(4)}  ${sig}`);
   }
 
+  console.log('\n[content block 类型]');
+  if (blockTypes.size === 0) {
+    console.log('  无 message content block（消息可能为 string 或无 content）');
+  }
+  for (const [key, n] of [...blockTypes.entries()].sort((a, b) => b[1] - a[1])) {
+    const block = key.split(':').pop();
+    const role = key.split(':')[1];
+    const tag = role === 'developer'
+      ? '已知不渲染（developer 角色）'
+      : KNOWN_MESSAGE_BLOCK_TYPES.has(block) ? '项目已适配' : '需评估';
+    console.log(`  ${String(n).padStart(4)}  ${key}  — ${tag}`);
+  }
+
+  if (imageShapes.size > 0) {
+    console.log('\n[图片输入]');
+    for (const [shape, n] of [...imageShapes.entries()].sort((a, b) => b[1] - a[1])) {
+      console.log(`  ${String(n).padStart(4)}  ${shape}`);
+    }
+    if (imageIssues.length === 0) {
+      console.log('  ✅ 图片字段形状与解析器读取路径一致');
+    } else {
+      for (const issue of imageIssues.slice(0, 8)) console.log(`  ⚠️ ${issue}`);
+    }
+  }
+
   console.log('\n[与项目读取逻辑对照]');
   const missing = PROJECT_READS.filter((r) => (counts.get(r.event) ?? 0) === 0);
   const unread = [...counts.entries()]
     .filter(([sig]) => !PROJECT_READ_EVENTS.has(sig) && !sig.startsWith('other:'))
     .sort((a, b) => b[1] - a[1]);
 
+  const hasLegacyUser = (counts.get('event_msg:user_message') ?? 0) > 0;
+  const hasModernUser = (counts.get('event_msg:item_completed:UserMessage') ?? 0) > 0;
+  const unclassifiedBlocks = [...blockTypes.entries()]
+    .filter(([key]) => !KNOWN_MESSAGE_BLOCK_TYPES.has(key.split(':').pop()))
+    .sort((a, b) => b[1] - a[1]);
+
   if (missing.length > 0) {
-    console.log('  项目读取但本会话缺失:');
+    console.log('  项目读取但本会话未出现（样本未覆盖，不代表格式变化）:');
     for (const r of missing) {
       if (isSubagentSession) {
         console.log(`    ℹ️  ${r.label}  (${r.event}) — 子代理线程不索引展示，缺失属正常`);
         continue;
       }
       const replaced = r.replacedBy && (counts.get(r.replacedBy) ?? 0) > 0;
-      const tag = replaced ? '已被新格式替代，预期迁移' : '需确认';
-      console.log(`    ${replaced ? 'ℹ️' : '⚠️'}  ${r.label}  (${r.event}) — ${tag}`);
+      console.log(`    ℹ️  ${r.label}  (${r.event}) — ${replaced ? '已被新格式替代，预期迁移' : '本样本未出现该场景'}`);
     }
   }
   const unreadUnclassified = [];
@@ -246,13 +343,20 @@ function printReport(filePath, data) {
       }
     }
   }
-  if (missing.length === 0 && unreadUnclassified.length === 0) {
-    console.log('  ✅ 本会话事件结构与项目读取逻辑完全匹配');
+  if (unclassifiedBlocks.length > 0) {
+    console.log('  🆕 项目未识别的 content block 类型:');
+    for (const [key, n] of unclassifiedBlocks) console.log(`    🆕 ${String(n).padStart(4)}  ${key}`);
+  }
+  if (imageIssues.length > 0) {
+    console.log('  ⚠️ 图片字段形状与解析器读取路径不一致（见上方 [图片输入]）');
+  }
+  if (unreadUnclassified.length === 0 && unclassifiedBlocks.length === 0
+    && imageIssues.length === 0
+    && (hasLegacyUser || hasModernUser || isSubagentSession)) {
+    console.log('  ✅ 本会话事件结构与项目读取逻辑匹配（未出现的场景见上方 ℹ️）');
   }
 
   console.log('\n[关键格式点]');
-  const hasLegacyUser = (counts.get('event_msg:user_message') ?? 0) > 0;
-  const hasModernUser = (counts.get('event_msg:item_completed:UserMessage') ?? 0) > 0;
   if (hasModernUser) console.log('  ✅ 用户消息: item_completed.UserMessage（新格式，项目已适配）');
   if (hasLegacyUser) console.log('  ✅ 用户消息: event_msg.user_message（旧格式，项目仍兼容）');
   if (!hasLegacyUser && !hasModernUser) {
@@ -290,9 +394,9 @@ function printReport(filePath, data) {
   }
 
   console.log('\n[下一步]');
-  console.log('  1. 对照「与项目读取逻辑对照」的 ⚠️/🆕 项，判断是否为格式变化。');
-  console.log('  2. 若 ⚠️ 缺失项对应旧格式事件且本会话已有新格式替代 → 属预期迁移，无需处理。');
-  console.log('  3. 若 🆕 新增项影响会话展示（用户消息/子任务/回复），需在 codex-sessions.provider.ts 适配。');
+  console.log('  1. 对照 🆕/⚠️ 项，判断是否为格式变化；ℹ️ 表示本样本未覆盖该场景，不是回归。');
+  console.log('  2. 图片输入 ⚠️：确认 image_url/path 字段位置，解析器按 response_item 内联 data URL 与 UserMessage typed block 两条路径读取。');
+  console.log('  3. 若 🆕 新增项影响会话展示（用户消息/子任务/回复/图片），需在 codex-sessions.provider.ts 适配。');
   console.log('  4. 完整基线见 SKILL.md「格式基线」章节。\n');
 }
 

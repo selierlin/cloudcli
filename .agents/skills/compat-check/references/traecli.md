@@ -40,13 +40,15 @@ TRAE CLI 是 Codex 衍生实现，rollout 沿用 `response_item` / `event_msg` �
 | type | 项目处理 |
 |---|---|
 | `response_item` | 模型侧条目，按 `payload.type` 分派（见下） |
-| `event_msg` | 会话事件流；只读 `payload.type === 'token_count'`，其余忽略 |
+| `event_msg` | 会话事件流；读 `token_count` 用量与子代理元数据（`CollabAgentToolCall.spawn_agent` / `SubAgentActivity` / `TaskNotification`），其余忽略 |
 | `session_meta` / `turn_context` / `compacted` | 元数据，不读取 |
 | `world_state` | 环境快照（cwd 等），每轮重发，不读取 |
 | `token_usage_record` | token 用量记录，与 `event_msg:token_count` 重复，不读取 |
 
-`event_msg` 中已确认无影响的事件：`item_completed`（内容与 `response_item.message` /
-`reasoning` 重复，只有 `response_item` 丢失时才是迁移信号）、`task_started` / `task_complete` /
+`event_msg` 中已确认无影响的事件：`item_completed`（普通条目内容与 `response_item.message` /
+`reasoning` 重复，只有 `response_item` 丢失时才是迁移信号；**但子代理元数据只存在于
+`item_completed`**：`CollabAgentToolCall` 的 `spawn_agent` 记录 child thread、`SubAgentActivity`
+标记完成、`TaskNotification` 补充完成状态，项目已读取）、`task_started` / `task_complete` /
 `thread_settings_applied`（生命周期）。当前版本每条用户轮次都会写 `item_completed`，
 条目类型为 `UserMessage` / `AgentMessage` / `Reasoning` / `CommandExecution` / `FileRead` 等。
 
@@ -67,6 +69,14 @@ TRAE CLI 是 Codex 衍生实现，rollout 沿用 `response_item` / `event_msg` �
 **content block**：`input_text`（user）、`output_text`（assistant）、`reasoning_text`（reasoning）；
 `readContentText` 还接受纯字符串、`text` 字段，以及 ACP 下钻一层包裹的
 `{ type: 'content', content: { type: 'text', text } }`。user 的 `content` 也可能是纯字符串。
+
+**图片**：`message` 里的 `input_image` / `image` / `local_image` 已适配 —— `data:` URL 直接内联，
+`traex-rollout-blob:v1:sha256:<hash>[:<size>]` 从同目录
+`<rollout>.artifacts/rollout-blobs/sha256/<前2位>/<hash>` 读取（文件内容本身就是 `data:image/...`），
+挂到用户消息的 `images`；纯图片消息不再整行丢弃。**工具结果图片仍未渲染**：TRAE 把
+`input_image` 放在 `function_call_output.output` 数组里，而工具卡片没有图片通道，脚本按
+⚠️「工具结果图片不渲染」报告。若要补，需要先给工具卡片加图片渲染，再在
+`normalizeRolloutEntry` 的 `function_call_output` 分支提取图片。
 
 **斜杠命令（skill 展开）**：用户输入 `/name 参数` 时，TRAE CLI 写两行 user 消息 ——
 先是裸参数文本，再是 `<skill>` 行：
@@ -105,9 +115,10 @@ TRAE CLI 是 Codex 衍生实现，rollout 沿用 `response_item` / `event_msg` �
 
 ## 项目读取位置
 
-- `traecli-sessions.provider.ts` → `normalizeRolloutEntry(entry, index, sessionId)`：只处理
+- `traecli-sessions.provider.ts` → `normalizeRolloutEntry(entry, index, sessionId, rolloutPath)`：只处理
   `type === 'response_item'`，按 `payload.type` 分支；tool 输出的结构化对象用 `JSON.stringify`
-  兜底；`baseId = traecli-<行号>`，tool 消息再拼 `call_id`。
+  兜底；`baseId = traecli-<行号>`，tool 消息再拼 `call_id`。user 消息额外调
+  `readTraeMessageImages()` 读取图片（`data:` / `traex-rollout-blob:` / `local_image.path`）。
 - `readRollout()`：逐行 parse，坏行跳过；`event_msg/token_count` 只更新 usage；
   `<skill>` 行先由 `readSkillInvocation()` 识别并折回上一行参数；其余交 `normalizeRolloutEntry`。
 - `readTraecliIndexSummary()`：一次扫描返回 `{ updatedAt, firstUserText }` ——
@@ -138,11 +149,14 @@ node .agents/skills/compat-check/scripts/check-traecli-format.mjs /path/to/state
    - `⚠️ threads 缺 rollout_path/cwd` → 这些线程不进侧栏或历史为空。
    - `[与项目读取逻辑对照]` 标 `🆕` → 新条目类型，可能携带正文却没被读；`ℹ️` 是已登记的
      元数据 / 不读类型（`world_state`、`token_usage_record`、`trae_extra_info`、`item_completed` 等）。
+     注意 `item_completed` 的**子代理元数据**（`CollabAgentToolCall` / `SubAgentActivity` / `TaskNotification`）
+     是项目唯一来源，已读取；其余条目类型与 `response_item` 重复。
    - `[消息与注入剥离]` 标 `新 message.role` → 该 role 会被 `normalizeRolloutEntry` 直接丢弃；
      `developer` 已登记为不渲染。
    - `⚠️ response_item:message 缺失但 item_completed 携带 UserMessage/AgentMessage` →
      Codex 0.150 同款迁移风险，历史会整段消失，需要适配。
    - `[content block]` 标 `需评估` → 新 block 类型不会渲染（`readContentText` 只认 text/content 链）。
+     标 `⚠️ 工具结果图片不渲染` → 工具结果里的图片块没有展示通道；用户消息图片已适配，不要混为一谈。
    - `[消息与注入剥离]` 清洗后为空的比例异常 → 注入头变了或真实 prompt 被误判。
    - `✅ skill 展开行` → 斜杠命令已按命令渲染；若 `skill 展开行` 为 0 而样本里有 `/xxx`，
      说明 `<skill>` 结构变了，会原样把 SKILL.md 塞进用户气泡。

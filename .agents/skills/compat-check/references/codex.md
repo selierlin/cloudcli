@@ -16,7 +16,7 @@ CodeX CLI 升级可能改变 rollout 的 JSONL 事件结构 —— 若项目解�
   未分类的事件类型就是需要评估的候选信号。
 - 不要为了"兼容未来"猜测新格式 —— 以真实 rollout 文件为准。
 
-## 格式基线（截至 CodeX 0.150.1）
+## 格式基线（2026-12-15 用 CodeX CLI 0.173.0 实测；项目锁定 `@openai/codex` 0.166.0）
 
 外层 `type` 分两类：
 
@@ -52,11 +52,30 @@ payload 含 `session_id`/`id`/`source`/`thread_source`。`thread_source==='user'
 - `item_completed:Reasoning`/`CommandExecution`/`AgentMessage` 与对应 `response_item` 冗余，项目已读后者。
 - `task_started`/`task_complete`/`thread_settings_applied`/`CollabAgentToolCall` 是元数据，无展示价值。
 
+**图片输入（已适配，两条历史路径）**：
+
+- `response_item.message.content[]`：`{ type:'input_image', image_url:'data:image/…;base64,…' }` →
+  `extractCodexInlineImages()` **只认内联 data URL**；`http(s)` / `file` URL 会被跳过（脚本按 ⚠️ 报告）。
+  同一轮的文字在 `item_completed.UserMessage` 里，图片只在这条 response_item 上。
+- `item_completed.UserMessage.content[]`：`{ type:'local_image', path }` 或 `{ type:'image', image_url }` →
+  `extractCodexTypedUserImages()`；`path` 走文件附件，`data:` 直接内联。`turn_id` 的
+  `pendingUserImagesByTurnId`（wire echo 捕获）作为 typed row 无图时的兜底。
+- 旧格式 `event_msg.user_message` 的 `local_images` / `images` 数组由 `extractCodexUserImages()` 读取。
+
+**联网搜索（已适配）**：
+
+- `event_msg.item_completed` 的 `item.type === 'WebSearch'`（含 `query` / `action.queries` / `results`）
+  现在会生成一条 `WebSearch` `tool_use`（`toolId = item.id`，query 优先取 `item.query`，
+  否则用 `action.queries` 拼接）。`response_item.web_search_call` 的旧路径继续保留。
+- 归档样本里搜索只以 `item_completed.WebSearch` 出现；在该样本上运行脚本应显示已适配，
+  不再报「已知历史缺口」。
+
 ## 项目读取位置
 
 - `codex-sessions.provider.ts` → `getCodexSessionMessages()`：
   - `isVisibleCodexUserMessage()` 只认旧格式 `payload.type === 'user_message'`（0.150 修复点在它之后新增了 `item_completed.UserMessage` 分支）。
   - `extractCodexTextContent()` 处理 `input_text`/`output_text`/`text` 类型（不处理大写 `Text`，那是 `item_completed.AgentMessage` 的内容块）。
+  - 图片：`extractCodexInlineImages()`（response_item 内联 data URL）、`extractCodexTypedUserImages()`（UserMessage 的 `local_image.path` / `image.image_url`）、`extractCodexUserImages()`（旧 `user_message` 的 `local_images`/`images`）。
   - `parseCodexSubagentMessage()` / spawn_agent function_call 分支 / SubAgentActivity 分支 → 子任务生命周期与 agent path 关联（`subagentsByCallId`/`subagentsByPath`）。
 - `session-conversations-search.service.ts` → `parseCodexSessionMatches()`：通过 `response_item.message.role==='user'` 读新格式用户消息（有指纹去重）；`isInternalCodexContent()` 的前缀列表只覆盖 `<environment_context>`/`<cwd>`，覆盖不到 `# AGENTS.md instructions…` 系统注入。
 

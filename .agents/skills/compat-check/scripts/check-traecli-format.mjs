@@ -51,9 +51,9 @@ const KNOWN_UNREAD_RESPONSE_ITEMS = new Map([
   ['response_item:trae_extra_info', 'TRAE 内部附加元数据'],
 ]);
 
-/** 已确认不渲染的 event_msg 事件，只做生命周期观察。 */
+/** 已确认不渲染的 event_msg 事件。 */
 const KNOWN_EVENT_TYPES = new Map([
-  ['item_completed', '逐条完成事件；内容与 response_item 重复，当前不读'],
+  ['item_completed', '逐条完成事件；仅读子代理元数据（CollabAgentToolCall.spawn_agent / SubAgentActivity / TaskNotification），其余内容与 response_item 重复'],
   ['task_started', '任务生命周期事件'],
   ['task_complete', '任务生命周期事件'],
   ['thread_settings_applied', '线程设置应用事件'],
@@ -69,11 +69,19 @@ const KNOWN_MESSAGE_ROLES = new Set(['user', 'assistant']);
 const KNOWN_UNRENDERED_ROLES = new Map([
   ['developer', 'CLI 注入的开发者/系统上下文，normalizeRolloutEntry 不收'],
 ]);
-const RENDERED_BLOCKS = new Set(['input_text', 'output_text', 'reasoning_text', 'text']);
-const KNOWN_UNRENDERED_BLOCKS = new Map([
-  ['image', '图片附件，当前历史读取不渲染'],
-  ['image_url', '图片 URL，当前历史读取不渲染'],
-  ['input_image', '图片输入，当前历史读取不渲染'],
+const RENDERED_BLOCKS = new Set([
+  'input_text', 'output_text', 'reasoning_text', 'text',
+  'image', 'image_url', 'input_image', 'local_image',
+]);
+/**
+ * 工具结果里的图片块：TRAE 把它们放在 `function_call_output.output` 数组里，
+ * 项目的工具卡片没有图片通道，历史回读只保留文本 —— 真实缺口，按 ⚠️ 报告。
+ */
+const TOOL_IMAGE_BLOCKS = new Map([
+  ['image', '工具结果图片，工具卡片无图片通道'],
+  ['image_url', '工具结果图片 URL，工具卡片无图片通道'],
+  ['input_image', '工具结果图片输入，工具卡片无图片通道'],
+  ['local_image', '工具结果本地图片，工具卡片无图片通道'],
 ]);
 
 /** 与 traecli-sessions.provider.ts 的注入剥离保持一致。 */
@@ -152,6 +160,7 @@ async function analyzeRollout(filePath) {
   const counts = new Map();
   const messageRoles = new Map();
   const blockTypes = new Map();
+  const toolImageBlocks = new Map();
   const eventTypes = new Map();
   const textualEvents = new Set();
   const unrenderedRoles = new Map();
@@ -272,6 +281,13 @@ async function analyzeRollout(filePath) {
     } else if (payloadType === 'function_call_output' || payloadType === 'custom_tool_call_output') {
       if (payload.output === undefined) toolFieldIssues.push(`${payloadType} 缺 output`);
       if (!payload.call_id && !payload.id) toolFieldIssues.push(`${payloadType} 缺 call_id/id`);
+      if (Array.isArray(payload.output)) {
+        for (const block of payload.output) {
+          if (block && typeof block.type === 'string' && TOOL_IMAGE_BLOCKS.has(block.type)) {
+            increment(toolImageBlocks, block.type);
+          }
+        }
+      }
     } else if (payloadType !== 'missing-type') {
       // 其余 payload.type 没被读取，交给下面的对照逻辑标记 🆕，这里只记计数。
     }
@@ -281,6 +297,7 @@ async function analyzeRollout(filePath) {
     counts,
     messageRoles,
     blockTypes,
+    toolImageBlocks,
     eventTypes,
     textualEvents,
     unrenderedRoles,
@@ -392,15 +409,16 @@ function printReport(filePath, data, thread) {
 
   console.log('\n[content block]');
   const rendered = [];
-  const unrendered = [];
   const unknownBlocks = [];
   for (const [blockType, count] of [...data.blockTypes.entries()].sort((a, b) => b[1] - a[1])) {
     if (RENDERED_BLOCKS.has(blockType)) rendered.push(`${blockType}(${count})`);
-    else if (KNOWN_UNRENDERED_BLOCKS.has(blockType)) unrendered.push(`${blockType}(${count})`);
     else unknownBlocks.push([blockType, count]);
   }
   if (rendered.length) console.log(`  ✅ 已渲染: ${rendered.join(', ')}`);
-  if (unrendered.length) console.log(`  ℹ️  已知不渲染: ${unrendered.join(', ')}`);
+  if (data.toolImageBlocks.size > 0) {
+    console.log(`  ⚠️ 工具结果图片不渲染（工具卡片无图片通道）: ${[...data.toolImageBlocks.entries()]
+      .map(([type, count]) => `${type}(${count})`).join(', ')}`);
+  }
   for (const [blockType, count] of unknownBlocks) {
     console.log(`  🆕 需评估: ${blockType}(${count})`);
   }
@@ -431,6 +449,7 @@ function printReport(filePath, data, thread) {
   const hasSignals = data.issues.length > 0
     || data.textualEvents.size > 0
     || unknownBlocks.length > 0
+    || data.toolImageBlocks.size > 0
     || unclassified.some(([signature]) => signature.startsWith('response_item:')
       && signature !== 'response_item:missing-type'
       && !KNOWN_UNREAD_RESPONSE_ITEMS.has(signature))

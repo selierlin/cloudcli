@@ -37,7 +37,13 @@ OpenCode 升级可能改变这两处的结构 —— 项目解析器不认识新
      `message.part.delta` 事件里（CloudCLI 不走那条路）。
   3. **表/列漂移**：SQL 是写死列的，改名会让索引、历史、token 汇总三条链路分别失效。
 
-## 格式基线（截至 1.18.31）
+## 格式基线（2026-12-15 用 OpenCode 1.19.6 实测）
+
+> 1.19.6 的二进制契约已重新提取并核对：part 类型 union 10 个（与下表一致），
+> `run --format json` 信封 6 个（`text` / `reasoning` / `tool_use` / `step_finish` / `step_start` / `error`）。
+> 信封写入函数的变量名在 1.19.6 变了（anchor 从 `{type:N,timestamp:Date.now(),sessionID:W,..._}`
+> 变为 `timestamp:Date.now(),sessionID:`），脚本已改为按稳定子串 + 变量名无关的调用正则提取。
+> 若上游再次改压缩/打包方式、报告出现「信封（0）⚠️ 未提取到」，才需要手动复核。
 
 **存储与读取面**
 
@@ -90,7 +96,7 @@ CloudCLI **只读上述 4 张**。`event` 表虽不读，但它的 `type` 带修
 
 **`session` 行的语义**（易误判，逐条记好）：
 
-- `version` 是**写入它的 CLI 版本**（如 `1.18.31`），**不是格式世代号** —— 跟着升级走属正常。
+- `version` 是**写入它的 CLI 版本**（如 `1.19.6`），**不是格式世代号** —— 跟着升级走属正常。
 - `parent_id` 非空 = 子会话，同步器会 prune（`pruneChildSessions`）并跳过索引。
 - `time_archived` 非空 = 归档，不索引。
 - `directory` / `slug` / `title` / `project_id` 等为 NOT NULL；`upsertSession` 取不到
@@ -149,8 +155,11 @@ node .agents/skills/compat-check/scripts/check-opencode-format.mjs --no-binary  
    - `[part.data.type]` 标 `需评估` → 新 part 类型，历史里会静默跳过（白名单 if 链）。
    - `⚠️ 取不到首条 user 文本` → 会话名只剩 `session.title`，`readFirstUserText` 的 SQL 前提变了。
    - `[message.data.role]` 标 `需评估` → 新 role 会被当 assistant 渲染。
-   - `[二进制契约对照]` 的 🆕 → **即使本地库还没出现**也能发现的类型（1.18.31 的 union 有 10 个
+   - `[二进制契约对照]` 的 🆕 → **即使本地库还没出现**也能发现的类型（1.19.6 的 union 有 10 个
      part 类型，真实库往往只出现 5 个，只靠数据面必漏）。这部分是离线提取，不联网。
+   - `run --format json 信封（0）⚠️ 未提取到` → 实时契约面未验证（1.19.6 已恢复为 6 个信封；
+     若再次出现，说明上游又改了打包方式）；脚本退出码为 2，需手动跑
+     `opencode run --format json` 复核信封词汇，别当「全匹配」。
    - `ℹ️ 未做契约提取` → `--no-binary`，或 PATH 里没有 `opencode`；此时以数据面为准并说明局限。
    - **脚本只比对 type / 列名的存在性，不比对字段形状** —— 「✅ 全匹配」不代表读取链路没有缺口。
      字段从字符串变对象这类漂移脚本看不见，需人工核对被读字段的取值形状

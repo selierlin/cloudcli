@@ -22,14 +22,15 @@ const LOG_NAME_HINT = 'session[.vN].jsonl[.zstd]';
 // Generations observed in real logs. The decoder reads both; an unknown (newer)
 // generation must be confirmed against a real sample before being trusted.
 const KNOWN_HEADER_VERSIONS = new Set([0, 3, 4]);
-const KNOWN_RENDERED_TYPES = new Set(['user/message', 'assistant/message']);
+// History renders the two message events plus the standalone tool lifecycle
+// events: a turn that only runs tools would otherwise decode to nothing.
+const KNOWN_RENDERED_TYPES = new Set(['user/message', 'assistant/message', 'tool/call', 'tool/result']);
 const KNOWN_NOT_READ_TYPES = new Map([
   ['session', '会话头（元数据）'],
   ['assistant/chunk', '流式增量已汇总到 assistant/message'],
   ['assistant/attempt', 'LLM 尝试记录（流式 chunk 与失败原因），不携带助手正文'],
   ['agent/inbox/spliced', '上下文拼接元数据'],
   ['step/start', '步骤生命周期'], ['step/end', '步骤生命周期'],
-  ['tool/call', '工具元数据'], ['tool/result', '工具元数据'],
   ['turn/start', 'turn 生命周期'], ['turn/end', 'turn 生命周期'],
   ['request/header', '请求元数据'], ['request/context', '请求上下文'],
   ['sandbox/mode', '执行环境元数据'], ['approval/policy', '审批策略元数据'],
@@ -49,7 +50,12 @@ const KNOWN_NOT_READ_TYPES = new Map([
   ['llm/retry', '模型重试元数据'], ['llm/retry-started', '模型重试元数据'],
   ['approval/asked', '审批生命周期'], ['approval/decided', '审批生命周期'],
 ]);
-const KNOWN_BLOCK_TYPES = new Set(['text', 'reasoning', 'tool-call', 'image']);
+const KNOWN_BLOCK_TYPES = new Map([
+  ['text', '项目会渲染'],
+  ['reasoning', '项目会渲染为 thinking'],
+  ['tool-call', '已知不渲染（工具调用由 tool/call 事件渲染）'],
+  ['image', '用户消息会渲染为 images；assistant/tool 里的图片不渲染'],
+]);
 
 function sessionsRoot() {
   const explicit = process.env.DSH_SESSIONS_ROOT?.trim();
@@ -84,6 +90,8 @@ function increment(map, value) {
 function analyze(text) {
   const types = new Map();
   const blocks = new Map();
+  const userImageBlocks = new Map();
+  const otherImageBlocks = new Map();
   const sourceKinds = new Map();
   const issues = [];
   let parsedLines = 0;
@@ -113,20 +121,23 @@ function analyze(text) {
       const source = data.source && typeof data.source === 'object' ? data.source : null;
       if (typeof source?.kind === 'string') increment(sourceKinds, source.kind);
       else issues.push('user/message 缺 data.source.kind（当前代码会把它渲染为用户输入）');
-      collectBlocks(data.content, blocks);
+      collectBlocks(data.content, blocks, userImageBlocks);
     } else if (type === 'assistant/message') {
       const message = data.message && typeof data.message === 'object' ? data.message : {};
-      collectBlocks(message.content, blocks);
+      collectBlocks(message.content, blocks, otherImageBlocks);
     }
   }
   if (headers === 0) issues.push('未找到 session header（当前文件不是预期 DSH JSONL 格式，或解压失败）');
-  return { types, blocks, sourceKinds, issues, parsedLines, badLines };
+  return { types, blocks, userImageBlocks, otherImageBlocks, sourceKinds, issues, parsedLines, badLines };
 }
 
-function collectBlocks(content, blocks) {
+function collectBlocks(content, blocks, imageSink) {
   if (!Array.isArray(content)) return;
   for (const block of content) {
-    if (block && typeof block === 'object' && typeof block.type === 'string') increment(blocks, block.type);
+    if (block && typeof block === 'object' && typeof block.type === 'string') {
+      increment(blocks, block.type);
+      if (block.type === 'image' && imageSink) increment(imageSink, 'image');
+    }
   }
 }
 
@@ -163,6 +174,12 @@ function printReport(filePath) {
   const data = analyze(decoded.text);
   const unclassifiedTypes = [...data.types.keys()].filter((type) => !KNOWN_RENDERED_TYPES.has(type) && !KNOWN_NOT_READ_TYPES.has(type));
   const unclassifiedBlocks = [...data.blocks.keys()].filter((type) => !KNOWN_BLOCK_TYPES.has(type));
+  const droppedAttachmentBlocks = [];
+  if (data.blocks.has('resource_link')) droppedAttachmentBlocks.push('resource_link');
+  if (data.otherImageBlocks.has('image')) droppedAttachmentBlocks.push('assistant image');
+  if (droppedAttachmentBlocks.length > 0) {
+    data.issues.push(`历史读取会丢弃 ${droppedAttachmentBlocks.join(', ')} block（extractText 只拼 text；用户消息图片已适配）`);
+  }
   const compatible = decoded.badFrames === 0 && data.badLines === 0 && data.issues.length === 0
     && unclassifiedTypes.length === 0 && unclassifiedBlocks.length === 0;
 
@@ -182,8 +199,11 @@ function printReport(filePath) {
   console.log('\n[消息内容块]');
   if (data.blocks.size === 0) console.log('  无 user/message 或 assistant/message content block');
   for (const [type, count] of [...data.blocks.entries()].sort((a, b) => b[1] - a[1])) {
-    const tag = type === 'text' ? '项目会渲染' : KNOWN_BLOCK_TYPES.has(type) ? '已知但当前不渲染' : '需评估';
+    const tag = KNOWN_BLOCK_TYPES.get(type) ?? '需评估';
     console.log(`  ${String(count).padStart(5)}  ${type} — ${tag}`);
+  }
+  if (data.userImageBlocks.size > 0) {
+    console.log(`  ✅ 用户消息图片 ${[...data.userImageBlocks.values()].reduce((sum, count) => sum + count, 0)} 个（挂到 images，可渲染）`);
   }
 
   if (data.sourceKinds.size > 0) {

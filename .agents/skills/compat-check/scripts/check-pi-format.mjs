@@ -90,6 +90,16 @@ const KNOWN_MESSAGE_ROLES = new Map([
   ['custom', 'display 文本（历史主路径通常不出现）'],
   ['compactionSummary', 'normalizePiAgentMessage 内部角色（summary）'],
   ['branchSummary', 'normalizePiAgentMessage 内部角色（summary）'],
+  ['system', '系统提示（content 通常为空；解析器忽略，非聊天消息）'],
+]);
+
+/**
+ * Pi v2 的历史 role。当前 normalizePiAgentMessage 只认 v3 的 `custom`，
+ * 真出现 v2 `hookMessage` 时会落入 assistant 兜底 —— 这是真实兼容缺口，
+ * 不是「未知新 role」，所以单独标注。
+ */
+const KNOWN_LEGACY_ROLES = new Map([
+  ['hookMessage', 'v2 历史 role；当前解析器未适配，会落入 assistant 兜底'],
 ]);
 
 /**
@@ -113,10 +123,12 @@ async function analyzeSession(filePath) {
   const blockTypes = new Map();
   const badLines = { total: 0, skipped: 0 };
   const headerIssues = [];
+  const headerNotes = [];
   const compactionIssues = [];
   const messageIssues = [];
 
   let header = null;
+  let headerVersion;
   // 非 header 的 entry（供 parentId 树回溯检查），按文件顺序保留。
   const entries = [];
 
@@ -150,8 +162,9 @@ async function analyzeSession(filePath) {
         headerIssues.push('header 缺 cwd —— project_path 丢失，解析定位走 UUID 递归兜底');
       }
       const version = typeof entry.version === 'number' ? entry.version : undefined;
+      headerVersion = version;
       if (version !== undefined && version < 3) {
-        headerIssues.push(`header version=${version}：${version === 1 ? 'v1 线性旧格式（无 parentId 树，回溯不适用，属历史格式）' : 'v2 树结构但 role 用 hookMessage（v3 才改名 custom）'} —— 确认读取逻辑兼容`);
+        headerNotes.push(`header version=${version}：${version === 1 ? 'v1 线性旧格式（无 parentId 树，回溯不适用，属历史格式）' : 'v2 树结构但 role 用 hookMessage（v3 才改名 custom）'} —— 历史格式，按 ℹ️ 处理`);
       } else if (version !== undefined && version > 3) {
         headerIssues.push(`header version=${version}（基线为 3 的未来值）—— 确认读取逻辑是否仍兼容`);
       }
@@ -168,10 +181,26 @@ async function analyzeSession(filePath) {
       }
       const role = message.role;
       if (role) roleCounts.set(role, (roleCounts.get(role) ?? 0) + 1);
-      if (!KNOWN_MESSAGE_ROLES.has(role) && !KNOWN_BUILTIN_UNSUPPORTED_ROLES.has(role)) {
+      if (KNOWN_LEGACY_ROLES.has(role)) {
+        messageIssues.push(`旧格式 role「${role}」（id=${entry.id ?? '?'}）—— ${KNOWN_LEGACY_ROLES.get(role)}`);
+      } else if (!KNOWN_MESSAGE_ROLES.has(role) && !KNOWN_BUILTIN_UNSUPPORTED_ROLES.has(role)) {
         messageIssues.push(`未知 message.role「${role}」（id=${entry.id ?? '?'}）—— 会落入 assistant 分支兜底，可能误渲染`);
       }
       const content = message.content;
+      if (role === 'system') {
+        // Pi 1.9 writes the system prompt as role=system with an empty
+        // content plus `sections`. The parser ignores it today, but a future
+        // non-empty content would fall through to the assistant branch and
+        // show the prompt as a reply.
+        const systemHasContent = typeof content === 'string'
+          ? content.trim().length > 0
+          : Array.isArray(content) && content.some(
+            (block) => block?.type === 'text' && typeof block.text === 'string' && block.text.trim(),
+          );
+        if (systemHasContent) {
+          messageIssues.push(`system role 带非空 content（id=${entry.id ?? '?'}）—— 会落入 assistant 分支被当成回复渲染`);
+        }
+      }
       if (Array.isArray(content)) {
         for (const block of content) {
           if (block && typeof block.type === 'string') {
@@ -193,9 +222,11 @@ async function analyzeSession(filePath) {
     }
   }
 
-  const tree = checkTree(entries);
+  const tree = headerVersion === 1
+    ? { issues: [], visited: entries.length, total: entries.length, orphan: 0, skipped: true }
+    : checkTree(entries);
   return {
-    typeCounts, roleCounts, blockTypes, badLines, headerIssues,
+    typeCounts, roleCounts, blockTypes, badLines, headerIssues, headerNotes,
     compactionIssues, messageIssues, tree, header,
   };
 }
@@ -293,7 +324,7 @@ function filenameId(filePath) {
 
 function printReport(filePath, data) {
   const {
-    typeCounts, roleCounts, blockTypes, badLines, headerIssues,
+    typeCounts, roleCounts, blockTypes, badLines, headerIssues, headerNotes,
     compactionIssues, messageIssues, tree, header,
   } = data;
   const root = sessionRoot();
@@ -348,9 +379,11 @@ function printReport(filePath, data) {
   for (const [role, n] of [...roleCounts.entries()].sort((a, b) => b[1] - a[1])) {
     const tag = KNOWN_MESSAGE_ROLES.has(role)
       ? `项目已适配(${KNOWN_MESSAGE_ROLES.get(role)})`
-      : KNOWN_BUILTIN_UNSUPPORTED_ROLES.has(role)
-        ? `官方存在但未渲染(${KNOWN_BUILTIN_UNSUPPORTED_ROLES.get(role)})`
-        : '需评估';
+      : KNOWN_LEGACY_ROLES.has(role)
+        ? `旧格式未适配(${KNOWN_LEGACY_ROLES.get(role)})`
+        : KNOWN_BUILTIN_UNSUPPORTED_ROLES.has(role)
+          ? `官方存在但未渲染(${KNOWN_BUILTIN_UNSUPPORTED_ROLES.get(role)})`
+          : '需评估';
     console.log(`  ${String(n).padStart(5)}  ${role}  — ${tag}`);
   }
 
@@ -364,7 +397,9 @@ function printReport(filePath, data) {
   }
 
   console.log('\n[树形 parentId 回溯]');
-  if (tree.total === 0) {
+  if (tree.skipped) {
+    console.log('  ℹ️ header version=1 线性旧格式，无 parentId 树，跳过回溯检查');
+  } else if (tree.total === 0) {
     console.log('  无 message/compaction 等 entry（仅 header），无可回溯内容');
   } else {
     console.log(`  最后一条 entry 沿 parentId 回溯到 ${tree.visited}/${tree.total} 条 entry（visited 即 active path 长度）`);
@@ -384,6 +419,7 @@ function printReport(filePath, data) {
     .sort((a, b) => b[1] - a[1]);
 
   const allIssues = [...headerIssues, ...tree.issues, ...compactionIssues, ...messageIssues];
+  for (const note of headerNotes) console.log(`  ℹ️ ${note}`);
   if (unclassifiedTypes.length === 0 && unclassifiedBlocks.length === 0 && allIssues.length === 0) {
     console.log('  ✅ 本会话结构与项目读取基线完全匹配');
   }
@@ -402,7 +438,8 @@ function printReport(filePath, data) {
 
   console.log('\n[下一步]');
   console.log('  1. 顶层 type 若出现 🆕：确认它是否被 readTranscript / normalizePiAgentMessage 处理。');
-  console.log('  2. message.role 出现 user/assistant/toolResult/custom 之外：确认是否会被 assistant 分支兜底误渲染。');
+  console.log('  2. message.role 出现 user/assistant/toolResult/custom/system 之外：确认是否会被 assistant 分支兜底误渲染；system 带非空 content 也会被误渲染。');
+  console.log('     v2 的 hookMessage 属已知旧格式，但当前解析器未适配。');
   console.log('  3. content block 出现 text/thinking/toolCall/image 之外需评估是否要渲染。');
   console.log('  4. 树形 parentId 回溯 ⚠️：断链 / 缺 id 会让 readTranscript 静默丢失更早的消息（Pi 最关键信号）。');
   console.log('  5. header 字段 ⚠️：id/cwd/version 变了会影响同步器索引与 fetchHistory 定位。');

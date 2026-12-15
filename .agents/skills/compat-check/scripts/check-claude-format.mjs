@@ -96,6 +96,8 @@ const KNOWN_FRONTEND_RENDERED_PREFIXES = [
 async function analyzeSession(filePath) {
   const typeCounts = new Map();
   const blockTypes = new Map();
+  const imageShapes = new Map();
+  const imageIssues = [];
   const unknownPrefixHits = [];
   const messageRoles = new Map();
   let totalLines = 0;
@@ -127,6 +129,22 @@ async function analyzeSession(filePath) {
       for (const block of content) {
         if (block && typeof block.type === 'string') {
           blockTypes.set(block.type, (blockTypes.get(block.type) ?? 0) + 1);
+          if (block.type === 'image') {
+            // normalizeMessage only restores images from user rows whose
+            // source is inline base64. Checking the block type alone would
+            // report a URL/file-backed image as compatible while the parser
+            // silently drops it.
+            const imageRole = role ?? type;
+            const sourceType = typeof block.source?.type === 'string' ? block.source.type : '(missing)';
+            const hasData = typeof block.source?.data === 'string' && block.source.data.length > 0;
+            const shape = `${imageRole} · source.type=${sourceType} · source.data=${hasData ? '有' : '无'}`;
+            imageShapes.set(shape, (imageShapes.get(shape) ?? 0) + 1);
+            if (sourceType !== 'base64' || !hasData) {
+              imageIssues.push(`${shape} —— 解析器只认 base64 且 source.data 为字符串，图片会被静默丢弃`);
+            } else if (imageRole !== 'user') {
+              imageIssues.push(`${shape} —— normalizeMessage 只在 user 分支收集图片，这里不会渲染`);
+            }
+          }
         }
       }
     }
@@ -148,7 +166,7 @@ async function analyzeSession(filePath) {
     }
   }
 
-  return { typeCounts, blockTypes, messageRoles, unknownPrefixHits, totalLines };
+  return { typeCounts, blockTypes, imageShapes, imageIssues, messageRoles, unknownPrefixHits, totalLines };
 }
 
 function findSessionFiles(limit) {
@@ -173,7 +191,7 @@ function findSessionFiles(limit) {
 }
 
 function printReport(filePath, data) {
-  const { typeCounts, blockTypes, messageRoles, unknownPrefixHits, totalLines } = data;
+  const { typeCounts, blockTypes, imageShapes, imageIssues, messageRoles, unknownPrefixHits, totalLines } = data;
   const rel = path.relative(PROJECTS_ROOT, filePath);
 
   console.log('\n=== Claude Code 会话格式兼容性检查 ===\n');
@@ -199,6 +217,18 @@ function printReport(filePath, data) {
   for (const [block, n] of [...blockTypes.entries()].sort((a, b) => b[1] - a[1])) {
     const tag = KNOWN_BLOCK_TYPES.has(block) ? '项目已适配' : '需评估';
     console.log(`  ${String(n).padStart(5)}  ${block}  — ${tag}`);
+  }
+
+  if (imageShapes.size > 0) {
+    console.log('\n[图片 block 形状]');
+    for (const [shape, n] of [...imageShapes.entries()].sort((a, b) => b[1] - a[1])) {
+      console.log(`  ${String(n).padStart(5)}  ${shape}`);
+    }
+    if (imageIssues.length === 0) {
+      console.log('  ✅ 均为 user 行 base64 + source.data，解析器可还原');
+    } else {
+      for (const issue of imageIssues.slice(0, 8)) console.log(`  ⚠️ ${issue}`);
+    }
   }
 
   console.log('\n[关键格式点]');
@@ -234,7 +264,8 @@ function printReport(filePath, data) {
     .filter(([block]) => !KNOWN_BLOCK_TYPES.has(block))
     .sort((a, b) => b[1] - a[1]);
 
-  if (unclassifiedTypes.length === 0 && unclassifiedBlocks.length === 0 && unknownPrefixHits.length === 0) {
+  if (unclassifiedTypes.length === 0 && unclassifiedBlocks.length === 0
+    && unknownPrefixHits.length === 0 && imageIssues.length === 0) {
     console.log('  ✅ 本会话结构与项目读取基线完全匹配');
   }
   if (unclassifiedTypes.length > 0) {
@@ -245,11 +276,15 @@ function printReport(filePath, data) {
     console.log('  🆕 项目未识别的新 content block 类型:');
     for (const [block, n] of unclassifiedBlocks) console.log(`    🆕 ${String(n).padStart(5)}  ${block}`);
   }
+  if (imageIssues.length > 0) {
+    console.log('  ⚠️ 图片 block 形状与解析器读取路径不一致（见上方 [图片 block 形状]）');
+  }
 
   console.log('\n[下一步]');
   console.log('  1. 顶层 type 若出现 🆕 需评估：确认它是否有 message.role / content。');
   console.log('  2. 有 message.role 的消息类 type 需要 normalizeMessage 加分支；无 role 的元数据类加入 KNOWN_NOT_READ。');
-  console.log('  3. content block 出现新类型（text/tool_use/tool_result/thinking/image 之外）需评估是否要渲染。');
+  console.log('  3. content block 出现新类型（text/tool_use/tool_result/thinking/image 之外）需评估是否要渲染；');
+  console.log('     image 还要核对 source.type=base64 且 source.data 为字符串，否则解析器会丢图。');
   console.log('  4. 完整基线见 SKILL.md「格式基线」章节。\n');
 }
 
