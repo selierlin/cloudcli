@@ -204,10 +204,14 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 // Empty CORS_ORIGINS means same-origin only: the web UI and the Capacitor shell
 // both load the server origin directly, so they never need CORS. Set it only
 // when a separate origin (another port, another proxy host) has to call the API.
+// Exception: the mobile server picker (origin capacitor://localhost) probes
+// each saved server's /health cross-origin, so /health adds that origin below.
 const corsOrigins = (process.env.CORS_ORIGINS ?? '')
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean);
+
+const healthCorsOrigins = new Set(['capacitor://localhost', ...corsOrigins]);
 
 app.use(cors({
     exposedHeaders: ['X-Refreshed-Token', 'X-Auth-Error'],
@@ -239,8 +243,12 @@ function createBodyParsers(limit: string) {
 const parseAuthenticatedBody = createBodyParsers('50mb');
 const parsePublicBody = createBodyParsers('1mb');
 
-// Public health check endpoint (no authentication required)
-app.get('/health', (req, res) => {
+// Public health check endpoint (no authentication required).
+// Cross-origin reads are allowed for the mobile picker's reachability/latency
+// probe (and any configured CORS_ORIGINS); the endpoint carries no credentials.
+app.get('/health', cors({
+    origin: (origin, callback) => callback(null, !origin || healthCorsOrigins.has(origin)),
+}), (req, res) => {
     res.json({
         status: 'ok',
         timestamp: new Date().toISOString(),
