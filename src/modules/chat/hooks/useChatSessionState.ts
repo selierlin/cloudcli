@@ -1741,6 +1741,17 @@ export function useChatSessionState({
       previousTop !== null
       && container.scrollTop < previousTop - SCROLL_UP_EPSILON_PX
       && !landedOnOurOwnWrite
+      // A browser clamp after the transcript shrinks (lazy rows settling from
+      // estimated heights, a collapsed run) drops `scrollTop` from where our
+      // write left it to the new maximum. The viewport is still on the tail, but
+      // the fall can be tens of pixels, so the absolute match above misses it
+      // and the open of a session latched the reader out of following before
+      // the top chrome had even appeared.
+      && !(
+        !touchActiveRef.current
+        && container.scrollTop
+          >= container.scrollHeight - container.clientHeight - SCROLL_UP_EPSILON_PX
+      )
     );
     // A downward move is how the reader gives the viewport back. It has to be
     // observed directly: the follow stops writing the moment the latch is set,
@@ -2116,6 +2127,7 @@ export function useChatSessionState({
       }
       writeTranscriptScroll(container, { source: 'initialScroll', target: container.scrollHeight });
       noteScrollWrite('initialScroll', container);
+      programmaticScrollTopRef.current = container.scrollTop;
       if (container.scrollHeight === lastHeight) {
         stableCount++;
       } else {

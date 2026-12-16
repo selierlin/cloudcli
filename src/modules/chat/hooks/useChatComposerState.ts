@@ -756,8 +756,49 @@ export function useChatComposerState({
   }, []);
 
   const resizeTextarea = useCallback((target: HTMLTextAreaElement) => {
-    target.style.height = 'auto';
-    const nextHeight = Math.max(22, target.scrollHeight);
+    // Measure off-layout. Resetting the live textarea to `auto` first collapses
+    // it to its default row count for one layout pass; the transcript pane
+    // behind it grows, the browser clamps its `scrollTop`, and the clamp is read
+    // as the reader scrolling up — typing in a tall composer then lost the tail.
+    const targetWidth = target.getBoundingClientRect().width;
+    let nextHeight: number;
+    if (targetWidth <= 0) {
+      // The chat column is hidden (the editor is expanded), so there is no box
+      // to mirror: a zero-width mirror wraps every character onto its own line
+      // and reports a huge height. Fall back to the old measurement.
+      target.style.height = 'auto';
+      nextHeight = Math.max(22, target.scrollHeight);
+    } else {
+      const mirror = target.cloneNode(false) as HTMLTextAreaElement;
+      const computed = window.getComputedStyle(target);
+      mirror.value = target.value;
+      mirror.setAttribute('aria-hidden', 'true');
+      mirror.tabIndex = -1;
+      mirror.style.position = 'fixed';
+      mirror.style.visibility = 'hidden';
+      mirror.style.pointerEvents = 'none';
+      mirror.style.top = '0';
+      mirror.style.left = '0';
+      mirror.style.width = `${targetWidth}px`;
+      mirror.style.height = 'auto';
+      mirror.style.minHeight = '0';
+      mirror.style.maxHeight = 'none';
+      mirror.style.overflowY = 'hidden';
+      mirror.style.boxSizing = computed.boxSizing;
+      mirror.style.fontFamily = computed.fontFamily;
+      mirror.style.fontSize = computed.fontSize;
+      mirror.style.fontWeight = computed.fontWeight;
+      mirror.style.fontStyle = computed.fontStyle;
+      mirror.style.lineHeight = computed.lineHeight;
+      mirror.style.letterSpacing = computed.letterSpacing;
+      mirror.style.whiteSpace = computed.whiteSpace;
+      mirror.style.overflowWrap = computed.overflowWrap;
+      mirror.style.wordBreak = computed.wordBreak;
+      mirror.style.padding = computed.padding;
+      document.body.appendChild(mirror);
+      nextHeight = Math.max(22, mirror.scrollHeight);
+      mirror.remove();
+    }
     target.style.height = `${nextHeight}px`;
 
     let lineHeight = textareaLineHeightRef.current;

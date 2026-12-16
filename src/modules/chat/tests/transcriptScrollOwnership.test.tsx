@@ -2450,6 +2450,44 @@ describe('scroll ownership while the answer is streaming', () => {
     );
   });
 
+  it('keeps following when a shrinking transcript clamps the viewport to the tail', async () => {
+    const { container, result } = await renderAtBottom();
+
+    // The follow write put the viewport at the real bottom of 5200px of content.
+    container.element.scrollTop = 4700;
+    await act(async () => {
+      container.element.dispatchEvent(new Event('scroll'));
+    });
+
+    // Lazy rows settle from estimated to real heights and the transcript
+    // shrinks 24px. The browser clamps `scrollTop` down to the new maximum, so
+    // the drop is not a pull: the viewport is still exactly on the tail.
+    container.setScrollHeight(5176);
+    container.element.scrollTop = 4676;
+    await act(async () => {
+      container.element.dispatchEvent(new Event('scroll'));
+    });
+
+    assert.equal(
+      result.current.isUserScrolledUp,
+      false,
+      'a clamp to the tail after content shrinks is not the reader taking over',
+    );
+
+    // The top chrome then appears (57px) and the transcript must still be
+    // followed; before the fix the clamp latched the session out of following
+    // and left the last line clipped by the bottom edge.
+    act(() => {
+      container.setScrollHeight(5233);
+      result.current.followTranscriptLayout();
+    });
+    assert.equal(
+      container.writes.at(-1),
+      5233,
+      'the next layout growth must still be followed',
+    );
+  });
+
   it('stands down while the reader pulls, so the pull survives to be measured', async () => {
     const { container, result } = await renderAtBottom();
     container.setScrollHeight(6000);
