@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { Archive, Edit2, GitBranch, Pin, PinOff, Sparkles, Trash2 } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
@@ -5,6 +6,7 @@ import type { ActionMenuItem } from '@/shared/ui';
 import type { LLMProvider } from '@/shared/types';
 import { useSessionForkingProviders } from '@/shared/hooks/useProviderCapabilities';
 import { useProviderSessionIdCopy } from '@/modules/sidebar/hooks/useProviderSessionIdCopy';
+import { useTranscriptPathCopy } from '@/modules/sidebar/hooks/useTranscriptPathCopy';
 import { useRegenerateSessionTitle } from '@/modules/sidebar/hooks/useRegenerateSessionTitle';
 import { PROVIDER_LABELS } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import { buildSessionOwnershipMenuItems } from '@/modules/sidebar/utils/sessionOwnershipMenuItems';
@@ -94,8 +96,28 @@ export function useSessionOptionActions({
   t,
 }: SessionOptionInput) {
   const providerLabel = PROVIDER_LABELS[provider];
-  const { copyState, copyLabel, setOptionsOpen, handleCopyAction, isCopyPending, CopyStateIcon } =
-    useProviderSessionIdCopy(sessionId, providerLabel, t);
+  const {
+    copyState,
+    copyLabel,
+    setOptionsOpen: setProviderIdOptionsOpen,
+    handleCopyAction,
+    isCopyPending,
+    CopyStateIcon,
+  } = useProviderSessionIdCopy(sessionId, providerLabel, t);
+  const {
+    copyState: filePathCopyState,
+    copyLabel: filePathCopyLabel,
+    setOptionsOpen: setTranscriptPathOptionsOpen,
+    handleCopyAction: handleCopyFilePathAction,
+    isCopyPending: isFilePathCopyPending,
+    CopyStateIcon: FilePathCopyStateIcon,
+  } = useTranscriptPathCopy(sessionId, providerLabel, t);
+  // Both copy actions load lazily when the menu opens; keep one stable callback
+  // so ActionMenu does not rebuild its document listeners on every render.
+  const setOptionsOpen = useCallback((open: boolean) => {
+    setProviderIdOptionsOpen(open);
+    setTranscriptPathOptionsOpen(open);
+  }, [setProviderIdOptionsOpen, setTranscriptPathOptionsOpen]);
   const { isRegenerating, regenerate } = useRegenerateSessionTitle(sessionId, t);
 
   // Read from the backend capability matrix rather than branching on the
@@ -138,6 +160,16 @@ export function useSessionOptionActions({
       closeOnSelect: false,
       onSelect: handleCopyAction,
     },
+    {
+      key: 'copy-file-path',
+      label: filePathCopyLabel,
+      description: filePathCopyState === 'error' ? t('sessions.clickToTryAgain') : undefined,
+      sheetDescription: filePathCopyState === 'error' ? t('sessions.tapToTryAgain') : undefined,
+      icon: FilePathCopyStateIcon,
+      loading: isFilePathCopyPending,
+      closeOnSelect: false,
+      onSelect: handleCopyFilePathAction,
+    },
     ...(canFork && onFork ? [{
       key: 'fork',
       label: t('sessions.forkSession'),
@@ -172,8 +204,9 @@ export function useSessionOptionActions({
     actions,
     providerLabel,
     copyState,
+    filePathCopyState,
     canRename,
-    /** Pushes the lazy copy-id fetch and its reset, bound to the menu/sheet open state. */
+    /** Pushes the lazy copy fetches and their resets, bound to the menu/sheet open state. */
     setOptionsOpen,
   };
 }

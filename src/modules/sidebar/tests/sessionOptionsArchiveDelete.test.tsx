@@ -13,6 +13,10 @@ vi.mock('@/shared/api', () => ({
       ok: true,
       json: async () => ({ data: { sessionId: 'native-session-1' } }),
     }),
+    sessionTranscriptPath: async () => ({
+      ok: true,
+      json: async () => ({ data: { transcriptPath: '/tmp/transcripts/session-1.jsonl' } }),
+    }),
     providers: {
       capabilities: async () => ({
         json: async () => ({ success: true, data: { providers: [] } }),
@@ -84,4 +88,24 @@ test('a running session offers neither archive nor delete', async () => {
 
   assert.equal(screen.queryByRole('menuitem', { name: 'sessions.archiveSession' }), null);
   assert.equal(screen.queryByRole('menuitem', { name: 'sessions.deleteSession' }), null);
+});
+
+test('the desktop menu offers copying the session file path', async () => {
+  const writeText = vi.fn(async () => undefined);
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  });
+
+  try {
+    render(<SessionOptions {...optionsProps()} />);
+    await openMenu();
+    const copyPath = screen.getByRole('menuitem', { name: 'sessions.copySessionFilePath' });
+    await act(async () => {
+      fireEvent.click(copyPath);
+    });
+    assert.deepEqual(writeText.mock.calls, [['/tmp/transcripts/session-1.jsonl']]);
+  } finally {
+    Reflect.deleteProperty(navigator, 'clipboard');
+  }
 });

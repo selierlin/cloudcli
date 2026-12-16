@@ -19,6 +19,10 @@ vi.mock('@/shared/api', () => ({
       ok: true,
       json: async () => ({ data: { sessionId: 'native-session-1' } }),
     }),
+    sessionTranscriptPath: async () => ({
+      ok: true,
+      json: async () => ({ data: { transcriptPath: '/tmp/transcripts/session-1.jsonl' } }),
+    }),
     providers: {
       capabilities: async () => ({
         json: async () => ({

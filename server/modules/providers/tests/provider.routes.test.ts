@@ -81,6 +81,35 @@ test('session creation route names a CloudCLI session from the initial message',
   });
 });
 
+test('session transcript path route returns the indexed path or null', async () => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    sessionsDb.createSession(
+      'transcript-path-session',
+      'claude',
+      workspacePath,
+      'Transcript path session',
+      undefined,
+      undefined,
+      '/tmp/transcripts/transcript-path-session.jsonl',
+    );
+    sessionsDb.createAppSession('transcript-less-session', 'opencode', workspacePath, 'Transcript-less');
+
+    const indexedResponse = await fetch(
+      `${baseUrl}/api/providers/sessions/transcript-path-session/transcript-path`,
+    );
+    const indexedPayload = await indexedResponse.json() as { data: { transcriptPath: string | null } };
+    assert.equal(indexedResponse.status, 200);
+    assert.equal(indexedPayload.data.transcriptPath, '/tmp/transcripts/transcript-path-session.jsonl');
+
+    const unavailableResponse = await fetch(
+      `${baseUrl}/api/providers/sessions/transcript-less-session/transcript-path`,
+    );
+    const unavailablePayload = await unavailableResponse.json() as { data: { transcriptPath: string | null } };
+    assert.equal(unavailableResponse.status, 200);
+    assert.equal(unavailablePayload.data.transcriptPath, null);
+  });
+});
+
 test('available providers route returns only installed harnesses', async () => {
   const listProviders = mock.method(providerRegistry, 'listProviders', () => [
     {

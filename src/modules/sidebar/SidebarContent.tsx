@@ -9,6 +9,7 @@ import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationProj
 import { getAllSessions, PROVIDER_LABELS } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import { buildSessionOwnershipMenuItems } from '@/modules/sidebar/utils/sessionOwnershipMenuItems';
 import { useCopyProviderSessionId } from '@/modules/sidebar/hooks/useCopyProviderSessionId';
+import { useTranscriptPathCopy } from '@/modules/sidebar/hooks/useTranscriptPathCopy';
 import { ScheduledTaskSidebarPanel } from '@/modules/scheduled-tasks';
 import { useSessionParentPicker } from '@/modules/sidebar/context/SessionParentPickerContext';
 import SidebarBatchSessionActions from '@/modules/sidebar/SidebarBatchSessionActions';
@@ -95,6 +96,13 @@ function ConversationTitleResultRow({
     handleCopyAction,
     onOptionsOpen,
   } = useCopyProviderSessionId({ sessionId: session.sessionId, providerLabel, t });
+  const {
+    copyLabel: filePathCopyLabel,
+    isCopyPending: isFilePathCopyPending,
+    CopyStateIcon: FilePathCopyStateIcon,
+    handleCopyAction: handleCopyFilePathAction,
+    setOptionsOpen: setFilePathOptionsOpen,
+  } = useTranscriptPathCopy(session.sessionId, providerLabel, t);
 
   // Ownership controls come from the sidebar's picker provider, exactly as the
   // project and conversations rows use them. A search hit is a temporary view of
@@ -126,18 +134,24 @@ function ConversationTitleResultRow({
     setIsMobileOptionsOpen(false);
   };
 
-  const cancelRename = () => {
+  const cancelRename = useCallback(() => {
     setIsEditing(false);
     setEditingName('');
-  };
+  }, []);
 
-  const setMobileOpen = (open: boolean) => {
+  const setMobileOpen = useCallback((open: boolean) => {
     setIsMobileOptionsOpen(open);
     onOptionsOpen(open);
+    setFilePathOptionsOpen(open);
     if (!open && isEditing) {
       cancelRename();
     }
-  };
+  }, [cancelRename, isEditing, onOptionsOpen, setFilePathOptionsOpen]);
+
+  const handleMenuOpenChange = useCallback((open: boolean) => {
+    onOptionsOpen(open);
+    setFilePathOptionsOpen(open);
+  }, [onOptionsOpen, setFilePathOptionsOpen]);
 
   const menuItems = session.isArchived
     ? [
@@ -148,6 +162,14 @@ function ConversationTitleResultRow({
           loading: isCopyPending,
           closeOnSelect: false,
           onSelect: handleCopyAction,
+        },
+        {
+          key: 'copy-file-path',
+          label: filePathCopyLabel,
+          icon: FilePathCopyStateIcon,
+          loading: isFilePathCopyPending,
+          closeOnSelect: false,
+          onSelect: handleCopyFilePathAction,
         },
         {
           key: 'restore',
@@ -190,6 +212,14 @@ function ConversationTitleResultRow({
           loading: isCopyPending,
           closeOnSelect: false,
           onSelect: handleCopyAction,
+        },
+        {
+          key: 'copy-file-path',
+          label: filePathCopyLabel,
+          icon: FilePathCopyStateIcon,
+          loading: isFilePathCopyPending,
+          closeOnSelect: false,
+          onSelect: handleCopyFilePathAction,
         },
         ...buildSessionOwnershipMenuItems({
           parentSessionId,
@@ -379,6 +409,20 @@ function ConversationTitleResultRow({
                   <span className="text-sm font-medium">{copyLabel}</span>
                 </button>
 
+                <button
+                  type="button"
+                  onClick={handleCopyFilePathAction}
+                  disabled={isFilePathCopyPending}
+                  className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-muted/35 px-4 py-3 text-left text-foreground transition-colors active:bg-muted"
+                >
+                  {isFilePathCopyPending ? (
+                    <Loader2 className="h-5 w-5 flex-shrink-0 animate-spin" />
+                  ) : (
+                    <FilePathCopyStateIcon className="h-5 w-5 flex-shrink-0" />
+                  )}
+                  <span className="text-sm font-medium">{filePathCopyLabel}</span>
+                </button>
+
                 {session.isArchived && onRestore && (
                   <button
                     type="button"
@@ -527,7 +571,7 @@ function ConversationTitleResultRow({
               portal
               variant="ghost"
               size="icon"
-              onOpenChange={onOptionsOpen}
+              onOpenChange={handleMenuOpenChange}
               triggerClassName="h-7 w-7 text-muted-foreground opacity-70 hover:bg-muted hover:opacity-100"
               menuClassName="w-[260px] rounded-xl p-1.5 shadow-xl"
               header={(
@@ -578,7 +622,23 @@ function ConversationContentResultRow({
     handleCopyAction,
     onOptionsOpen,
   } = useCopyProviderSessionId({ sessionId: session.sessionId, providerLabel, t });
+  const {
+    copyLabel: filePathCopyLabel,
+    isCopyPending: isFilePathCopyPending,
+    CopyStateIcon: FilePathCopyStateIcon,
+    handleCopyAction: handleCopyFilePathAction,
+    setOptionsOpen: setFilePathOptionsOpen,
+  } = useTranscriptPathCopy(session.sessionId, providerLabel, t);
   const [isMobileOptionsOpen, setIsMobileOptionsOpen] = useState(false);
+  const setMobileOptionsOpen = useCallback((open: boolean) => {
+    setIsMobileOptionsOpen(open);
+    onOptionsOpen(open);
+    setFilePathOptionsOpen(open);
+  }, [onOptionsOpen, setFilePathOptionsOpen]);
+  const handleMenuOpenChange = useCallback((open: boolean) => {
+    onOptionsOpen(open);
+    setFilePathOptionsOpen(open);
+  }, [onOptionsOpen, setFilePathOptionsOpen]);
 
   const menuItems = session.isArchived
     ? [
@@ -589,6 +649,14 @@ function ConversationContentResultRow({
           loading: isCopyPending,
           closeOnSelect: false,
           onSelect: handleCopyAction,
+        },
+        {
+          key: 'copy-file-path',
+          label: filePathCopyLabel,
+          icon: FilePathCopyStateIcon,
+          loading: isFilePathCopyPending,
+          closeOnSelect: false,
+          onSelect: handleCopyFilePathAction,
         },
         ...(onRestore
           ? [{
@@ -617,6 +685,14 @@ function ConversationContentResultRow({
           loading: isCopyPending,
           closeOnSelect: false,
           onSelect: handleCopyAction,
+        },
+        {
+          key: 'copy-file-path',
+          label: filePathCopyLabel,
+          icon: FilePathCopyStateIcon,
+          loading: isFilePathCopyPending,
+          closeOnSelect: false,
+          onSelect: handleCopyFilePathAction,
         },
         ...(onArchiveSession
           ? [{
@@ -688,13 +764,13 @@ function ConversationContentResultRow({
             type="button"
             aria-label={t('sessions.sessionOptionsFor', { name: session.sessionSummary })}
             className="ml-1 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted active:scale-95"
-            onClick={() => setIsMobileOptionsOpen(true)}
+            onClick={() => setMobileOptionsOpen(true)}
           >
             <MoreHorizontal className="h-4 w-4" />
           </button>
         </div>
 
-        <Dialog open={isMobileOptionsOpen} onOpenChange={setIsMobileOptionsOpen}>
+        <Dialog open={isMobileOptionsOpen} onOpenChange={setMobileOptionsOpen}>
           <DialogContent
             aria-describedby="mobile-search-content-options-description"
             wrapperClassName="md:hidden"
@@ -732,6 +808,20 @@ function ConversationContentResultRow({
                   <CopyStateIcon className="h-5 w-5 flex-shrink-0" />
                 )}
                 <span className="text-sm font-medium">{copyLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCopyFilePathAction}
+                disabled={isFilePathCopyPending}
+                className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-muted/35 px-4 py-3 text-left text-foreground transition-colors active:bg-muted"
+              >
+                {isFilePathCopyPending ? (
+                  <Loader2 className="h-5 w-5 flex-shrink-0 animate-spin" />
+                ) : (
+                  <FilePathCopyStateIcon className="h-5 w-5 flex-shrink-0" />
+                )}
+                <span className="text-sm font-medium">{filePathCopyLabel}</span>
               </button>
 
               {session.isArchived && onRestore && (
@@ -810,7 +900,7 @@ function ConversationContentResultRow({
             portal
             variant="ghost"
             size="icon"
-            onOpenChange={onOptionsOpen}
+            onOpenChange={handleMenuOpenChange}
             triggerClassName="h-7 w-7 text-muted-foreground opacity-70 hover:bg-muted hover:opacity-100"
             menuClassName="w-[260px] rounded-xl p-1.5 shadow-xl"
             header={(

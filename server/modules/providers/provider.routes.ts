@@ -1468,6 +1468,15 @@ router.get(
 );
 
 router.get(
+  '/sessions/:sessionId/transcript-path',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const transcriptPath = await sessionsService.getSessionTranscriptPath(sessionId);
+    res.json(createApiSuccessResponse({ transcriptPath }));
+  }),
+);
+
+router.get(
   '/sessions/:sessionId/token-usage',
   asyncHandler(async (req: Request, res: Response) => {
     const sessionId = parseSessionId(req.params.sessionId);

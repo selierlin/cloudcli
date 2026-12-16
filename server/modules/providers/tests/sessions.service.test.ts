@@ -104,6 +104,65 @@ test('provider session id reports a missing app session', { concurrency: false }
   });
 });
 
+test('session transcript path uses the indexed jsonl path', { concurrency: false }, async () => {
+  await withIsolatedDatabase(async () => {
+    const transcriptPath = '/tmp/transcripts/indexed-session.jsonl';
+    sessionsDb.createSession(
+      'indexed-session',
+      'claude',
+      '/tmp/transcript-path-project',
+      'Indexed session',
+      undefined,
+      undefined,
+      transcriptPath,
+    );
+
+    assert.equal(await sessionsService.getSessionTranscriptPath('indexed-session'), transcriptPath);
+  });
+});
+
+test('session transcript path falls back to the provider synchronizer', { concurrency: false }, async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession('resolved-session', 'claude', '/tmp/transcript-path-project');
+    sessionsDb.assignProviderSessionId('resolved-session', 'claude-native-session');
+
+    const realResolveProvider = providerRegistry.resolveProvider;
+    providerRegistry.resolveProvider = (() => ({
+      sessionSynchronizer: {
+        resolveTranscriptPath: async (providerSessionId: string, projectPath: string) => {
+          assert.equal(providerSessionId, 'claude-native-session');
+          assert.equal(projectPath, '/tmp/transcript-path-project');
+          return '/tmp/transcripts/resolved-session.jsonl';
+        },
+      },
+    })) as unknown as typeof providerRegistry.resolveProvider;
+
+    try {
+      assert.equal(
+        await sessionsService.getSessionTranscriptPath('resolved-session'),
+        '/tmp/transcripts/resolved-session.jsonl',
+      );
+    } finally {
+      providerRegistry.resolveProvider = realResolveProvider;
+    }
+  });
+});
+
+test('session transcript path is null when the session has no transcript and reports missing sessions', { concurrency: false }, async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession('unwritten-session', 'opencode', '/tmp/transcript-path-project');
+
+    assert.equal(await sessionsService.getSessionTranscriptPath('unwritten-session'), null);
+    await assert.rejects(
+      () => sessionsService.getSessionTranscriptPath('missing-session'),
+      (error: unknown) => {
+        const typedError = error as { code?: string; statusCode?: number };
+        return typedError.code === 'SESSION_NOT_FOUND' && typedError.statusCode === 404;
+      },
+    );
+  });
+});
+
 test('recent sessions map project metadata and preserve database pagination', { concurrency: false }, async () => {
   await withIsolatedDatabase(() => {
     sessionsDb.createSession(

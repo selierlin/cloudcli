@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Check, Copy, type LucideIcon } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
@@ -27,7 +27,7 @@ export function useCopyProviderSessionId({
   const [providerSessionId, setProviderSessionId] = useState<string | null>(null);
   const providerIdRequestRef = useRef(0);
 
-  const loadProviderSessionId = async () => {
+  const loadProviderSessionId = useCallback(async () => {
     const requestId = ++providerIdRequestRef.current;
     setCopyState('loading');
     try {
@@ -46,23 +46,24 @@ export function useCopyProviderSessionId({
       setProviderSessionId(null);
       setCopyState('error');
     }
-  };
+  }, [sessionId]);
 
-  const resetCopyState = () => {
+  const resetCopyState = useCallback(() => {
     providerIdRequestRef.current += 1;
     setCopyState('idle');
     setProviderSessionId(null);
-  };
+  }, []);
 
   // Fetch the id lazily when the menu opens and clear stale state on close.
-  const onOptionsOpen = (open: boolean) => {
+  // Kept stable so ActionMenu does not rebuild its document listeners per render.
+  const onOptionsOpen = useCallback((open: boolean) => {
     if (open) {
       setProviderSessionId(null);
       void loadProviderSessionId();
     } else {
       resetCopyState();
     }
-  };
+  }, [loadProviderSessionId, resetCopyState]);
 
   const copyProviderSessionId = async () => {
     if (!providerSessionId) {

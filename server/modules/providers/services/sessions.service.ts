@@ -861,6 +861,43 @@ export const sessionsService = {
   },
 
   /**
+   * Resolves the on-disk transcript path for an explicit user copy action.
+   * Prefers the indexed path and asks the provider's synchronizer when the row
+   * does not carry one yet. Returns null for providers that keep sessions in a
+   * shared store or for sessions that have not written a transcript.
+   */
+  async getSessionTranscriptPath(sessionId: string): Promise<string | null> {
+    const session = sessionsDb.getSessionById(sessionId);
+    if (!session) {
+      throw new AppError(`Session "${sessionId}" was not found.`, {
+        code: 'SESSION_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+
+    if (session.jsonl_path) {
+      return session.jsonl_path;
+    }
+    if (!session.provider_session_id || !session.project_path) {
+      return null;
+    }
+
+    try {
+      const synchronizer = providerRegistry
+        .resolveProvider(session.provider as LLMProvider)
+        .sessionSynchronizer;
+      return (await synchronizer?.resolveTranscriptPath?.(
+        session.provider_session_id,
+        session.project_path,
+      )) ?? null;
+    } catch {
+      // An unsupported provider or a failed lookup leaves nothing to copy; the
+      // menu reports the path as unavailable instead of failing the request.
+      return null;
+    }
+  },
+
+  /**
    * Fetches persisted history by app session id.
    *
    * Provider and provider-specific lookup hints are resolved from the indexed

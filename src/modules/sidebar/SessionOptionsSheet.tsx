@@ -13,7 +13,7 @@ type SessionOptionsSheetProps = SessionOptionInput & {
 
 // Actions that leave the sheet open so their own feedback stays visible: the
 // pin label flips, rename swaps in the input, and copy reports its result.
-const KEEP_SHEET_OPEN = new Set(['pin', 'rename', 'copy']);
+const KEEP_SHEET_OPEN = new Set(['pin', 'rename', 'copy', 'copy-file-path']);
 
 const SHEET_ROW_CLASS = 'flex min-h-12 w-full items-center gap-3 rounded-xl px-4 py-3 text-left transition-colors';
 
@@ -40,7 +40,7 @@ export default function SessionOptionsSheet({
     onSaveEditingSession,
     t,
   } = input;
-  const { actions, providerLabel, copyState, canRename, setOptionsOpen } =
+  const { actions, providerLabel, copyState, filePathCopyState, canRename, setOptionsOpen } =
     useSessionOptionActions(input);
   const descriptionId = useId();
 
@@ -130,12 +130,17 @@ export default function SessionOptionsSheet({
           <div className="space-y-2">
             {actions.map((action) => {
               const Icon = action.icon;
-              // Copy is the one row whose tone reflects its own async state
-              // (copied / failed), matching the desktop menu's inline feedback.
-              const tone = action.key === 'copy'
-                ? copyState === 'copied'
+              // Copy rows reflect their own async state (copied / failed),
+              // matching the desktop menu's inline feedback.
+              const copyActionState = action.key === 'copy'
+                ? copyState
+                : action.key === 'copy-file-path'
+                  ? filePathCopyState
+                  : null;
+              const tone = copyActionState
+                ? copyActionState === 'copied'
                   ? 'success'
-                  : copyState === 'error'
+                  : copyActionState === 'error'
                     ? 'error'
                     : 'default'
                 : action.isDanger
