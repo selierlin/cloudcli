@@ -58,6 +58,9 @@ const FALLBACK_DEFAULT_MODEL: Record<LLMProvider, string> = {
   // TRAE CLI's catalog comes from `traecli models --json`; the backend falls
   // back to `default` (the CLI's own configured model) until it loads.
   traecli: 'default',
+  // Antigravity's catalog comes from the ACP session's `model` config option;
+  // the backend falls back to the model ACP starts a fresh session on.
+  antigravity: 'gemini-3.1-pro',
 };
 
 const readProviderModelSettings = (): ProviderModelSettings => (

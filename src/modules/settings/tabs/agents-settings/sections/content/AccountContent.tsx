@@ -119,6 +119,15 @@ const agentConfig: Record<AgentProvider, AgentVisualConfig> = {
     subtextClass: 'text-violet-700 dark:text-violet-300',
     buttonClass: 'bg-violet-600 hover:bg-violet-700 active:bg-violet-800',
   },
+  antigravity: {
+    name: 'Antigravity',
+    description: 'Antigravity coding agent',
+    bgClass: 'bg-teal-50 dark:bg-teal-900/20',
+    borderClass: 'border-teal-200 dark:border-teal-800',
+    textClass: 'text-teal-900 dark:text-teal-100',
+    subtextClass: 'text-teal-700 dark:text-teal-300',
+    buttonClass: 'bg-teal-600 hover:bg-teal-700 active:bg-teal-800',
+  },
 };
 
 type SubscriptionOverrideNoticeProps = {

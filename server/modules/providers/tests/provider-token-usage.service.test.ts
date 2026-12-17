@@ -46,6 +46,26 @@ function createSessionRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
+test('an Antigravity session reports the CLI context window instead of tailing its protobuf store', async () => {
+  // Its `jsonl_path` names a SQLite file of protobuf steps; the Claude reader
+  // would parse it as JSONL and find nothing. Live turns publish usage over
+  // ACP, so an empty snapshot with the CLI's own window is the honest answer.
+  const service = createProviderTokenUsageService({
+    getSessionById: () => createSessionRow({
+      provider: 'antigravity',
+      jsonl_path: '/nonexistent/conversation.db',
+    }),
+  });
+
+  assert.deepEqual(await service.getSessionTokenUsage('app-session'), {
+    used: 0,
+    total: 1_048_576,
+    inputTokens: 0,
+    outputTokens: 0,
+    breakdown: { input: 0, output: 0 },
+  });
+});
+
 test('token usage lookup requires only the app-facing session id for Claude', async () => {
   const tempDirectory = await mkdtemp(path.join(tmpdir(), 'provider-token-usage-claude-'));
   const sessionFilePath = path.join(tempDirectory, 'provider-session.jsonl');

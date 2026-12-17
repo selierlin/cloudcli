@@ -52,6 +52,7 @@ Current provider ids in this repo are:
 - `omp`
 - `openclaw`
 - `traecli`
+- `antigravity`
 
 Those ids are mirrored in backend unions and frontend provider constants. If
 adding a new provider, update every place that hardcodes this list.
@@ -72,7 +73,7 @@ server/modules/providers/list/<provider>/
   <provider>-session-synchronizer.provider.ts
 ```
 
-The existing provider folders are `claude`, `codex`, `cursor`, `opencode`, `dsh`, `workbuddy`, `pi`, `zcode`, `omp`, `openclaw`, and `traecli`.
+The existing provider folders are `claude`, `codex`, `cursor`, `opencode`, `dsh`, `workbuddy`, `pi`, `zcode`, `omp`, `openclaw`, `traecli`, and `antigravity`.
 
 Each provider wrapper owns its SDK/CLI runtime alongside its auth, model, and
 session facets. Runtime adapters receive registry-backed model and session
@@ -161,6 +162,7 @@ Current MCP formats in this repo are:
 | OMP | Harness-managed MCP configuration (its own `.mcp.json` / `mcp.json` / `.claude.json` / `.cursor/mcp.json` / `.vscode/mcp.json`) | — | — |
 | OpenClaw | `~/.openclaw/openclaw.json` (`mcp.servers`), harness-managed | — | — |
 | TRAE CLI | `~/.trae/traecli.toml` (`mcp_servers`); `traecli mcp` writes the same table | `user` | `stdio`, `http` |
+| Antigravity | `~/.gemini/config/mcp_config.json` (`mcpServers`), read by `agy` itself | `user` | `stdio`, `http` |
 
 WorkBuddy authentication is owned by the WorkBuddy desktop app. CloudCLI only
 checks that the configured `codebuddy` executable (PATH, `CODEBUDDY_COMMAND`,
@@ -234,6 +236,25 @@ servers live in `~/.trae/traecli.toml` under `mcp_servers`, the same table
 `traecli mcp` manages; CloudCLI edits that table in place (user scope only) so
 the MCP matrix can project app-managed servers into TRAE CLI.
 
+Antigravity (`agy`) is driven the same way, over its own ACP server (`agy acp`).
+One child process serves every chat; CloudCLI sessions map onto ACP session ids,
+and model, effort (`thought_level`) and permission mode are applied through
+`configOptions` / `setConfigOption`. Authentication is the gateway this app
+injects into the child — `ANTIGRAVITY_API_KEY` / `ANTIGRAVITY_BASE_URL`, else the
+`GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_URL` already in the server env, which is
+how a local magpie gateway serves custom models — and the model list is read
+from the ACP `model` option's `options`, with `agy models` as the
+pre-connection catalog.
+There is no per-session transcript to parse: a conversation is a SQLite file of
+protobuf steps under `~/.gemini/antigravity-cli/conversations`, so history
+replays the conversation through ACP `session/load`, and the sidebar index comes
+from `conversation_summaries.db` (`preview` names the session; `title` is always
+empty). MCP servers live in `~/.gemini/config/mcp_config.json` under
+`mcpServers`, which `agy` reads itself — CloudCLI writes that file (user scope
+only) and does not inject servers per session. Skills are discovered under
+`~/.gemini/config/skills`, `~/.agents/skills` and `<workspace>/.agents/skills`,
+and are invoked as `/<name>`.
+
 5. Implement skills.
 
 - Extend `SkillsProvider`.
@@ -260,6 +281,7 @@ Current skill discovery roots are:
 | OMP | `<agent dir>/skills`, `~/.agents/skills` | `<workspace>/.omp/skills`, `<workspace>/.agents/skills`, `<workspace>/.claude/skills` | `/skill:` | Reads its own roots plus the Agents and Claude compatibility roots it is configured to honour. `<workspace>/.pi/skills` is deliberately omitted: OMP claims Pi project compatibility, but a probe skill placed there was not discovered. |
 | OpenClaw | `~/.openclaw/skills`, `~/.openclaw/plugin-skills` | `<workspace>/.openclaw/skills` | `/` | `plugin-skills` holds symlinks installed by plugins. Bundled skills inside the npm install are not listed, because they are not user-managed. |
 | TRAE CLI | `~/.trae/skills` (`TRAE_HOME` overrides) | `<workspace>/.trae/skills` | `/` | Scanned recursively, so TRAE's bundled `.system` skills are listed when present. |
+| Antigravity | `~/.gemini/config/skills`, `~/.agents/skills` | `<workspace>/.agents/skills` | `/` | The CLI's own global root plus the Agents compatibility root it also reads; project scope is the workspace's `.agents/skills`. |
 
 Command forms currently used by the providers are:
 
@@ -269,6 +291,7 @@ Command forms currently used by the providers are:
 - Cursor skills: `/skill-name`
 - OpenCode skills: `/skill-name`
 - TRAE CLI skills: `/skill-name`
+- Antigravity skills: `/skill-name`
 
 6. Implement sessions.
 
@@ -312,6 +335,7 @@ Current session sync roots are:
 | ZCode | `~/.zcode/cli/db/db.sqlite` (`storage.sessionDbPath` in `~/.zcode/cli/config.json` overrides) | Reads active sessions/messages/parts from ZCode's OpenCode-derived shared SQLite database. There is no `project` table, so `projectPath` comes from `session.directory` (realpath-normalized); `jsonl_path` is stored as `null` so deleting one app session cannot remove the shared DB. |
 | OMP | `<sessions root>/**/*.jsonl` (`PI_CODING_AGENT_SESSION_DIR` overrides; default `<agent dir>/sessions`) | Sessions live under `--<encoded-cwd>--/<timestamp>_<UUID>.jsonl`. The `session` header carries the UUID + cwd; a `title` line above it is rewritten in place and wins over the first user prompt. Files are matched by their `_<UUID>.jsonl` suffix. |
 | OpenClaw | `~/.openclaw/agents/<agentId>/agent/openclaw-agent.sqlite` (`OPENCLAW_STATE_DIR` overrides) | Reads the active branch from `session_transcript_active_events` in each agent's shared SQLite store; events are decoded from `event_json` or a zstd `event_zstd` frame. `jsonl_path` is stored as `null` because deleting one app session must not remove the shared store; permanent deletes go through `deleteProviderSession`. |
+| Antigravity | `~/.gemini/antigravity-cli/conversation_summaries.db` and `conversations/<uuid>.db` | The summary database is the index: one row per conversation, `preview` is the session name (`title` is always empty), and `workspace_uris` gives the project path. Nested rows (`nesting_depth` > 0 or a parent id) are sub-agent work and skipped. `jsonl_path` points at the conversation's own store so a permanent delete removes it; history itself replays the conversation over ACP. |
 | TRAE CLI | `~/.trae/<state dir>/state_<n>.sqlite` (`TRAE_HOME` overrides) | Reads the newest `state_*.sqlite` `threads` table (`rollout_path`, `cwd`, `title`, `first_user_message`, timestamps); `jsonl_path` is the thread's rollout, so deleting one app session removes only its own transcript. Watcher also accepts rollout `.jsonl` updates and rescans the DB. |
 
 8. Register the provider.

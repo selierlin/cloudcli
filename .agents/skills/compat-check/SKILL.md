@@ -1,6 +1,6 @@
 ---
 name: compat-check
-description: 检查任一 AI CLI / harness 升级后，CloudCLI 是否仍能读取它的会话历史与实时事件。按 provider 对照真实样本与项目解析器：Claude Code、CodeX、Pi、WorkBuddy/CodeBuddy、DeepSeek Harness (DSH)、ZCode、OpenCode、OpenClaw、TRAE CLI。用于某 provider 升级后历史消息缺失/空白、注入上下文误显示、工具卡片消失、会话不进侧栏、生成过程不出字，或兼容性复核；不用于新增 AI Provider（见 providers/README.md），也不用于纯前端样式问题（见 provider-adapter-verification）。
+description: 检查任一 AI CLI / harness 升级后，CloudCLI 是否仍能读取它的会话历史与实时事件。按 provider 对照真实样本与项目解析器：Claude Code、CodeX、Pi、WorkBuddy/CodeBuddy、DeepSeek Harness (DSH)、ZCode、OpenCode、OpenClaw、TRAE CLI、Antigravity CLI。用于某 provider 升级后历史消息缺失/空白、注入上下文误显示、工具卡片消失、会话不进侧栏、生成过程不出字，或兼容性复核；不用于新增 AI Provider（见 providers/README.md），也不用于纯前端样式问题（见 provider-adapter-verification）。
 disable-model-invocation: true
 ---
 
@@ -28,6 +28,7 @@ CloudCLI 只**读取**各家 CLI 写下的历史会话与实时输出，从不�
 | `opencode` | OpenCode | `~/.local/share/opencode/opencode.db` + `opencode` 二进制 | `check-opencode-format.mjs` | `references/opencode.md` |
 | `openclaw` | OpenClaw | `<OPENCLAW_STATE_DIR|~/.openclaw>/agents/*/agent/openclaw-agent.sqlite` | `check-openclaw-format.mjs` | `references/openclaw.md` |
 | `traecli` | TRAE CLI / trae | `~/.trae/cli/state_<n>.sqlite` → `threads.rollout_path` | `check-traecli-format.mjs` | `references/traecli.md` |
+| `antigravity` | Antigravity CLI / agy | `~/.gemini/antigravity-cli/conversation_summaries.db` + `conversations/<uuid>.db` | `check-antigravity-format.mjs` | `references/antigravity.md` |
 
 `$ARGUMENTS` 形如 `<provider> [--all | <样本路径>]`：先按上表解析 provider（`trae` 归到 `traecli`），
 读对应基线，再跑脚本。脚本参数基本一致：无参数 = 最新一个会话，`--all` = 最近 5 个，位置参数 = 指定样本。
@@ -77,6 +78,7 @@ CloudCLI 只**读取**各家 CLI 写下的历史会话与实时输出，从不�
 | OpenCode | SQLite 四表 + stdout 信封 | 信封双层包裹，snake_case 与 kebab-case 错位 | 只读扁平字段 → 正文消失、工具入参变空 |
 | OpenClaw | SQLite `event_json/event_zstd` + ACP | active 分支 + 注入剥离 | 注入特征变样 / active 悬挂 |
 | TRAE CLI（实时） | ACP 帧 | `agent_message_chunk` / `tool_call*` | 未知帧被忽略，工具终态不更新 |
+| Antigravity | 无 transcript：摘要库 + ACP 回放 | `conversation_summaries` 索引，历史靠 `session/load` 回放 | `title` 恒空、`workspace_uris` 需 `file://` 解码、嵌套会话要过滤 |
 
 ## 新增一个 provider
 

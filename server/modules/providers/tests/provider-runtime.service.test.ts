@@ -83,6 +83,7 @@ test('providerRegistry owns one runtime for every registered provider', () => {
     'omp',
     'openclaw',
     'traecli',
+    'antigravity',
   ]);
   assert.equal(providers.every((provider) => typeof provider.runtime.run === 'function'), true);
   assert.equal(providers.every((provider) => typeof provider.runtime.abort === 'function'), true);

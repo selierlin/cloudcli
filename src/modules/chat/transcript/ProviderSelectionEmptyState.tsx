@@ -44,6 +44,7 @@ const PROVIDER_META: { id: LLMProvider; name: string }[] = [
   { id: "workbuddy", name: "WorkBuddy" },
   { id: "traecli", name: "TRAE" },
   { id: "zcode", name: "ZCode" },
+  { id: "antigravity", name: "Antigravity" },
 ];
 
 const MOD_KEY =
@@ -118,6 +119,7 @@ function getProviderDisplayName(p: LLMProvider) {
   if (p === "omp") return "OMP";
   if (p === "openclaw") return "OpenClaw";
   if (p === "traecli") return "TRAE";
+  if (p === "antigravity") return "Antigravity";
   return "Claude";
 }
 
@@ -579,6 +581,10 @@ export default function ProviderSelectionEmptyState({
                 traecli: t("providerSelection.readyPrompt.traecli", {
                   model: currentModelLabel,
                   defaultValue: "Ready with TRAE {{model}}",
+                }),
+                antigravity: t("providerSelection.readyPrompt.antigravity", {
+                  model: currentModelLabel,
+                  defaultValue: "Ready with Antigravity {{model}}",
                 }),
               }[provider]
             }

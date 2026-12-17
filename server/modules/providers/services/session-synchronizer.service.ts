@@ -98,6 +98,7 @@ async function runSessionSynchronization(): Promise<SessionSynchronizeResult> {
     omp: 0,
     openclaw: 0,
     traecli: 0,
+    antigravity: 0,
   };
   const failures: string[] = [];
 

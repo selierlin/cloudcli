@@ -33,6 +33,7 @@ const PROVIDERS: Array<{ id: LLMProvider; label: string }> = [
   { id: 'openclaw', label: 'OpenClaw' },
   { id: 'workbuddy', label: 'WorkBuddy' },
   { id: 'traecli', label: 'TRAE' },
+  { id: 'antigravity', label: 'Antigravity' },
   { id: 'zcode', label: 'ZCode' },
 ];
 
@@ -381,6 +382,16 @@ export default function ModelLibraryPanel({
               {t('modelLibrary.zcodeChannelPrefix', {
                 defaultValue:
                   'Use <channel>/<model> (for example ark/glm-5.3). ZCode takes the endpoint and API key from that channel in ~/.zcode/cli/config.json.',
+              })}
+            </p>
+          )}
+          {selectedProvider === 'antigravity' && (
+            // ACP's `model` option only accepts the eight built-in family ids;
+            // a custom id is skipped by the runtime, so say so before saving.
+            <p className="mt-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] leading-4 text-amber-700 dark:text-amber-300">
+              {t('modelLibrary.antigravityModelIdHint', {
+                defaultValue:
+                  'Antigravity only accepts its eight built-in model ids (gemini-4-neon, gemini-4-carbon, gemini-4-hydrogen, gemini-4-argon, gemini-3.8-flash, gemini-3.7-flash, gemini-3.6-flash, gemini-3.1-pro). Configure custom aliases in magpie instead; any other id is ignored.',
               })}
             </p>
           )}

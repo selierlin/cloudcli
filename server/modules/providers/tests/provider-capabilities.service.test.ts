@@ -24,6 +24,7 @@ const CURATED_CATALOGS: Record<LLMProvider, ProviderModelsDefinition> = {
   omp: { OPTIONS: [], DEFAULT: '' },
   openclaw: { OPTIONS: [], DEFAULT: '' },
   traecli: { OPTIONS: [], DEFAULT: '' },
+  antigravity: { OPTIONS: [], DEFAULT: '' },
 };
 
 test('capability effort levels cover every level a curated model declares', () => {
@@ -60,6 +61,7 @@ test('side questions are supported by claude, codex, opencode, openclaw and trae
     omp: false,
     openclaw: true,
     traecli: true,
+    antigravity: false,
   };
   for (const [provider, supported] of Object.entries(expected) as Array<[LLMProvider, boolean]>) {
     const capabilities = providerCapabilitiesService.getProviderCapabilities(provider) as unknown as Record<string, unknown>;

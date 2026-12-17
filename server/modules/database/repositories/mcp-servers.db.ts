@@ -29,6 +29,7 @@ type McpServerRow = {
   enabled_omp: number;
   enabled_openclaw: number;
   enabled_traecli: number;
+  enabled_antigravity: number;
   created_at: string;
   updated_at: string;
 };
@@ -60,6 +61,7 @@ const ENABLED_COLUMN_BY_PROVIDER: Record<LLMProvider, keyof McpServerRow> = {
   omp: 'enabled_omp',
   openclaw: 'enabled_openclaw',
   traecli: 'enabled_traecli',
+  antigravity: 'enabled_antigravity',
 };
 
 const parseServerConfig = (raw: string): McpCatalogConfig => {

@@ -77,7 +77,21 @@ export class AcpRequestError extends Error {
 }
 
 export type AcpClientHandlers = {
-  onMessageChunk(sessionId: string, text: string, messageId?: string): void;
+  /**
+   * Text deltas, for a runtime that wants the client to accumulate nothing and
+   * route chunks itself. Optional: a reader that wants the frames verbatim
+   * (including replayed history) listens on {@link onRawUpdate} instead.
+   */
+  onMessageChunk?(sessionId: string, text: string, messageId?: string): void;
+  /**
+   * Every `session/update` payload, before the typed routing below.
+   *
+   * `session/load` replays a whole conversation as these frames, and a history
+   * reader needs fields the typed callbacks drop (a replayed `tool_call`
+   * carries its `rawOutput` and final `status`). A reader that wants the frames
+   * verbatim listens here instead of reconstructing them.
+   */
+  onRawUpdate?(sessionId: string, update: AnyRecord): void;
   /** Reasoning traces stream on their own channel; absent means the child never sends one. */
   onThoughtChunk?(sessionId: string, text: string, messageId?: string): void;
   onToolCall?(sessionId: string, toolCall: AcpToolCallUpdate): void;
@@ -201,10 +215,18 @@ export class AcpClient {
       const params = message.params as AnyRecord | undefined;
       const update = params?.update as AnyRecord | undefined;
       const sessionId = typeof params?.sessionId === 'string' ? params.sessionId : null;
+      if (sessionId && update && this.handlers.onRawUpdate) {
+        try {
+          this.handlers.onRawUpdate(sessionId, update);
+        } catch {
+          // A reader's failure must not break the frames the rest of the client
+          // routes; the typed callbacks below still run.
+        }
+      }
       if (sessionId && update?.sessionUpdate === 'agent_message_chunk') {
         const text = this.readChunkText(update);
         if (text) {
-          this.handlers.onMessageChunk(sessionId, text, this.readMessageId(update));
+          this.handlers.onMessageChunk?.(sessionId, text, this.readMessageId(update));
         }
       }
       if (sessionId && update?.sessionUpdate === 'agent_thought_chunk' && this.handlers.onThoughtChunk) {
@@ -459,6 +481,32 @@ export class AcpClient {
     extra: { mcpServers?: unknown[] } = {},
   ): Promise<void> {
     const result = await this.request('session/resume', {
+      sessionId,
+      cwd,
+      mcpServers: extra.mcpServers ?? [],
+    }) as AnyRecord;
+    this.rememberConfigOptions(sessionId, result?.configOptions);
+  }
+
+  /**
+   * Replays one persisted session's history and re-attaches the server to it.
+   *
+   * Unlike `resumeSession`, the server answers with the whole conversation as
+   * `session/update` frames before the response settles — that replay is what a
+   * history reader wants (it carries tool calls and their outputs, which the
+   * server's own stores do not expose in a usable form). Listeners must be in
+   * place before the call; {@link AcpClientHandlers.onRawUpdate} sees every
+   * replayed frame.
+   *
+   * A session already open on this child is replayed again rather than
+   * refused, so a reader can load the same conversation repeatedly.
+   */
+  async loadSession(
+    sessionId: string,
+    cwd: string,
+    extra: { mcpServers?: unknown[] } = {},
+  ): Promise<void> {
+    const result = await this.request('session/load', {
       sessionId,
       cwd,
       mcpServers: extra.mcpServers ?? [],

@@ -30,6 +30,7 @@ const EXPECTED_COLUMNS = [
   'enabled_omp',
   'enabled_openclaw',
   'enabled_traecli',
+  'enabled_antigravity',
   'created_at',
   'updated_at',
 ];
@@ -46,6 +47,7 @@ const allDisabled = {
   omp: false,
   openclaw: false,
   traecli: false,
+  antigravity: false,
 };
 
 const withDatabase = async (

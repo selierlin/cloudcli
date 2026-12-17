@@ -698,8 +698,8 @@ const migrateProviderModelsProviderCheck = (db: Database): void => {
     db.exec(`
       ALTER TABLE provider_models RENAME TO provider_models_legacy;
       ${PROVIDER_MODELS_TABLE_SCHEMA_SQL}
-      INSERT INTO provider_models (id, provider, model_id, model_name, sort_order, created_at, updated_at)
-        SELECT id, provider, model_id, model_name, sort_order, created_at, updated_at
+      INSERT INTO provider_models (id, provider, model_id, model_name, sort_order, created_at, updated_at, effort_values, effort_default)
+        SELECT id, provider, model_id, model_name, sort_order, created_at, updated_at, effort_values, effort_default
         FROM provider_models_legacy;
       DROP TABLE provider_models_legacy;
     `);
@@ -787,6 +787,9 @@ export const runMigrations = (db: Database) => {
     db.exec('CREATE INDEX IF NOT EXISTS idx_notification_channel_endpoints_user_channel ON notification_channel_endpoints(user_id, channel)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_notification_channel_endpoints_enabled ON notification_channel_endpoints(enabled)');
     db.exec(PROVIDER_MODELS_TABLE_SCHEMA_SQL);
+    // Must run before the CHECK-widening rebuild: its INSERT copies the effort
+    // columns, which a database older than them only gains here.
+    addProviderModelEffortColumns(db);
     // The CHECK-widening migration rebuilds provider_models (rename + drop of the
     // legacy table), which carries the index away with it, so the index must be
     // (re)created after the migration rather than before it.
@@ -797,7 +800,6 @@ export const runMigrations = (db: Database) => {
     `);
     db.exec(MCP_SERVERS_TABLE_SCHEMA_SQL);
     addMissingMcpEnabledProviderColumns(db);
-    addProviderModelEffortColumns(db);
     db.exec(USER_PREFERENCES_TABLE_SCHEMA_SQL);
     db.exec(SESSION_DRAFTS_TABLE_SCHEMA_SQL);
     db.exec(SESSION_READ_STATE_TABLE_SCHEMA_SQL);

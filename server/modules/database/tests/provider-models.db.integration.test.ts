@@ -28,6 +28,58 @@ CREATE TABLE IF NOT EXISTS provider_models (
 );
 `;
 
+test('widening the provider CHECK keeps the rows\' effort metadata', async () => {
+  const previousDatabasePath = process.env.DATABASE_PATH;
+  const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'provider-model-effort-check-'));
+  const databasePath = path.join(tempDirectory, 'auth.db');
+
+  // The table already has the effort columns (added earlier) but still carries
+  // the old CHECK that lacks antigravity, so the widening rebuild runs.
+  const legacy = new Database(databasePath);
+  legacy.exec(`
+    CREATE TABLE provider_models (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      provider TEXT NOT NULL CHECK (provider IN ('claude', 'cursor', 'codex', 'opencode', 'traecli')),
+      model_id TEXT NOT NULL,
+      model_name TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      effort_values TEXT DEFAULT NULL,
+      effort_default TEXT DEFAULT NULL,
+      UNIQUE(provider, model_id)
+    );
+    INSERT INTO provider_models (provider, model_id, model_name, effort_values, effort_default)
+    VALUES ('claude', 'gateway/model-v1', 'Legacy Effort Model', '["low","high"]', 'high');
+  `);
+  legacy.close();
+
+  closeConnection();
+  process.env.DATABASE_PATH = databasePath;
+  await initializeDatabase();
+
+  try {
+    const db = getConnection();
+    const row = db
+      .prepare("SELECT effort_values, effort_default FROM provider_models WHERE model_id = 'gateway/model-v1'")
+      .get() as { effort_values: string | null; effort_default: string | null };
+    assert.deepEqual(row, { effort_values: '["low","high"]', effort_default: 'high' });
+
+    const definition = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'provider_models'")
+      .get() as { sql: string };
+    assert.match(definition.sql, /'antigravity'/);
+  } finally {
+    closeConnection();
+    if (previousDatabasePath === undefined) {
+      delete process.env.DATABASE_PATH;
+    } else {
+      process.env.DATABASE_PATH = previousDatabasePath;
+    }
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+});
+
 test('provider model repository stores custom rows only and maintains session references', async () => {
   const previousDatabasePath = process.env.DATABASE_PATH;
   const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'provider-model-db-'));

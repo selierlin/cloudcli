@@ -1715,6 +1715,9 @@ export type OpenclawPermissionMode = 'default' | 'auto';
 /** Permission mode persisted for the TRAE CLI ACP gateway: ask in chat, auto-answer allow-once, plan-only, or TRAE's Full Access. */
 export type TraecliPermissionMode = 'default' | 'auto' | 'bypassPermissions' | 'plan';
 
+/** Permission mode persisted for the Antigravity ACP gateway: ask in chat, auto-answer allow-once, ACP `accept-edits`, or plan. */
+export type AntigravityPermissionMode = 'default' | 'auto' | 'acceptEdits' | 'plan';
+
 /** Permission mode persisted for the OpenCode agent, mirroring its `--agent plan` / `--auto` / `OPENCODE_PERMISSION` controls. */
 export type OpenCodePermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan';
 

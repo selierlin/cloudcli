@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import type { AgentCategory, AgentContext, AgentContextByProvider, AgentProvider, AgentSettingsProject, ClaudePermissionsState, CodexPermissionMode, CursorPermissionsState, DshPermissionMode, OpenCodePermissionMode, OpenclawPermissionMode, OmpPermissionMode, PiPermissionMode, ProviderAuthStatus, TraecliPermissionMode, WorkbuddyPermissionMode, ZcodePermissionMode } from '@/shared/types';
+import type { AgentCategory, AgentContext, AgentContextByProvider, AgentProvider, AntigravityPermissionMode, AgentSettingsProject, ClaudePermissionsState, CodexPermissionMode, CursorPermissionsState, DshPermissionMode, OpenCodePermissionMode, OpenclawPermissionMode, OmpPermissionMode, PiPermissionMode, ProviderAuthStatus, TraecliPermissionMode, WorkbuddyPermissionMode, ZcodePermissionMode } from '@/shared/types';
 import AgentCategoryContentSection from '@/modules/settings/tabs/agents-settings/sections/AgentCategoryContentSection';
 import AgentCategoryTabsSection from '@/modules/settings/tabs/agents-settings/sections/AgentCategoryTabsSection';
 import AgentSelectorSection from '@/modules/settings/tabs/agents-settings/sections/AgentSelectorSection';
@@ -34,6 +34,8 @@ type AgentsSettingsTabProps = {
   onTraecliPermissionModeChange: (value: TraecliPermissionMode) => void;
   opencodePermissionMode: OpenCodePermissionMode;
   onOpenCodePermissionModeChange: (value: OpenCodePermissionMode) => void;
+  antigravityPermissionMode: AntigravityPermissionMode;
+  onAntigravityPermissionModeChange: (value: AntigravityPermissionMode) => void;
   projects: AgentSettingsProject[];
   /** Opens the MCP matrix tab, which is where user-scope MCP servers are edited now. */
   onOpenMcpMatrix?: () => void;
@@ -66,6 +68,8 @@ export default function AgentsSettingsTab({
   onTraecliPermissionModeChange,
   opencodePermissionMode,
   onOpenCodePermissionModeChange,
+  antigravityPermissionMode,
+  onAntigravityPermissionModeChange,
   projects,
   onOpenMcpMatrix,
 }: AgentsSettingsTabProps) {
@@ -78,7 +82,7 @@ export default function AgentsSettingsTab({
   ), [selectedAgent]);
 
   const visibleAgents = useMemo<AgentProvider[]>(() => {
-    return ['claude', 'cursor', 'codex', 'opencode', 'dsh', 'pi', 'omp', 'openclaw', 'workbuddy', 'traecli', 'zcode'];
+    return ['claude', 'cursor', 'codex', 'opencode', 'dsh', 'pi', 'omp', 'openclaw', 'workbuddy', 'traecli', 'zcode', 'antigravity'];
   }, []);
 
   const agentContextById = useMemo<AgentContextByProvider>(() => {
@@ -100,6 +104,7 @@ export default function AgentsSettingsTab({
       omp: buildContext('omp'),
       openclaw: buildContext('openclaw'),
       traecli: buildContext('traecli'),
+      antigravity: buildContext('antigravity'),
     };
   }, [
     onProviderAuthRecheck,
@@ -156,6 +161,8 @@ export default function AgentsSettingsTab({
           onTraecliPermissionModeChange={onTraecliPermissionModeChange}
           opencodePermissionMode={opencodePermissionMode}
           onOpenCodePermissionModeChange={onOpenCodePermissionModeChange}
+          antigravityPermissionMode={antigravityPermissionMode}
+          onAntigravityPermissionModeChange={onAntigravityPermissionModeChange}
           projects={projects}
           onOpenMcpMatrix={onOpenMcpMatrix}
         />

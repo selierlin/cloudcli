@@ -5,6 +5,7 @@ import { existsSync, promises as fsPromises } from 'node:fs';
 import chokidar, { type FSWatcher } from 'chokidar';
 
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
+import { getAntigravityCliDir } from '@/modules/providers/list/antigravity/antigravity-auth.provider.js';
 import { getDshSessionsRoot } from '@/modules/providers/list/dsh/dsh-models.provider.js';
 import {
   isDshScratchDirectoryName,
@@ -77,6 +78,13 @@ function getProviderWatchPaths(): Array<{ provider: LLMProvider; rootPath: strin
       // thread's rollout beside it, so the `cli` directory catches both.
       rootPath: getTraeCliDir(),
     },
+    {
+      provider: 'antigravity',
+      // The CLI keeps its conversation index (`conversation_summaries.db`) and
+      // each conversation's own store under its state folder, so one root
+      // catches both.
+      rootPath: getAntigravityCliDir(),
+    },
   ];
 }
 
@@ -107,6 +115,11 @@ function isProviderEnginePresent(provider: LLMProvider, rootPath: string): boole
     // TRAE CLI creates `~/.trae` on first run; without it the watcher must not
     // create a phantom tree.
     return existsSync(getTraeHomeDir());
+  }
+  if (provider === 'antigravity') {
+    // The CLI creates `~/.gemini/antigravity-cli` on first run; a bare
+    // `~/.gemini` (Gemini CLI) must not make the watcher create a phantom tree.
+    return existsSync(getAntigravityCliDir());
   }
   // The remaining providers store transcripts under home-dir config folders
   // owned by the engine; watching an empty-but-created folder is harmless and
@@ -223,6 +236,14 @@ function isWatcherTargetFile(provider: LLMProvider, filePath: string): boolean {
     // checkpoint.
     return /^state_\d+\.sqlite(?:-(?:wal|shm))?$/.test(path.basename(filePath))
       || filePath.endsWith('.jsonl');
+  }
+
+  if (provider === 'antigravity') {
+    // A conversation's own store only moves its `-wal` while the CLI is open,
+    // and the summary database is what the index is built from.
+    const baseName = path.basename(filePath);
+    return /^conversation_summaries\.db(?:-(?:wal|shm))?$/.test(baseName)
+      || /^[0-9a-f-]{36}\.db(?:-(?:wal|shm))?$/i.test(baseName);
   }
 
   return filePath.endsWith('.jsonl');

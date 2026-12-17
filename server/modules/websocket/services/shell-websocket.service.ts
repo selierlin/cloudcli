@@ -6,7 +6,7 @@ import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
 import { parseIncomingJsonObject, stripAnsiSequences } from '@/shared/utils.js';
-import { getOpenclawCommand, getPiCommand, getTraecliCommand, getWorkbuddyCommand, getZcodeCommand } from '@/modules/providers/index.js';
+import { buildAntigravityEnv, getAntigravityCommand, getOpenclawCommand, getPiCommand, getTraecliCommand, getWorkbuddyCommand, getZcodeCommand } from '@/modules/providers/index.js';
 
 type ShellIncomingMessage = {
   type?: string;
@@ -373,6 +373,20 @@ function buildShellCommand(
     return initialCommand || traecliBin;
   }
 
+  if (provider === 'antigravity') {
+    // `agy --conversation <id>` reopens the provider-native conversation the app
+    // stores. The absolute binary is resolved so the PTY's bash does not need
+    // it on its own PATH.
+    const agyBin = getAntigravityCommand();
+    if (resumeSessionId) {
+      if (os.platform() === 'win32') {
+        return `${agyBin} --conversation "${resumeSessionId}"; if ($LASTEXITCODE -ne 0) { ${agyBin} }`;
+      }
+      return `${agyBin} --conversation "${resumeSessionId}" || ${agyBin}`;
+    }
+    return initialCommand || agyBin;
+  }
+
   // Launching with the flag is what unlocks "bypass permissions" in the CLI's
   // shift+tab permission-mode cycle; it cannot be enabled from inside a
   // session started without it.
@@ -611,7 +625,9 @@ export function handleShellConnection(
           rows: termRows,
           cwd: resolvedProjectPath,
           env: {
-            ...process.env,
+            // The TUI reads the gateway from GEMINI_*; an ANTIGRAVITY_* alias
+            // configured for the app must reach this PTY too.
+            ...(provider === 'antigravity' ? buildAntigravityEnv() : process.env),
             [prioritizedPath.key]: prioritizedPath.value,
             TERM: 'xterm-256color',
             COLORTERM: 'truecolor',
@@ -757,6 +773,8 @@ export function handleShellConnection(
                           ? 'OpenClaw'
                       : provider === 'traecli'
                           ? 'TRAE'
+                      : provider === 'antigravity'
+                          ? 'Antigravity'
                     : 'Claude';
           welcomeMsg = hasSession && resumeSessionId
             ? `\x1b[36mResuming ${providerName} session ${resumeSessionId} in: ${projectPath}\x1b[0m\r\n`

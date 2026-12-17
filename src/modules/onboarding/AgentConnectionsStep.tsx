@@ -79,6 +79,13 @@ const providerCards = [
     iconContainerClassName: 'bg-violet-100 dark:bg-violet-800',
     loginButtonClassName: 'bg-violet-700 hover:bg-violet-800 dark:bg-violet-700 dark:hover:bg-violet-600',
   },
+  {
+    provider: 'antigravity' as const,
+    title: 'Antigravity',
+    connectedClassName: 'bg-sky-100 dark:bg-sky-800/50 border-sky-300 dark:border-sky-600',
+    iconContainerClassName: 'bg-sky-100 dark:bg-sky-800',
+    loginButtonClassName: 'bg-sky-700 hover:bg-sky-800 dark:bg-sky-700 dark:hover:bg-sky-600',
+  },
 ];
 
 /** Rendered by Onboarding as its second step, listing every CLI provider the user can log into. */

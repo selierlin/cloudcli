@@ -152,6 +152,7 @@ export const MCP_PROVIDER_NAMES: Record<McpProvider, string> = {
   workbuddy: 'WorkBuddy',
   traecli: 'TRAE',
   zcode: 'ZCode',
+  antigravity: 'Antigravity',
 };
 
 /** Scopes each provider can install an MCP server into; drives the scope selector and validation. */
@@ -178,6 +179,9 @@ export const MCP_SUPPORTED_SCOPES: Record<McpProvider, McpScope[]> = {
   // TRAE CLI keeps `mcp_servers` in `~/.trae/traecli.toml`; `traecli mcp` has
   // no per-project scope, so only the user scope is offered.
   traecli: ['user'],
+  // The CLI reads one global `~/.gemini/config/mcp_config.json`; there is no
+  // per-project MCP scope.
+  antigravity: ['user'],
 };
 
 /** Transports each provider can talk to an MCP server over; drives the transport selector and validation. */
@@ -197,6 +201,8 @@ export const MCP_SUPPORTED_TRANSPORTS: Record<McpProvider, McpTransport[]> = {
   openclaw: [],
   // TRAE CLI speaks stdio and streamable HTTP; `traecli mcp` has no SSE flag.
   traecli: ['stdio', 'http'],
+  // Stdio (`command`) and Streamable HTTP (`url`); legacy SSE is refused.
+  antigravity: ['stdio', 'http'],
 };
 
 /** Transports offered when configuring a global (provider-agnostic) MCP server; each provider accepts or rejects them individually, so the global entry does not narrow the list. */
@@ -231,6 +237,7 @@ export const MCP_ADD_BLOCKED_REASON: Record<McpProvider, McpAddBlockedReason | n
   workbuddy: null,
   traecli: null,
   zcode: null,
+  antigravity: null,
 };
 
 /** Whether a provider honours an MCP server's working-directory setting; the form hides the field when it does not. */
@@ -247,6 +254,8 @@ export const MCP_SUPPORTS_WORKING_DIRECTORY: Record<McpProvider, boolean> = {
   openclaw: false,
   // TRAE CLI's stdio entries accept `cwd`, like Codex's.
   traecli: true,
+  // `mcp_config.json` has no working-directory key for stdio entries.
+  antigravity: false,
 };
 
 /**
@@ -393,6 +402,7 @@ export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Record<LLMProvider, UserPrefer
   omp: 'ompPermissions',
   openclaw: 'openclawPermissions',
   traecli: 'traecliPermissions',
+  antigravity: 'antigravityPermissions',
 };
 
 /**

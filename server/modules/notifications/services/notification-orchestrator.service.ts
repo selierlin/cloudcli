@@ -60,6 +60,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   zcode: 'ZCode',
   openclaw: 'OpenClaw',
   traecli: 'TRAE',
+  antigravity: 'Antigravity',
 };
 
 const recentEventKeys = new Map<string, number>();

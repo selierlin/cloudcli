@@ -443,6 +443,7 @@ const parseProvider = (value: unknown): LLMProvider => {
     || normalized === 'omp'
     || normalized === 'openclaw'
     || normalized === 'traecli'
+    || normalized === 'antigravity'
   ) {
     return normalized;
   }

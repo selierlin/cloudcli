@@ -84,6 +84,13 @@ const TOKEN_USAGE_TAIL_BYTES = 4 * 1024 * 1024;
  */
 const WORKBUDDY_CONTEXT_WINDOW = 200_000;
 
+/**
+ * Context-window fallback for Antigravity sessions: what the CLI reports as
+ * `usage_update.size` for every conversation. Kept in step with
+ * `DEFAULT_CONTEXT_WINDOW` in `antigravity-runtime.provider.ts`.
+ */
+const ANTIGRAVITY_CONTEXT_WINDOW = 1_048_576;
+
 const defaultDependencies: ProviderTokenUsageServiceDependencies = {
   getSessionById: (sessionId) => sessionsDb.getSessionById(sessionId),
   getHomeDirectory: () => os.homedir(),
@@ -850,6 +857,21 @@ export function createProviderTokenUsageService(
         // id, so a missing/mis-shaped store simply reports empty usage rather
         // than throwing (sessions can predate an install move).
         return readOpenclawTokenUsage(providerSessionId);
+      }
+
+      if (session.provider === 'antigravity') {
+        // Its `jsonl_path` names a SQLite store of protobuf steps, not a
+        // transcript, so the Claude reader below would tail a binary file for
+        // nothing. Live turns report usage through ACP `usage_update` and a
+        // history read carries the replayed one, so an empty answer here only
+        // means "nothing has been read for this session yet".
+        return {
+          used: 0,
+          total: ANTIGRAVITY_CONTEXT_WINDOW,
+          inputTokens: 0,
+          outputTokens: 0,
+          breakdown: { input: 0, output: 0 },
+        };
       }
 
       if (session.provider === 'traecli') {

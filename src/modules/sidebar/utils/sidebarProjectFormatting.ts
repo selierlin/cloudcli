@@ -439,4 +439,5 @@ export const PROVIDER_LABELS: Record<LLMProvider, string> = {
   omp: 'OMP',
   openclaw: 'OpenClaw',
   traecli: 'TRAE',
+  antigravity: 'Antigravity',
 };

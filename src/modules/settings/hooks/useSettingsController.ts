@@ -14,7 +14,7 @@ import {
   writeUserPreferences,
 } from '@/shared/userSettings';
 import { useProviderAuthStatus } from '@/modules/provider-auth';
-import type { AgentProvider, ClaudePermissionsState, CodeEditorSettingsState, CodexPermissionMode, CursorPermissionsState, DshPermissionMode, LLMProvider, NotificationPreferencesState, OpenCodePermissionMode, OpenclawPermissionMode, OmpPermissionMode, PermissionMode, PiPermissionMode, SettingsMainTab, TraecliPermissionMode, WorkbuddyPermissionMode, ZcodePermissionMode } from '@/shared/types';
+import type { AgentProvider, AntigravityPermissionMode, ClaudePermissionsState, CodeEditorSettingsState, CodexPermissionMode, CursorPermissionsState, DshPermissionMode, LLMProvider, NotificationPreferencesState, OpenCodePermissionMode, OpenclawPermissionMode, OmpPermissionMode, PermissionMode, PiPermissionMode, SettingsMainTab, TraecliPermissionMode, WorkbuddyPermissionMode, ZcodePermissionMode } from '@/shared/types';
 
 const DEFAULT_CURSOR_PERMISSIONS: CursorPermissionsState = {
   allowedCommands: [],
@@ -79,6 +79,10 @@ type TraecliSettingsStorage = {
 
 type OpenCodeSettingsStorage = {
   permissionMode?: OpenCodePermissionMode;
+};
+
+type AntigravitySettingsStorage = {
+  permissionMode?: AntigravityPermissionMode;
 };
 
 type NotificationPreferencesResponse = {
@@ -170,6 +174,14 @@ const toTraecliPermissionMode = (value: unknown): TraecliPermissionMode => {
 
 const toOpenCodePermissionMode = (value: unknown): OpenCodePermissionMode => {
   if (value === 'acceptEdits' || value === 'bypassPermissions' || value === 'plan') {
+    return value;
+  }
+
+  return 'default';
+};
+
+const toAntigravityPermissionMode = (value: unknown): AntigravityPermissionMode => {
+  if (value === 'auto' || value === 'acceptEdits' || value === 'plan') {
     return value;
   }
 
@@ -290,6 +302,8 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
   const [traecliPermissionMode, setTraecliPermissionModeState] = useState<TraecliPermissionMode>('default');
   /** OpenCode's stored default mode; OpenCode had a composer picker but no permission panel, so the setting had nowhere to be edited. */
   const [opencodePermissionMode, setOpenCodePermissionModeState] = useState<OpenCodePermissionMode>('default');
+  /** Antigravity's stored default mode, edited by the antigravity permission panel and used as the composer's fallback for Antigravity chats. */
+  const [antigravityPermissionMode, setAntigravityPermissionModeState] = useState<AntigravityPermissionMode>('default');
 
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginProvider, setLoginProvider] = useState<ActiveLoginProvider>('');
@@ -334,6 +348,8 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
       setTraecliPermissionModeState(toTraecliPermissionMode(savedTraecliSettings.permissionMode));
       const savedOpenCodeSettings = readUserPreference<OpenCodeSettingsStorage>('opencodePermissions', {});
       setOpenCodePermissionModeState(toOpenCodePermissionMode(savedOpenCodeSettings.permissionMode));
+      const savedAntigravitySettings = readUserPreference<AntigravitySettingsStorage>('antigravityPermissions', {});
+      setAntigravityPermissionModeState(toAntigravityPermissionMode(savedAntigravitySettings.permissionMode));
 
       try {
         const notificationResponse = await api.settings.notificationPreferences();
@@ -429,6 +445,9 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
         opencodePermissions: {
           permissionMode: opencodePermissionMode,
         },
+        antigravityPermissions: {
+          permissionMode: antigravityPermissionMode,
+        },
       });
       localStorage.setItem(WORKBUDDY_SETTINGS_STORAGE_KEY, JSON.stringify({ permissionMode: workbuddyPermissionMode }));
 
@@ -457,6 +476,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     openclawPermissionMode,
     traecliPermissionMode,
     opencodePermissionMode,
+    antigravityPermissionMode,
     cursorPermissions.allowedCommands,
     cursorPermissions.disallowedCommands,
     cursorPermissions.skipPermissions,
@@ -543,6 +563,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     ompPermissionMode,
     openclawPermissionMode,
     traecliPermissionMode,
+    antigravityPermissionMode,
     notificationPreferences,
   ]);
 
@@ -591,6 +612,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
   const setOpenclawPermissionMode = usePermissionModeSetter<OpenclawPermissionMode>('openclaw', setOpenclawPermissionModeState);
   const setTraecliPermissionMode = usePermissionModeSetter<TraecliPermissionMode>('traecli', setTraecliPermissionModeState);
   const setOpenCodePermissionMode = usePermissionModeSetter<OpenCodePermissionMode>('opencode', setOpenCodePermissionModeState);
+  const setAntigravityPermissionMode = usePermissionModeSetter<AntigravityPermissionMode>('antigravity', setAntigravityPermissionModeState);
 
   // Clear save status after 2 seconds
   useEffect(() => {
@@ -645,6 +667,8 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     setTraecliPermissionMode,
     opencodePermissionMode,
     setOpenCodePermissionMode,
+    antigravityPermissionMode,
+    setAntigravityPermissionMode,
     providerAuthStatus,
     checkProviderAuthStatus,
     openLoginForProvider,

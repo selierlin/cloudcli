@@ -73,6 +73,13 @@ const CASES = [
     pattern: /v1 线性旧格式/,
   },
   {
+    name: 'Antigravity 摘要库应匹配',
+    script: 'check-antigravity-format.mjs',
+    fixture: 'antigravity-summaries.db',
+    status: 0,
+    pattern: /summaries 表结构与项目读取基线完全匹配/,
+  },
+  {
     name: 'OpenCode 数据面应匹配（契约面按 --no-binary 跳过）',
     script: 'check-opencode-format.mjs',
     fixture: 'opencode.db',

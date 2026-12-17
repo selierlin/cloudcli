@@ -8,7 +8,7 @@ import type {
   ProviderAuthSubscriptionOverride,
 } from '@/shared/types';
 
-const CLI_PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw', 'traecli'];
+const CLI_PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw', 'traecli', 'antigravity'];
 
 const createInitialProviderAuthStatusMap = (loading = true): ProviderAuthStatusMap => ({
   claude: { installed: false, provider: 'claude', authenticated: false, email: null, method: null, error: null, loading },
@@ -22,6 +22,7 @@ const createInitialProviderAuthStatusMap = (loading = true): ProviderAuthStatusM
   omp: { installed: false, provider: 'omp', authenticated: false, email: null, method: null, error: null, loading },
   openclaw: { installed: false, provider: 'openclaw', authenticated: false, email: null, method: null, error: null, loading },
   traecli: { installed: false, provider: 'traecli', authenticated: false, email: null, method: null, error: null, loading },
+  antigravity: { installed: false, provider: 'antigravity', authenticated: false, email: null, method: null, error: null, loading },
 });
 
 type ProviderAuthStatusPayload = {

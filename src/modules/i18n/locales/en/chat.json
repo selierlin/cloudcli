@@ -42,7 +42,8 @@
     "zcode": "ZCode",
     "omp": "OMP",
     "openclaw": "OpenClaw",
-    "traecli": "TRAE"
+    "traecli": "TRAE",
+    "antigravity": "Antigravity"
   },
   "tools": {
     "settings": "Tool Settings",
@@ -354,7 +355,8 @@
       "zcode": "Ready to use ZCode with {{model}}. Start typing your message below.",
       "omp": "Ready to use OMP with {{model}}. Start typing your message below.",
       "openclaw": "Ready to use OpenClaw with {{model}}. Start typing your message below.",
-      "traecli": "Ready to use TRAE with {{model}}. Start typing your message below."
+      "traecli": "Ready to use TRAE with {{model}}. Start typing your message below.",
+      "antigravity": "Ready to use Antigravity with {{model}}. Start typing your message below."
     },
     "pressToSearch": "Press <kbd>{{shortcut}}</kbd> to search sessions, files, and commits",
     "chooseModel": "Choose a model",
@@ -461,6 +463,7 @@
     "modelIdPlaceholder": "e.g. gpt-5.5-pro",
     "idHint": "Use the exact identifier accepted by the provider CLI. IDs cannot contain spaces.",
     "zcodeChannelPrefix": "Use <channel>/<model> (for example ark/glm-5.3). ZCode takes the endpoint and API key from that channel in ~/.zcode/cli/config.json.",
+    "antigravityModelIdHint": "Antigravity only accepts its eight built-in model ids (gemini-4-neon, gemini-4-carbon, gemini-4-hydrogen, gemini-4-argon, gemini-3.8-flash, gemini-3.7-flash, gemini-3.6-flash, gemini-3.1-pro). Configure custom aliases in magpie instead; any other id is ignored.",
     "enterBothError": "Enter both a model name and model ID.",
     "noSpacesError": "Model IDs cannot contain spaces.",
     "saveFailedError": "Unable to save this model.",

@@ -59,7 +59,7 @@ const getProviderCommand = ({
     return 'opencode auth login';
   }
 
-  // dsh, workbuddy, pi, zcode, omp, openclaw and traecli have no interactive terminal
+  // dsh, workbuddy, pi, zcode, omp, openclaw, traecli and antigravity have no interactive terminal
   // login (dsh reads the key from the harness .env, workbuddy signs in through
   // the desktop app, pi through `pi auth`, zcode from `~/.zcode/cli/config.json`,
   // omp through its own /login, openclaw from `openclaw.json` or
@@ -95,6 +95,10 @@ const getProviderCommand = ({
     return 'echo "TRAE authentication is managed by `traecli login` (personal accounts: `traecli --enable personal_user_login login --personal`). Log in, then retry."';
   }
 
+  if (provider === 'antigravity') {
+    return 'echo "Antigravity authentication comes from ANTIGRAVITY_API_KEY / ANTIGRAVITY_BASE_URL on the server, or from running `agy` once and signing in with Google."';
+  }
+
   return 'claude --dangerously-skip-permissions /login';
 };
 
@@ -110,6 +114,7 @@ const getProviderTitle = (provider: LLMProvider) => {
   if (provider === 'omp') return 'OMP Login';
   if (provider === 'openclaw') return 'OpenClaw Login';
   if (provider === 'traecli') return 'TRAE Login';
+  if (provider === 'antigravity') return 'Antigravity Login';
   return 'Claude CLI Login';
 };
 

@@ -388,6 +388,38 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     // `providerSessionId`/`transcriptPath`), and the indexer skips it.
     supportsContextClearing: true,
   },
+  antigravity: {
+    provider: 'antigravity',
+    // The ACP `mode` option advertises exactly three values; `auto` is not one
+    // of them, so it keeps `default` and the runtime answers the permission
+    // requests itself.
+    effortLevels: ['low', 'high'],
+    permissionModes: ['default', 'auto', 'acceptEdits', 'plan'],
+    defaultPermissionMode: 'default',
+    // Images and files ride ACP content blocks: images inline, the rest as
+    // `resource_link` path references the CLI reads with its own tools.
+    supportsImages: true,
+    supportsFiles: true,
+    supportsAbort: true,
+    supportsPermissionRequests: true,
+    // `usage_update` reports context occupancy per turn, which the runtime
+    // forwards as a token-budget status.
+    supportsTokenUsage: true,
+    supportsEffort: true,
+    // ACP's `session/fork` copies the whole conversation and ignores every
+    // anchor spelling this app tried, so an edit cannot cut at a message.
+    supportsMessageEditing: false,
+    // Forking materialises `session/fork`; the copy inherits the context and
+    // resumes like any other conversation. See AntigravityForkProvider.
+    supportsSessionForking: true,
+    // No aside channel in ACP, and a private fork would inherit the source
+    // session's mode (which may write), so no read-only aside is possible.
+    supportsSideQuestions: false,
+    supportsSteering: false,
+    // Clearing would need a history reader that can address a transcript the
+    // row no longer points at; history here replays whatever the row names.
+    supportsContextClearing: false,
+  },
 };
 
 /**

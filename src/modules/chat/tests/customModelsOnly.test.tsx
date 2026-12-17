@@ -350,6 +350,7 @@ test('the model picker says which providers list only your models', () => {
           omp: '',
           openclaw: '',
           traecli: '',
+          antigravity: '',
         }}
         setProviderModel={() => {}}
         providerModelCatalog={providerModelCatalog}

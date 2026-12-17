@@ -53,6 +53,7 @@ const SEARCH_PROVIDER_LABELS: Record<string, string> = {
   pi: 'Pi',
   zcode: 'ZCode',
   omp: 'OMP',
+  antigravity: 'Antigravity',
 };
 
 /**

@@ -61,6 +61,7 @@ const PROVIDER_NAMES: Record<SkillsProvider, string> = {
   omp: 'OMP',
   openclaw: 'OpenClaw',
   traecli: 'TRAE',
+  antigravity: 'Antigravity',
 };
 
 const PROVIDER_SKILL_PATHS: Record<Exclude<SkillsProvider, 'opencode'>, string> = {
@@ -74,6 +75,7 @@ const PROVIDER_SKILL_PATHS: Record<Exclude<SkillsProvider, 'opencode'>, string> 
   omp: '~/.omp/agent/skills/<skill-name>/SKILL.md',
   openclaw: '~/.openclaw/skills/<skill-name>/SKILL.md',
   traecli: '~/.trae/skills/<skill-name>/SKILL.md',
+  antigravity: '~/.gemini/config/skills/<skill-name>/SKILL.md',
 };
 
 const SCOPE_BADGE_CLASSES: Record<SkillsScope, string> = {

@@ -1104,6 +1104,26 @@
         }
       }
     },
+    "antigravity": {
+      "permissionMode": "权限模式",
+      "description": "控制 Antigravity 的审批模式，以及 CloudCLI 如何响应其权限请求",
+      "modes": {
+        "default": {
+          "title": "每次询问",
+          "description": "Antigravity 在修改文件和执行命令前询问；权限请求会显示在聊天输入区，由你选择“允许一次 / 拒绝”。无人值守运行时无法作答，这类请求会被自动拒绝。"
+        },
+        "auto": {
+          "title": "自动应答",
+          "description": "保持 Antigravity 的“编辑前询问”模式，但自动以“允许一次”应答所有权限请求。"
+        },
+        "acceptEdits": {
+          "description": "Antigravity 直接批准工作区内的文件编辑，不再询问；命令执行仍会发起权限请求。"
+        },
+        "plan": {
+          "description": "运行 Antigravity 的计划模式：只分析与给出计划，不修改文件。"
+        }
+      }
+    },
     "opencode": {
       "permissionMode": "权限模式",
       "description": "控制 OpenCode 如何批准文件编辑与命令执行",

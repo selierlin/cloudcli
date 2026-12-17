@@ -1094,6 +1094,26 @@
         }
       }
     },
+    "antigravity": {
+      "permissionMode": "Permission Mode",
+      "description": "Controls Antigravity's approval mode and how CloudCLI answers its permission requests",
+      "modes": {
+        "default": {
+          "title": "Ask each time",
+          "description": "Antigravity asks before edits and commands. Permission requests are shown in the chat composer for an Allow once or Deny decision; an unattended run declines them, since no one can answer."
+        },
+        "auto": {
+          "title": "Auto-answer",
+          "description": "Keeps Antigravity's ask-before-edit mode but answers every permission request with Allow once."
+        },
+        "acceptEdits": {
+          "description": "Antigravity approves file edits in the workspace without asking. Commands still raise a permission request."
+        },
+        "plan": {
+          "description": "Runs Antigravity's plan mode: it analyses and proposes a plan without changing files."
+        }
+      }
+    },
     "opencode": {
       "permissionMode": "Permission Mode",
       "description": "Controls how OpenCode approves file edits and command execution",

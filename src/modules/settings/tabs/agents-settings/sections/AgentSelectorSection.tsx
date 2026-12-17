@@ -20,6 +20,7 @@ const AGENT_NAMES: Record<AgentProvider, string> = {
   omp: 'OMP',
   openclaw: 'OpenClaw',
   traecli: 'TRAE',
+  antigravity: 'Antigravity',
 };
 
 /** Rendered by AgentsSettingsTab to pick which agent provider the tab is configuring. */

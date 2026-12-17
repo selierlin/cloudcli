@@ -31,6 +31,9 @@ export const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = 
   // TRAE's own read-only plan mode. Full Access maps to TRAE's
   // `bypass_permissions`, which removes the sandbox entirely.
   traecli: ['default', 'auto', 'bypassPermissions', 'plan'],
+  // The ACP `mode` option accepts `default`, `accept-edits` and `plan`;
+  // `auto` keeps `default` and answers permission requests in-process.
+  antigravity: ['default', 'auto', 'acceptEdits', 'plan'],
 };
 
 /**
@@ -57,6 +60,7 @@ export const PROVIDER_SPECIFIC_MODE_NAMES = {
   dsh: ['default', 'auto'],
   openclaw: ['default', 'auto'],
   traecli: ['default', 'auto'],
+  antigravity: ['default', 'auto'],
   pi: ['default'],
   omp: ['default'],
   zcode: ['default'],

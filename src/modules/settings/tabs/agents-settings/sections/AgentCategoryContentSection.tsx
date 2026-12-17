@@ -1,4 +1,4 @@
-import type { AgentCategory, AgentContextByProvider, AgentProvider, AgentSettingsProject, ClaudePermissionsState, CodexPermissionMode, CursorPermissionsState, DshPermissionMode, LLMProvider, McpProject, OpenCodePermissionMode, OpenclawPermissionMode, OmpPermissionMode, PermissionMode, PiPermissionMode, SkillsProject, TraecliPermissionMode, WorkbuddyPermissionMode, ZcodePermissionMode } from '@/shared/types';
+import type { AgentCategory, AgentContextByProvider, AgentProvider, AgentSettingsProject, AntigravityPermissionMode, ClaudePermissionsState, CodexPermissionMode, CursorPermissionsState, DshPermissionMode, LLMProvider, McpProject, OpenCodePermissionMode, OpenclawPermissionMode, OmpPermissionMode, PermissionMode, PiPermissionMode, SkillsProject, TraecliPermissionMode, WorkbuddyPermissionMode, ZcodePermissionMode } from '@/shared/types';
 import { McpServers } from '@/modules/mcp';
 import { ProviderSkills } from '@/modules/skills';
 import AccountContent from '@/modules/settings/tabs/agents-settings/sections/content/AccountContent';
@@ -35,6 +35,8 @@ type AgentCategoryContentSectionProps = {
   onTraecliPermissionModeChange: (value: TraecliPermissionMode) => void;
   opencodePermissionMode: OpenCodePermissionMode;
   onOpenCodePermissionModeChange: (value: OpenCodePermissionMode) => void;
+  antigravityPermissionMode: AntigravityPermissionMode;
+  onAntigravityPermissionModeChange: (value: AntigravityPermissionMode) => void;
   projects: AgentSettingsProject[];
   /** Opens the MCP matrix tab, which is where user-scope MCP servers are edited now. */
   onOpenMcpMatrix?: () => void;
@@ -67,6 +69,8 @@ export default function AgentCategoryContentSection({
   onTraecliPermissionModeChange,
   opencodePermissionMode,
   onOpenCodePermissionModeChange,
+  antigravityPermissionMode,
+  onAntigravityPermissionModeChange,
   projects,
   onOpenMcpMatrix,
 }: AgentCategoryContentSectionProps) {
@@ -83,6 +87,7 @@ export default function AgentCategoryContentSection({
     openclaw: openclawPermissionMode,
     traecli: traecliPermissionMode,
     opencode: opencodePermissionMode,
+    antigravity: antigravityPermissionMode,
   };
 
   const setPermissionModeByAgent: Record<ModePickerProvider, (mode: PermissionMode) => void> = {
@@ -95,6 +100,7 @@ export default function AgentCategoryContentSection({
     openclaw: (mode) => onOpenclawPermissionModeChange(mode as OpenclawPermissionMode),
     traecli: (mode) => onTraecliPermissionModeChange(mode as TraecliPermissionMode),
     opencode: (mode) => onOpenCodePermissionModeChange(mode as OpenCodePermissionMode),
+    antigravity: (mode) => onAntigravityPermissionModeChange(mode as AntigravityPermissionMode),
   };
 
   return (

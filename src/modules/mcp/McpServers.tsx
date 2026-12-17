@@ -30,6 +30,7 @@ const MCP_PROVIDER_BUTTON_CLASSES: Record<McpProvider, string> = {
   omp: 'bg-primary text-primary-foreground hover:bg-primary/90',
   openclaw: 'bg-primary text-primary-foreground hover:bg-primary/90',
   traecli: 'bg-primary text-primary-foreground hover:bg-primary/90',
+  antigravity: 'bg-primary text-primary-foreground hover:bg-primary/90',
 };
 
 /**

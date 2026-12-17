@@ -28,6 +28,11 @@ test('a stored provider is read back', () => {
   assert.equal(readSelectedProvider(), 'codex');
 });
 
+test('antigravity is read back instead of falling back to claude', () => {
+  writeSelectedProvider('antigravity');
+  assert.equal(readSelectedProvider(), 'antigravity');
+});
+
 test('a value that is not a known provider falls back instead of being trusted', () => {
   // Only one of the previous readers validated; the rest returned this verbatim.
   writeUserPreference('selectedProvider', 'not-a-provider');

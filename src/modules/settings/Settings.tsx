@@ -83,6 +83,8 @@ function Settings({ isOpen, onClose, projects = [], initialTab = null }: Setting
     setTraecliPermissionMode,
     opencodePermissionMode,
     setOpenCodePermissionMode,
+    antigravityPermissionMode,
+    setAntigravityPermissionMode,
     providerAuthStatus,
     checkProviderAuthStatus,
     openLoginForProvider,
@@ -334,6 +336,8 @@ function Settings({ isOpen, onClose, projects = [], initialTab = null }: Setting
                   onTraecliPermissionModeChange={setTraecliPermissionMode}
                   opencodePermissionMode={opencodePermissionMode}
                   onOpenCodePermissionModeChange={setOpenCodePermissionMode}
+                  antigravityPermissionMode={antigravityPermissionMode}
+                  onAntigravityPermissionModeChange={setAntigravityPermissionMode}
                   projects={projects}
                   onOpenMcpMatrix={handleOpenMcpMatrix}
                 />

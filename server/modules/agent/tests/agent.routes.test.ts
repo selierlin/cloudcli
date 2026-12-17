@@ -59,6 +59,7 @@ function createDependencies(
     queryOmp: unexpectedProviderCall as AgentDependencies['queryOmp'],
     queryOpenclaw: unexpectedProviderCall as AgentDependencies['queryOpenclaw'],
     queryTraecli: unexpectedProviderCall as AgentDependencies['queryTraecli'],
+    queryAntigravity: unexpectedProviderCall as AgentDependencies['queryAntigravity'],
     GithubClient: class {} as unknown as AgentDependencies['GithubClient'],
     audit: { record: () => undefined },
     ...overrides,

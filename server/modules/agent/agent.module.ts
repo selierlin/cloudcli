@@ -22,7 +22,7 @@ import { createAgentRouter } from './agent.routes.js';
 
 type AgentExternalDependencies = Pick<
   Parameters<typeof createAgentRouter>[0],
-  'queryClaude' | 'queryCursor' | 'queryCodex' | 'queryOpenCode' | 'queryDsh' | 'queryWorkbuddy' | 'queryPi' | 'queryZcode' | 'queryOmp' | 'queryOpenclaw' | 'queryTraecli'
+  'queryClaude' | 'queryCursor' | 'queryCodex' | 'queryOpenCode' | 'queryDsh' | 'queryWorkbuddy' | 'queryPi' | 'queryZcode' | 'queryOmp' | 'queryOpenclaw' | 'queryTraecli' | 'queryAntigravity'
 >;
 
 /**

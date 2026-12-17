@@ -42,7 +42,8 @@
     "zcode": "ZCode",
     "omp": "OMP",
     "openclaw": "OpenClaw",
-    "traecli": "TRAE"
+    "traecli": "TRAE",
+    "antigravity": "Antigravity"
   },
   "tools": {
     "settings": "工具设置",
@@ -330,7 +331,8 @@
       "zcode": "准备好使用带有 {{model}} 的 ZCode。请在下方开始输入您的消息。",
       "omp": "准备好使用带有 {{model}} 的 OMP。请在下方开始输入您的消息。",
       "openclaw": "准备好使用带有 {{model}} 的 OpenClaw。请在下方开始输入您的消息。",
-      "traecli": "准备好使用带有 {{model}} 的 TRAE。请在下方开始输入您的消息。"
+      "traecli": "准备好使用带有 {{model}} 的 TRAE。请在下方开始输入您的消息。",
+      "antigravity": "准备好使用带有 {{model}} 的 Antigravity。请在下方开始输入您的消息。"
     },
     "pressToSearch": "按 <kbd>{{shortcut}}</kbd> 搜索会话、文件和提交",
     "chooseModelDescriptionCustomOnly": "{{providers, list}} 仅列出您的模型",
@@ -431,6 +433,7 @@
     "modelIdPlaceholder": "例如 gpt-5.5-pro",
     "idHint": "请使用提供者 CLI 接受的准确标识符。ID 不能包含空格。",
     "zcodeChannelPrefix": "请使用 <渠道>/<模型>（例如 ark/glm-5.3）。ZCode 会从 ~/.zcode/cli/config.json 中该渠道读取接口地址与 API Key。",
+    "antigravityModelIdHint": "Antigravity 只接受内置的 8 个基础模型 id（gemini-4-neon、gemini-4-carbon、gemini-4-hydrogen、gemini-4-argon、gemini-3.8-flash、gemini-3.7-flash、gemini-3.6-flash、gemini-3.1-pro）。自定义别名请在 magpie 侧配置，其它 id 会被忽略。",
     "enterBothError": "请输入模型名称和模型 ID。",
     "noSpacesError": "模型 ID 不能包含空格。",
     "saveFailedError": "无法保存此模型。",

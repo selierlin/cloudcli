@@ -8,7 +8,7 @@ import type { ProviderRunFunction } from '@/shared/types.js';
 import { normalizeProjectPath } from '../../shared/utils.js';
 
 /** The providers an Agent API run can start: the ones with a runtime and a model catalog. */
-const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw', 'traecli'];
+const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw', 'traecli', 'antigravity'];
 
 /**
  * Permission modes an Agent API caller may ask for, per provider. The first entry is what a request that names
@@ -24,6 +24,9 @@ const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode', 'dsh', 'wo
  *     `default` forwards them to the session's tab (an unattended run declines them, since no tab can
  *     answer); `plan` runs the CLI's read-only plan mode; `bypassPermissions` switches the session to
  *     Full Access (sandbox and approval prompts disabled);
+ *   - antigravity: `auto` answers the CLI's ACP permission requests with allow-once (the unattended default);
+ *     `default` forwards them to the session's tab (an unattended run declines them, since no tab can
+ *     answer); `plan` runs the CLI's read-only plan mode; `acceptEdits` lets it edit files without asking;
  *   - cursor: its CLI cannot ask, so bypass is the only mode.
  */
 export const AGENT_PERMISSION_MODES: Readonly<Record<string, readonly string[]>> = {
@@ -31,6 +34,7 @@ export const AGENT_PERMISSION_MODES: Readonly<Record<string, readonly string[]>>
   codex: ['bypassPermissions', 'acceptEdits'],
   opencode: ['bypassPermissions', 'default'],
   traecli: ['auto', 'default', 'bypassPermissions', 'plan'],
+  antigravity: ['auto', 'default', 'acceptEdits', 'plan'],
   cursor: ['bypassPermissions'],
 };
 
@@ -78,6 +82,7 @@ type AgentRouterDependencies = {
   queryOmp: ProviderRunFunction;
   queryOpenclaw: ProviderRunFunction;
   queryTraecli: ProviderRunFunction;
+  queryAntigravity: ProviderRunFunction;
   GithubClient: typeof import('@octokit/rest').Octokit;
 };
 
@@ -109,6 +114,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
   const queryOmp = dependencies.queryOmp;
   const queryOpenclaw = dependencies.queryOpenclaw;
   const queryTraecli = dependencies.queryTraecli;
+  const queryAntigravity = dependencies.queryAntigravity;
   const Octokit = dependencies.GithubClient;
   const router = express.Router();
 
@@ -740,7 +746,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                          - Source for auto-generated branch names (if createBranch=true and no branchName)
    *                          - Fallback for PR title if no commits are made
    *
-   * @param {string} provider - (Optional) AI provider to use. Options: 'claude' | 'cursor' | 'codex' | 'opencode' | 'dsh' | 'workbuddy' | 'pi' | 'zcode' | 'omp' | 'openclaw' | 'traecli'
+   * @param {string} provider - (Optional) AI provider to use. Options: 'claude' | 'cursor' | 'codex' | 'opencode' | 'dsh' | 'workbuddy' | 'pi' | 'zcode' | 'omp' | 'openclaw' | 'traecli' | 'antigravity'
    *                           Default: 'claude'
    *
    * @param {boolean} stream - (Optional) Enable Server-Sent Events (SSE) streaming for real-time updates.
@@ -779,6 +785,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                                   codex: bypassPermissions | acceptEdits (workspace-write sandbox, never asks)
    *                                   opencode: bypassPermissions | default;  cursor: bypassPermissions
    *                                   traecli: auto | default | bypassPermissions | plan
+   *                                   antigravity: auto | default | acceptEdits | plan
    *                                   Claude default/acceptEdits, OpenCode default and TRAE CLI
    *                                   default/plan show approval requests in the session's tab (and are
    *                                   declined when `unattended` is true).
@@ -892,7 +899,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    * Input Validations (400 Bad Request):
    *   - Either githubUrl OR projectPath must be provided (not neither)
    *   - message must be non-empty string
-   *   - provider must be 'claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw', or 'traecli'
+   *   - provider must be 'claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw', 'traecli', or 'antigravity'
    *   - createBranch/createPR requires githubUrl OR projectPath (not neither)
    *   - branchName must pass Git naming rules (if provided)
    *
@@ -1336,6 +1343,23 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
           permissionMode,
           // An API caller has no tab to answer an approval request raised in
           // `default`/`plan`, so the runtime declines it instead of waiting.
+          unattended
+        }, run.writer);
+      } else if (provider === 'antigravity') {
+        console.log('🤖 Starting Antigravity session');
+
+        await queryAntigravity(message.trim(), {
+          projectPath: finalProjectPath,
+          cwd: finalProjectPath,
+          sessionId: appSessionId,
+          model: model || providerModels?.DEFAULT,
+          effort,
+          // `auto` keeps the CLI's ask-before-edit mode and answers the
+          // requests; `acceptEdits` lets it edit without asking; `plan` is
+          // read-only.
+          permissionMode,
+          // An API caller has no tab to answer an approval request, so the
+          // runtime declines it instead of waiting.
           unattended
         }, run.writer);
       }

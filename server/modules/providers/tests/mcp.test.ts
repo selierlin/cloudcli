@@ -407,6 +407,95 @@ test('providerMcpService handles traecli MCP TOML config and capability validati
  * This test covers OpenCode MCP support for user/project config files, JSONC-compatible
  * reads, and validation for unsupported scope/transport combinations.
  */
+test('providerMcpService handles antigravity mcp_config.json and capability validation', { concurrency: false }, async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-mcp-antigravity-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await fs.mkdir(workspacePath, { recursive: true });
+  const previousGeminiDir = process.env.GEMINI_DIR;
+  delete process.env.GEMINI_DIR;
+
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  try {
+    const configDir = path.join(tempRoot, '.gemini', 'config');
+    const configPath = path.join(configDir, 'mcp_config.json');
+    await fs.mkdir(configDir, { recursive: true });
+    // The CLI owns this document; its other keys and its own entries must
+    // survive an edit from the app.
+    await fs.writeFile(
+      configPath,
+      JSON.stringify({
+        general: { telemetry: false },
+        mcpServers: {
+          'agy-native': { command: 'node', args: ['native.js'], disabled: true },
+        },
+      }, null, 2),
+      'utf8',
+    );
+
+    await providerMcpService.upsertProviderMcpServer('antigravity', {
+      name: 'agy-user-stdio',
+      scope: 'user',
+      transport: 'stdio',
+      command: 'python',
+      args: ['server.py'],
+      env: { API_KEY: 'x' },
+    });
+
+    await providerMcpService.upsertProviderMcpServer('antigravity', {
+      name: 'agy-user-http',
+      scope: 'user',
+      transport: 'http',
+      url: 'https://agy.example.com/mcp',
+      headers: { 'X-Custom-Header': 'value' },
+    });
+
+    const config = await readJson(configPath);
+    const servers = config.mcpServers as Record<string, Record<string, unknown>>;
+    assert.equal(servers['agy-user-stdio']?.command, 'python');
+    assert.deepEqual(servers['agy-user-stdio']?.args, ['server.py']);
+    assert.equal(servers['agy-user-stdio']?.disabled, false);
+    // `url` is the documented key; `serverUrl` is only read for older files.
+    assert.equal(servers['agy-user-http']?.url, 'https://agy.example.com/mcp');
+    assert.equal(servers['agy-user-http']?.serverUrl, undefined);
+    assert.equal(servers['agy-user-http']?.disabled, false);
+    // Unrelated top-level keys and the CLI's own disabled entry survive.
+    assert.deepEqual(config.general, { telemetry: false });
+    assert.equal(servers['agy-native']?.disabled, true);
+
+    const grouped = await providerMcpService.listProviderMcpServers('antigravity', { workspacePath });
+    const stdio = grouped.user.find((server) => server.name === 'agy-user-stdio');
+    const http = grouped.user.find((server) => server.name === 'agy-user-http');
+    assert.equal(stdio?.transport, 'stdio');
+    assert.equal(stdio?.env?.API_KEY, '<redacted>');
+    assert.equal(http?.transport, 'http');
+    assert.equal(http?.headers?.['X-Custom-Header'], '<redacted>');
+    assert.deepEqual(grouped.project, []);
+    assert.equal((await fs.stat(configPath)).mode & 0o777, 0o600);
+
+    await assert.rejects(
+      providerMcpService.upsertProviderMcpServer('antigravity', {
+        name: 'agy-project',
+        scope: 'project',
+        transport: 'stdio',
+        command: 'node',
+        workspacePath,
+      }),
+      (error: unknown) =>
+        error instanceof AppError
+        && error.code === 'MCP_SCOPE_NOT_SUPPORTED'
+        && error.statusCode === 400,
+    );
+  } finally {
+    if (previousGeminiDir === undefined) {
+      delete process.env.GEMINI_DIR;
+    } else {
+      process.env.GEMINI_DIR = previousGeminiDir;
+    }
+    restoreHomeDir();
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
 test('providerMcpService handles opencode MCP config and capability validation', { concurrency: false }, async () => {
   const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-mcp-opencode-'));
   const workspacePath = path.join(tempRoot, 'workspace');
@@ -595,10 +684,11 @@ test('providerMcpService global adder writes to every provider and degrades per 
       workspacePath,
     });
 
-    assert.equal(globalResult.length, 11);
-    // DSH, Pi, and TRAE CLI have no project scope, and OMP's and OpenClaw's MCP
-    // servers are harness-managed; WorkBuddy and ZCode persist their native MCP
-    // config and therefore participate in the global add operation.
+    assert.equal(globalResult.length, 12);
+    // DSH, Pi, TRAE CLI and Antigravity have no project scope, and OMP's and
+    // OpenClaw's MCP servers are harness-managed; WorkBuddy and ZCode persist
+    // their native MCP config and therefore participate in the global add
+    // operation.
     const dshEntry = globalResult.find((entry) => entry.provider === 'dsh');
     assert.equal(dshEntry?.created, false);
     const piEntry = globalResult.find((entry) => entry.provider === 'pi');
@@ -609,6 +699,8 @@ test('providerMcpService global adder writes to every provider and degrades per 
     assert.equal(openclawEntry?.created, false);
     const traecliEntry = globalResult.find((entry) => entry.provider === 'traecli');
     assert.equal(traecliEntry?.created, false);
+    const antigravityEntry = globalResult.find((entry) => entry.provider === 'antigravity');
+    assert.equal(antigravityEntry?.created, false);
     assert.ok(
       globalResult
         .filter((entry) =>
@@ -616,7 +708,8 @@ test('providerMcpService global adder writes to every provider and degrades per 
           && entry.provider !== 'pi'
           && entry.provider !== 'omp'
           && entry.provider !== 'openclaw'
-          && entry.provider !== 'traecli')
+          && entry.provider !== 'traecli'
+          && entry.provider !== 'antigravity')
         .every((entry) => entry.created === true),
     );
 
@@ -649,7 +742,7 @@ test('providerMcpService global adder writes to every provider and degrades per 
       workspacePath,
     });
 
-    assert.equal(sseResult.length, 11);
+    assert.equal(sseResult.length, 12);
     assert.deepEqual(
       sseResult.filter((entry) => entry.created).map((entry) => entry.provider).sort(),
       ['claude', 'workbuddy', 'zcode'],
@@ -675,7 +768,7 @@ test('providerMcpService global adder writes to every provider and degrades per 
       workspacePath,
     });
 
-    assert.equal(localResult.length, 11);
+    assert.equal(localResult.length, 12);
     assert.deepEqual(
       localResult.filter((entry) => entry.created).map((entry) => entry.provider).sort(),
       ['claude', 'workbuddy'],

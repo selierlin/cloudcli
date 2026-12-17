@@ -123,6 +123,8 @@ async function renderAccountCategory(agent: AgentProvider) {
       onTraecliPermissionModeChange={() => {}}
       opencodePermissionMode="default"
       onOpenCodePermissionModeChange={() => {}}
+      antigravityPermissionMode="default"
+      onAntigravityPermissionModeChange={() => {}}
       projects={[]}
     />,
   );

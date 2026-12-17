@@ -57,6 +57,12 @@ export { getOpenclawCommand } from './list/openclaw/openclaw-auth.provider.js';
 // TUI at its resolved absolute path (not reliant on the PTY's PATH).
 export { getTraecliCommand } from './list/traecli/traecli-auth.provider.js';
 
+// getAntigravityCommand: used by the websocket shell service to spawn the
+// Antigravity CLI at its resolved absolute path (not reliant on the PTY's PATH).
+// buildAntigravityEnv: the same shell spawn needs the gateway credentials the
+// daemon's environment does not export.
+export { buildAntigravityEnv, getAntigravityCommand } from './list/antigravity/antigravity-auth.provider.js';
+
 // sideQuestionsService: used by the websocket module's `chat.side_question` handler and
 // the provider routes' side-question endpoints. State is in memory; a new
 // service instance starts empty, as after a CloudCLI restart.
