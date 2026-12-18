@@ -108,7 +108,6 @@ test('a thinking message does not render a second timestamp footer', () => {
         prevMessage={null}
         createDiff={createDiff}
         provider="claude"
-        showThinking
       />
     </UiPreferencesProvider>,
   );
@@ -140,8 +139,8 @@ test('an assistant message offers branching and side questions in one overflow m
     </UiPreferencesProvider>,
   );
 
-  // Both actions are rare next to copy and speak, so neither gets a permanent
-  // icon of its own on the answer's footer.
+  // These actions live in the overflow menu instead of claiming permanent
+  // icons of their own on the answer's footer.
   assert.equal(container.querySelector('button[aria-label="message.forkFromHere"]'), null);
   assert.equal(container.querySelector('button[aria-label="message.askAsideFromHere"]'), null);
 
@@ -152,10 +151,17 @@ test('an assistant message offers branching and side questions in one overflow m
   const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
   assert.deepEqual(
     items.map((item) => item.textContent?.trim()),
-    ['message.forkFromHere', 'message.askAsideFromHere'],
+    [
+      'copyMessage.copyAsMarkdown',
+      'copyMessage.copyAsText',
+      'message.forkFromHere',
+      'message.askAsideFromHere',
+    ],
   );
 
-  fireEvent.click(items[0]);
+  const forkItem = items.find((item) => item.textContent?.includes('message.forkFromHere'));
+  assert.ok(forkItem, 'expected the fork item to be rendered');
+  fireEvent.click(forkItem);
   assert.equal(forkedMessage, message);
 
   // Selecting an item closes the menu, so the second one is reached through a
@@ -166,6 +172,28 @@ test('an assistant message offers branching and side questions in one overflow m
   assert.ok(asideItem, 'expected the side-question item to be rendered');
   fireEvent.click(asideItem);
   assert.equal(asideMessage, message);
+});
+
+test('an assistant reply shows share in place of copy and starts a whole-turn selection', () => {
+  const message = assistantMessage(false);
+  const onSelectExportRow = vi.fn();
+  const { container } = render(
+    <UiPreferencesProvider>
+      <MessageComponent
+        message={message}
+        prevMessage={null}
+        createDiff={createDiff}
+        provider="claude"
+        onSelectExportRow={onSelectExportRow}
+      />
+    </UiPreferencesProvider>,
+  );
+
+  assert.equal(container.querySelector('button[aria-label="copyMessage.copy"]'), null);
+  const shareButton = container.querySelector<HTMLButtonElement>('button[aria-label="message.share"]');
+  assert.ok(shareButton, 'expected the answer footer to show a share button');
+  fireEvent.click(shareButton);
+  assert.deepEqual(onSelectExportRow.mock.calls, [[message, true]]);
 });
 
 test('a user message carries no branching or side-question actions', () => {
@@ -192,6 +220,11 @@ test('a user message carries no branching or side-question actions', () => {
   assert.equal(container.querySelector('button[aria-label="message.moreActions"]'), null);
   assert.equal(container.querySelector('button[aria-label="message.forkFromHere"]'), null);
   assert.equal(container.querySelector('button[aria-label="message.askAsideFromHere"]'), null);
+  assert.equal(container.querySelector('button[aria-label="message.share"]'), null);
+  assert.ok(
+    container.querySelector('button[aria-label="copyMessage.copy"]'),
+    'expected the question to keep its visible copy control',
+  );
 });
 
 test('a user message with attachments does not expose edit-and-resend', () => {

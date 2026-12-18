@@ -16,19 +16,14 @@ export default function ChatSettingsTab() {
     <div className="space-y-8">
       <SettingsSection title={t('quickSettings.sections.toolDisplay')}>
         <SettingsCard divided>
-          <SettingsRow label={t('quickSettings.showRawParameters')}>
+          <SettingsRow
+            label={t('quickSettings.showOnlyFinalAnswer')}
+            description={t('quickSettings.showOnlyFinalAnswerDescription')}
+          >
             <SettingsToggle
-              checked={preferences.showRawParameters}
-              onChange={(value) => setPreference('showRawParameters', value)}
-              ariaLabel={t('quickSettings.showRawParameters')}
-            />
-          </SettingsRow>
-
-          <SettingsRow label={t('quickSettings.showThinking')}>
-            <SettingsToggle
-              checked={preferences.showThinking}
-              onChange={(value) => setPreference('showThinking', value)}
-              ariaLabel={t('quickSettings.showThinking')}
+              checked={preferences.showOnlyFinalAnswer}
+              onChange={(value) => setPreference('showOnlyFinalAnswer', value)}
+              ariaLabel={t('quickSettings.showOnlyFinalAnswer')}
             />
           </SettingsRow>
         </SettingsCard>

@@ -20,6 +20,7 @@
     "editAndResend": "Edit and resend",
     "forkFromHere": "Fork from here",
     "askAsideFromHere": "Ask a side question from here",
+    "share": "Share",
     "moreActions": "More actions",
     "forkFailed": "Could not branch this conversation. Please try again.",
     "forkWorkspaceRewind": "Branching here would revert the workspace files this conversation changed afterwards. Branch from a later message, or from the end.",
@@ -119,8 +120,20 @@
       "narrationCount": "{{count}} text replies",
       "toolCount": "{{count}} tool calls",
       "loadedToolCount": "{{count}} loaded tool calls",
-      "attention": "needs attention",
-      "truncated": "earlier history not loaded"
+      "thinkingCount": "{{count}} thinking blocks",
+      "failureCount": "{{count}} failures",
+      "truncated": "earlier history not loaded",
+      "activity": {
+        "thinking": "Thinking",
+        "command": "Running command",
+        "tool": "Calling tool",
+        "subagent": "Subagent running",
+        "waitingAnswer": "Waiting for your answer",
+        "waitingConfirm": "Waiting for confirmation",
+        "replying": "Generating reply",
+        "compacting": "Compacting conversation",
+        "running": "Running"
+      }
     },
     "selection": {
       "enter": "Select messages",
@@ -136,10 +149,8 @@
     "share": {
       "title": "Share conversation",
       "description": "Publish {{count}} messages as a public link.",
-      "building": "Building the snapshot…",
       "warning": "Anyone with the link can open it — no sign-in required.",
-      "create": "Create link",
-      "creating": "Creating…",
+      "creating": "Creating link…",
       "linkLabel": "Share link",
       "copy": "Copy link",
       "copied": "Copied",
@@ -150,7 +161,9 @@
       "revoked": "The link was revoked. Anyone holding it can no longer open it.",
       "error": "Sharing failed. Please try again.",
       "retry": "Retry",
-      "close": "Close"
+      "close": "Close",
+      "copiedHint": "Copied to clipboard.",
+      "copyFailed": "Copy failed. Select the link and copy it manually."
     }
   },
   "json": {

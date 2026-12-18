@@ -93,8 +93,8 @@
       "share": "Share link…"
     },
     "theme": "Theme",
-    "showRawParameters": "Show raw parameters",
-    "showThinking": "Show thinking",
+    "showOnlyFinalAnswer": "Show only the final answer",
+    "showOnlyFinalAnswerDescription": "When on, earlier replies fold into the process run and only the last one stays visible. Turn off to show every reply inline.",
     "sendByCtrlEnter": "Send by Ctrl+Enter",
     "voiceEnabled": "Voice (mic + read aloud)",
     "sendByCtrlEnterDescription": "When enabled, pressing Ctrl+Enter will send the message instead of just Enter. This is useful for IME users to avoid accidental sends.",
@@ -1665,7 +1665,7 @@
     }
   },
   "shares": {
-    "description": "Published conversation links. Revoking one takes it down immediately and deletes the stored snapshot.",
+    "description": "Published conversation links. Revoking one takes it down immediately and deletes the stored snapshot. Expired links stay here for 30 days and can be renewed, revoked, or left to be cleaned up automatically.",
     "empty": "Nothing has been shared yet. Use Share in the export panel or while selecting messages.",
     "loading": "Loading…",
     "loadFailed": "Could not load shared links",
@@ -1682,7 +1682,17 @@
     "statusRevoked": "Revoked",
     "untitled": "Untitled conversation",
     "linkUnavailable": "This link was published by an older version, so it cannot be shown again — only revoked.",
-    "confirmRevoke": "Revoking stops this link immediately and cannot be undone. Revoke it?"
+    "confirmRevoke": "Revoking stops this link immediately and cannot be undone. Revoke it?",
+    "statusExpired": "Expired",
+    "expiredAt": "expired {{time}}",
+    "renew": "Renew",
+    "renewing": "Renewing…",
+    "renewTitle": "Renew shared link",
+    "renewDaysLabel": "Days to add",
+    "renewHint": "Counts from the current expiry, or from now if the link has already expired.",
+    "renewInvalid": "Enter a whole number from 1 to 365.",
+    "cancel": "Cancel",
+    "renewConfirm": "Renew link"
   },
   "scheduledTasks": {
     "title": "Scheduled tasks",

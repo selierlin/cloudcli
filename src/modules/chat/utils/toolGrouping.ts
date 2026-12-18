@@ -60,8 +60,6 @@ type GroupableToolRun = (ChatMessage & { toolName: string })[];
 type CachedToolGroup = {
   /** The exact run the group was built from; reused only while every row keeps its identity. */
   run: GroupableToolRun;
-  /** Hidden reasoning both joins runs and changes what the preview names, so it is part of the key. */
-  showThinking: boolean;
   group: ToolGroupItem;
 };
 
@@ -79,10 +77,10 @@ function isSameRun(cachedRun: GroupableToolRun, run: GroupableToolRun): boolean 
 }
 
 /** The group object for a run, reused unchanged while the run's rows are unchanged. */
-function getToolGroup(run: GroupableToolRun, showThinking: boolean): ToolGroupItem {
+function getToolGroup(run: GroupableToolRun): ToolGroupItem {
   const first = run[0];
   const cached = toolGroupCache.get(first);
-  if (cached && cached.showThinking === showThinking && isSameRun(cached.run, run)) {
+  if (cached && isSameRun(cached.run, run)) {
     return cached.group;
   }
 
@@ -94,7 +92,7 @@ function getToolGroup(run: GroupableToolRun, showThinking: boolean): ToolGroupIt
     preview: buildGroupPreview(run),
     activitySummary: summarizeToolGroupActivity(run),
   };
-  toolGroupCache.set(first, { run, showThinking, group });
+  toolGroupCache.set(first, { run, group });
   return group;
 }
 
@@ -113,13 +111,6 @@ function isGroupableToolMessage(message: ChatMessage): message is ChatMessage & 
   );
 }
 
-// Messages that render nothing (e.g. reasoning hidden when showThinking is off)
-// shouldn't split an otherwise-continuous run of the same tool — providers like
-// Codex interleave hidden reasoning between consecutive tool calls.
-function rendersNothing(message: ChatMessage, showThinking: boolean): boolean {
-  return Boolean(message.isThinking && !showThinking);
-}
-
 function parseToolInput(toolInput: unknown): unknown {
   if (typeof toolInput !== 'string') {
     return toolInput;
@@ -132,9 +123,9 @@ function parseToolInput(toolInput: unknown): unknown {
   }
 }
 
-function getToolInputPreview(message: ChatMessage): string {
+export function getToolInputPreview(message: ChatMessage): string {
   const config = getToolConfig(message.toolName || 'UnknownTool').input;
-  const parsedInput = parseToolInput(message.toolInput);
+  const parsedInput = parseToolInput(message.toolInput) ?? {};
   const title = typeof config.title === 'function' ? config.title(parsedInput) : config.title;
   const value = config.getValue?.(parsedInput);
 
@@ -213,10 +204,7 @@ function buildGroupPreview(messages: ChatMessage[]): string {
   return extraCount > 0 ? `${previewText}, +${extraCount} more` : previewText;
 }
 
-export function groupConsecutiveTools(
-  messages: ChatMessage[],
-  showThinking: boolean = true,
-): MessageListItem[] {
+export function groupConsecutiveTools(messages: ChatMessage[]): MessageListItem[] {
   const items: MessageListItem[] = [];
   let index = 0;
 
@@ -234,27 +222,16 @@ export function groupConsecutiveTools(
 
     while (nextIndex < messages.length) {
       const candidate = messages[nextIndex];
-
-      // Skip invisible interleaved messages so they don't break the run.
-      if (rendersNothing(candidate, showThinking)) {
-        nextIndex += 1;
-        continue;
-      }
-
-      if (isGroupableToolMessage(candidate)) {
-        run.push(candidate);
-        nextIndex += 1;
-        continue;
-      }
-
-      break;
+      if (!isGroupableToolMessage(candidate)) break;
+      run.push(candidate);
+      nextIndex += 1;
     }
 
     // A one-tool run deliberately uses the same container and key shape as a
     // later multi-tool group. Otherwise arrival of tool two moves tool one to
     // a different React subtree, losing its DOM identity, expanded output and
     // measured height in one large layout jump.
-    items.push(getToolGroup(run, showThinking));
+    items.push(getToolGroup(run));
 
     index = nextIndex;
   }

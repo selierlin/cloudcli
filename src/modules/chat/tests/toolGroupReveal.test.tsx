@@ -37,7 +37,7 @@ const readBatch = (count: number): ChatMessage[] =>
 describe('tool group search reveal', () => {
   it('folds a process-run batch only once it outgrows three calls', () => {
     const renderBatch = (count: number) => {
-      const [group] = groupConsecutiveTools(readBatch(count), true);
+      const [group] = groupConsecutiveTools(readBatch(count));
       expect(isToolGroupItem(group)).toBe(true);
       if (!isToolGroupItem(group)) return null;
 
@@ -72,7 +72,7 @@ describe('tool group search reveal', () => {
   });
 
   it('does not repeat the process harness identity when its tool batch opens', () => {
-    const [group] = groupConsecutiveTools(readBatch(4), true);
+    const [group] = groupConsecutiveTools(readBatch(4));
     expect(isToolGroupItem(group)).toBe(true);
     if (!isToolGroupItem(group)) return;
 
@@ -106,7 +106,7 @@ describe('tool group search reveal', () => {
         isToolUse: true, toolName: 'Read', toolInput: { file_path: '/repo/b.ts' }, toolStatus: 'completed',
       },
     ];
-    const [group] = groupConsecutiveTools(messages, true);
+    const [group] = groupConsecutiveTools(messages);
     expect(isToolGroupItem(group)).toBe(true);
     if (!isToolGroupItem(group)) return;
 
@@ -144,7 +144,7 @@ describe('tool group search reveal', () => {
   });
 
   it('retains a parent-owned tool disclosure across remounts', () => {
-    const [group] = groupConsecutiveTools(readBatch(4), true);
+    const [group] = groupConsecutiveTools(readBatch(4));
     expect(isToolGroupItem(group)).toBe(true);
     if (!isToolGroupItem(group)) return;
 

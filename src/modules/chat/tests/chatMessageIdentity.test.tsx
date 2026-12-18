@@ -226,7 +226,7 @@ test('folds a failed tool call with the rest of the process run', () => {
   const processToggle = view.getByRole('button', { name: /transcript.executionProcess.execution/ });
   assert.equal(processToggle.getAttribute('aria-expanded'), 'false');
   // It stays discoverable from the summary, which is what the reader sees.
-  assert.match(processToggle.textContent ?? '', /transcript\.executionProcess\.attention/);
+  assert.match(processToggle.textContent ?? '', /transcript\.executionProcess\.failureCount/);
 
   fireEvent.click(processToggle);
   assert.ok(view.getByTestId('tool-group').textContent?.includes('failed-tool:error'));
@@ -261,7 +261,6 @@ test('an opened process run shows narration while reasoning and tools remain fol
       <ChatMessagesPane
         {...paneProps([user, reasoning, tool, answer])}
         isProcessing={false}
-        showThinking
       />
     </UiPreferencesProvider>,
   );
@@ -302,14 +301,13 @@ test('a streaming reasoning member reveals itself in an opened process run and f
     <UiPreferencesProvider>
       <ChatMessagesPane
         {...paneProps([user, liveThought('live private thought')])}
-        showThinking
       />
     </UiPreferencesProvider>,
   );
 
-  // The active-run summary carries the streaming thinking tail; expanding the
+  // The active-run summary carries the generic thinking label; expanding the
   // run reveals the block already open instead of a folded trigger.
-  fireEvent.click(view.getByRole('button', { name: /live private thought/ }));
+  fireEvent.click(view.getByRole('button', { name: /transcript\.executionProcess\.activity\.thinking/ }));
   const thinkingToggle = view.getByRole('button', { name: /Thinking/ });
   assert.equal(thinkingToggle.getAttribute('aria-expanded'), 'true');
   assert.match(view.container.textContent ?? '', /live private thought/);
@@ -320,7 +318,6 @@ test('a streaming reasoning member reveals itself in an opened process run and f
     <UiPreferencesProvider>
       <ChatMessagesPane
         {...paneProps([user, { ...liveThought('live private thought'), isStreaming: false }])}
-        showThinking
       />
     </UiPreferencesProvider>,
   );
@@ -349,12 +346,11 @@ test('closing a streaming reasoning member keeps it closed while it keeps stream
     <UiPreferencesProvider>
       <ChatMessagesPane
         {...paneProps([user, liveThought('second live thought')])}
-        showThinking
       />
     </UiPreferencesProvider>,
   );
 
-  fireEvent.click(view.getByRole('button', { name: /second live thought/ }));
+  fireEvent.click(view.getByRole('button', { name: /transcript\.executionProcess\.activity\.thinking/ }));
   const thinkingToggle = view.getByRole('button', { name: /Thinking/ });
   assert.equal(thinkingToggle.getAttribute('aria-expanded'), 'true');
 
@@ -367,14 +363,13 @@ test('closing a streaming reasoning member keeps it closed while it keeps stream
     <UiPreferencesProvider>
       <ChatMessagesPane
         {...paneProps([user, liveThought('second live thought grows longer')])}
-        showThinking
       />
     </UiPreferencesProvider>,
   );
   const stillClosed = view.getByRole('button', { name: /Thinking/ });
   assert.equal(stillClosed.getAttribute('aria-expanded'), 'false');
-  // The summary label legitimately carries the activity text; the disclosure
-  // itself must stay collapsed despite continued streaming.
+  // The summary label legitimately carries the thinking activity; the
+  // disclosure itself must stay collapsed despite continued streaming.
   assert.equal(
     view.container.querySelector('.reasoning-collapse-content')?.getAttribute('data-state'),
     'closed',
@@ -432,7 +427,6 @@ test('search opens only the targeted reasoning inside its process run', () => {
       <ChatMessagesPane
         {...paneProps([user, firstReasoning, secondReasoning, answer])}
         isProcessing={false}
-        showThinking
         revealRequest={{
           sessionId: 'session-1',
           messageKey: getTranscriptMessageKey(secondReasoning),
@@ -471,7 +465,6 @@ test('a reveal names its row by key when two rows share a timestamp', () => {
       <ChatMessagesPane
         {...paneProps([user, firstReasoning, secondReasoning, answer])}
         isProcessing={false}
-        showThinking
         revealRequest={{
           sessionId: 'session-1',
           messageKey: getTranscriptMessageKey(secondReasoning),
@@ -560,7 +553,6 @@ test('a reveal opens the targeted reasoning once, then the reader owns the fold'
       <ChatMessagesPane
         {...paneProps([user, reasoning, answer])}
         isProcessing={false}
-        showThinking
         revealRequest={{
           sessionId: 'session-1',
           messageKey: getTranscriptMessageKey(reasoning),
@@ -617,6 +609,7 @@ test('keeps only the final assistant prose visible until its single process run 
       <ChatMessagesPane
         {...paneProps([user, tool, progress, nextTool, finalAnswer])}
         isProcessing={false}
+        showOnlyFinalAnswer
       />
     </UiPreferencesProvider>,
   );
@@ -632,6 +625,38 @@ test('keeps only the final assistant prose visible until its single process run 
   assert.notEqual(progressRow?.getAttribute('aria-hidden'), 'true');
   assert.ok(progressRow?.querySelector('.process-run-narration'));
   assert.equal(view.getAllByText('messageTypes.claude').length, 1);
+});
+
+test('shows every assistant prose segment outside the process run by default', () => {
+  const user: ChatMessage = {
+    id: 'user', type: 'user', content: 'Review and commit', timestamp: '2026-09-16T10:00:00.000Z',
+  };
+  const tool: ChatMessage = {
+    id: 'tool', type: 'assistant', content: '', timestamp: '2026-09-16T10:00:01.000Z',
+    isToolUse: true, toolName: 'Read', toolInput: { file_path: '/repo/a.ts' }, toolStatus: 'completed',
+  };
+  const progress: ChatMessage = {
+    id: 'progress', type: 'assistant', content: 'Commit 3: sediment docs.', timestamp: '2026-09-16T10:00:02.000Z',
+  };
+  const finalAnswer: ChatMessage = {
+    id: 'final', type: 'assistant', content: 'Review and commits completed.', timestamp: '2026-09-16T10:00:04.000Z',
+  };
+  const view = render(
+    <UiPreferencesProvider>
+      <ChatMessagesPane
+        {...paneProps([user, tool, progress, finalAnswer])}
+        isProcessing={false}
+      />
+    </UiPreferencesProvider>,
+  );
+
+  const progressRow = view.container.querySelector(
+    '[data-message-timestamp="2026-09-16T10:00:02.000Z"]',
+  );
+  assert.ok(progressRow);
+  assert.notEqual(progressRow.getAttribute('aria-hidden'), 'true');
+  assert.equal(progressRow.querySelector('.process-run-narration'), null);
+  assert.match(view.container.textContent ?? '', /Commit 3: sediment docs\./);
 });
 
 test('restores the default folded process state after switching away and back', () => {
@@ -723,7 +748,7 @@ test('keeps provisional prose visible during tool activity and folds it once a n
     };
     const view = render(
       <UiPreferencesProvider>
-        <ChatMessagesPane {...paneProps([user, firstTool, provisionalAnswer])} />
+        <ChatMessagesPane {...paneProps([user, firstTool, provisionalAnswer])} showOnlyFinalAnswer />
       </UiPreferencesProvider>,
     );
     const provisionalRow = view.container.querySelector(
@@ -735,7 +760,10 @@ test('keeps provisional prose visible during tool activity and folds it once a n
     // the folded run, and the live summary does not repeat its text.
     view.rerender(
       <UiPreferencesProvider>
-        <ChatMessagesPane {...paneProps([user, firstTool, provisionalAnswer, nextTool])} />
+        <ChatMessagesPane
+          {...paneProps([user, firstTool, provisionalAnswer, nextTool])}
+          showOnlyFinalAnswer
+        />
       </UiPreferencesProvider>,
     );
     assert.notEqual(provisionalRow?.getAttribute('aria-hidden'), 'true');
@@ -750,7 +778,10 @@ test('keeps provisional prose visible during tool activity and folds it once a n
     };
     view.rerender(
       <UiPreferencesProvider>
-        <ChatMessagesPane {...paneProps([user, firstTool, provisionalAnswer, nextTool, nextAnswer])} />
+        <ChatMessagesPane
+          {...paneProps([user, firstTool, provisionalAnswer, nextTool, nextAnswer])}
+          showOnlyFinalAnswer
+        />
       </UiPreferencesProvider>,
     );
     assert.equal(provisionalRow?.getAttribute('aria-hidden'), 'true');

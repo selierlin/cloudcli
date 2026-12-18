@@ -85,8 +85,6 @@
       "title": "Dışa Aktar"
     },
     "theme": "Tema",
-    "showRawParameters": "Ham parametreleri göster",
-    "showThinking": "Düşünmeyi göster",
     "sendByCtrlEnter": "Ctrl+Enter ile gönder",
     "voiceEnabled": "Ses (mikrofon + sesli okuma)",
     "sendByCtrlEnterDescription": "Etkinleştirildiğinde, Ctrl+Enter'a basmak yalnız Enter yerine mesajı gönderir. IME (girdi metot düzenleyici) kullananlar için yanlışlıkla göndermeyi önler.",

@@ -119,7 +119,7 @@ test('hydrate seeds a preference the server has never seen from its legacy key',
   localStorage.setItem('theme', 'dark');
   localStorage.setItem('tasks-enabled', 'true');
   localStorage.setItem('selected-provider', 'codex');
-  localStorage.setItem('uiPreferences', JSON.stringify({ showThinking: false }));
+  localStorage.setItem('uiPreferences', JSON.stringify({ sidebarVisible: false }));
 
   const store = await loadStore();
   await store.hydrateUserPreferences();
@@ -127,7 +127,7 @@ test('hydrate seeds a preference the server has never seen from its legacy key',
   assert.equal(store.readUserPreference('theme', 'light'), 'dark');
   assert.equal(store.readUserPreference('tasksEnabled', false), true);
   assert.equal(store.readUserPreference('selectedProvider', 'claude'), 'codex');
-  assert.deepEqual(store.readUserPreference('uiPreferences', {}), { showThinking: false });
+  assert.deepEqual(store.readUserPreference('uiPreferences', {}), { sidebarVisible: false });
 
   await vi.advanceTimersByTimeAsync(500);
   assert.equal(saved.length, 1, 'the migrated values are pushed up in one request');

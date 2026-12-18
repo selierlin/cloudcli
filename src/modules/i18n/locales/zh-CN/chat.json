@@ -20,6 +20,7 @@
     "editAndResend": "编辑并重新发送",
     "forkFromHere": "从此处派生",
     "askAsideFromHere": "从此处侧边提问",
+    "share": "分享",
     "moreActions": "更多操作",
     "forkFailed": "无法派生该会话，请重试。",
     "forkWorkspaceRewind": "从此处派生会回退该消息之后被改动的工作区文件。请改从更靠后的消息或会话末尾派生。",
@@ -109,11 +110,23 @@
       "narration": "过程记录",
       "execution": "执行过程",
       "inProgress": "执行中",
-      "narrationCount": "含 {{count}} 段正文",
+      "narrationCount": "{{count}} 段正文",
       "toolCount": "{{count}} 次工具调用",
       "loadedToolCount": "已加载 {{count}} 次工具调用",
-      "attention": "需要处理",
-      "truncated": "较早记录未加载"
+      "thinkingCount": "{{count}} 段思考",
+      "failureCount": "{{count}} 次失败",
+      "truncated": "较早记录未加载",
+      "activity": {
+        "thinking": "思考中",
+        "command": "执行命令中",
+        "tool": "调用工具中",
+        "subagent": "子代理执行中",
+        "waitingAnswer": "等待你的回答",
+        "waitingConfirm": "等待确认",
+        "replying": "生成回复中",
+        "compacting": "压缩对话中",
+        "running": "执行中"
+      }
     },
     "selection": {
       "enter": "选择消息",
@@ -129,10 +142,8 @@
     "share": {
       "title": "分享对话",
       "description": "将 {{count}} 条消息生成一个公开链接。",
-      "building": "正在生成快照…",
       "warning": "任何拿到链接的人都能打开，无需登录。",
-      "create": "创建链接",
-      "creating": "正在创建…",
+      "creating": "正在创建链接…",
       "linkLabel": "分享链接",
       "copy": "复制链接",
       "copied": "已复制",
@@ -143,7 +154,9 @@
       "revoked": "链接已撤销，持有者将无法再打开。",
       "error": "分享失败，请重试。",
       "retry": "重试",
-      "close": "关闭"
+      "close": "关闭",
+      "copiedHint": "已复制到剪贴板。",
+      "copyFailed": "复制失败，请手动选择链接复制。"
     }
   },
   "json": {

@@ -1,4 +1,7 @@
-import type { ChatMessage } from '@/shared/types';
+import type { ChatMessage, TranscriptSegment } from '@/shared/types';
+import { formatToolDisplayName } from '@/modules/chat/tools/configs/toolConfigs';
+import { readBackgroundTaskStatus } from '@/modules/chat/utils/backgroundTasks';
+import { parseToolPayload } from '@/modules/chat/utils/messageTransforms';
 import { getIntrinsicMessageKey } from '@/modules/chat/utils/messageKeys';
 import {
   isAssistantTextFocusCandidate,
@@ -6,6 +9,27 @@ import {
   keepsVisibleWhenFolded,
   projectTranscriptTurns,
 } from '@/modules/chat/utils/transcriptProjection';
+import { getToolInputPreview } from '@/modules/chat/utils/toolGrouping';
+
+export type ExecutionProcessActivityKind =
+  | 'thinking'
+  | 'command'
+  | 'tool'
+  | 'subagent'
+  | 'waiting-answer'
+  | 'waiting-confirm'
+  | 'replying'
+  | 'compacting'
+  | 'running';
+
+/** What the active process run is doing right now. */
+export type ExecutionProcessActivity = {
+  kind: ExecutionProcessActivityKind;
+  /** Main subject: the command line, tool name, subagent description... */
+  subject?: string;
+  /** Secondary description: Bash's description or a tool input preview. */
+  detail?: string;
+};
 
 export type ExecutionProcessGroup = {
   /** The user-message anchor, absent while the visible window starts mid-turn. */
@@ -16,7 +40,7 @@ export type ExecutionProcessGroup = {
   disclosureAliases: string[];
   isWindowTruncated: boolean;
   memberKeys: Set<string>;
-  /** Attention members, used for the summary's "needs attention" detail. */
+  /** Attention members, kept visible or summarized as failures. */
   attentionKeys: Set<string>;
   /** The subset of attention members that still render while the run is folded. */
   keepVisibleKeys: Set<string>;
@@ -28,9 +52,13 @@ export type ExecutionProcessGroup = {
   labelKind: 'reasoning' | 'execution' | 'narration';
   /** Stable assistant prose rows absorbed once a newer answer supersedes them. */
   narrationKeys: Set<string>;
-  /** Streaming reasoning after the visible vanguard prose, shown as the live run's compact activity label. */
-  activityLabel?: string;
+  /** What the live run is doing now; undefined once the turn settles. */
+  activity?: ExecutionProcessActivity;
   toolCount: number;
+  /** Reasoning segments hidden in the run. */
+  thinkingCount: number;
+  /** Failed tool / error / failed-subagent segments in the run. */
+  failureCount: number;
   /** Ordinary process runs start folded; user and search ownership may reveal them. */
   defaultCollapsed: boolean;
 };
@@ -55,6 +83,7 @@ export function countVisibleTranscriptMessages(
 ): number {
   const { memberDisclosureKeys } = deriveExecutionProcessProjection(messages, getMessageKey, {
     isProcessing: false,
+    showOnlyFinalAnswer: true,
   });
 
   return messages.filter((message) => {
@@ -66,6 +95,12 @@ export function countVisibleTranscriptMessages(
 
 export type ExecutionProcessOptions = {
   isProcessing: boolean;
+  /**
+   * Fold every answer but the newest into the run as narration. Off by
+   * default: all assistant prose stays visible and only reasoning/tool rows
+   * fold, which keeps the reader from losing mid-turn replies behind the fold.
+   */
+  showOnlyFinalAnswer?: boolean;
 };
 
 export { isAssistantTextFocusCandidate, isVisibleUserTurnStart };
@@ -81,6 +116,111 @@ function registerGroup(
 ): void {
   groups.set(group.disclosureKey, group);
   group.memberKeys.forEach((memberKey) => memberDisclosureKeys.set(memberKey, group.disclosureKey));
+}
+
+const COMMAND_TOOL_NAMES = new Set(['Bash', 'PowerShell']);
+const SUBAGENT_TOOL_NAMES = new Set(['Task', 'Agent', 'Workflow']);
+const WAITING_ANSWER_TOOL_NAMES = new Set(['AskUserQuestion']);
+const WAITING_CONFIRM_TOOL_NAMES = new Set(['exit_plan_mode', 'ExitPlanMode']);
+
+function readInputString(message: ChatMessage, key: string): string | undefined {
+  const parsed = parseToolPayload(message.toolInput);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return undefined;
+  }
+  const value = (parsed as Record<string, unknown>)[key];
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function isWaitingTool(message: ChatMessage): boolean {
+  if (!message.isToolUse) return false;
+  if (message.toolResult) return false;
+  return message.toolStatus === 'running'
+    || !['completed', 'error', 'denied', 'stopped'].includes(String(message.toolStatus || ''));
+}
+
+function isRunningTool(message: ChatMessage): boolean {
+  if (!message.isToolUse) return false;
+  if (readBackgroundTaskStatus(message) === 'running') return true;
+  if (message.toolResult) return false;
+  return message.toolStatus === 'running'
+    || !['completed', 'error', 'denied', 'stopped'].includes(String(message.toolStatus || ''));
+}
+
+function isSubagentMessage(message: ChatMessage): boolean {
+  return Boolean(message.isSubagentContainer
+    || message.subagent
+    || message.workflow
+    || SUBAGENT_TOOL_NAMES.has(message.toolName || ''));
+}
+
+function isFailureMessage(message: ChatMessage): boolean {
+  return message.type === 'error'
+    || message.toolResult?.isError === true
+    || ['error', 'denied', 'stopped'].includes(String(message.toolStatus || ''))
+    || message.subagent?.status === 'failed'
+    || message.workflow?.status === 'failed';
+}
+
+function questionDetail(message: ChatMessage): string | undefined {
+  const parsed = parseToolPayload(message.toolInput);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return undefined;
+  }
+  const questions = (parsed as Record<string, unknown>).questions;
+  if (!Array.isArray(questions)) return undefined;
+  const first = questions[0];
+  if (!first || typeof first !== 'object') return undefined;
+  const header = (first as Record<string, unknown>).header;
+  return typeof header === 'string' && header.trim() ? header.trim() : undefined;
+}
+
+function deriveLiveActivity(segments: TranscriptSegment[]): ExecutionProcessActivity | undefined {
+  // Read the tail first: the last active segment is what the run is doing now.
+  for (let index = segments.length - 1; index >= 0; index -= 1) {
+    const segment = segments[index]!;
+    const message = segment.message;
+    if (message.compact?.phase === 'running') {
+      return { kind: 'compacting' };
+    }
+    if (segment.kind === 'reasoning' && message.isStreaming) {
+      return { kind: 'thinking' };
+    }
+    if (WAITING_ANSWER_TOOL_NAMES.has(message.toolName || '') && isWaitingTool(message)) {
+      return { kind: 'waiting-answer', detail: questionDetail(message) };
+    }
+    if (WAITING_CONFIRM_TOOL_NAMES.has(message.toolName || '') && isWaitingTool(message)) {
+      return { kind: 'waiting-confirm' };
+    }
+    if (isSubagentMessage(message) && isRunningTool(message)) {
+      const subject = message.subagent?.description
+        ?? message.taskStatus?.description
+        ?? readInputString(message, 'description')
+        ?? readInputString(message, 'subagent_type')
+        ?? message.workflow?.name
+        ?? getToolInputPreview(message)
+        ?? message.toolName;
+      return { kind: 'subagent', subject };
+    }
+    if (isRunningTool(message)) {
+      if (COMMAND_TOOL_NAMES.has(message.toolName || '')) {
+        return {
+          kind: 'command',
+          subject: readInputString(message, 'command') ?? getToolInputPreview(message),
+          detail: readInputString(message, 'description'),
+        };
+      }
+      return {
+        kind: 'tool',
+        subject: formatToolDisplayName(message.toolName || 'Tool'),
+        detail: getToolInputPreview(message) || undefined,
+      };
+    }
+    if (segment.kind === 'answer' && message.isStreaming) {
+      return { kind: 'replying' };
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -110,9 +250,11 @@ export function deriveExecutionProcessProjection(
       }
     }
     const vanguard = vanguardIndex >= 0 ? turn.segments[vanguardIndex] : undefined;
-    const members = vanguard
-      ? turn.segments.filter((_, index) => index !== vanguardIndex)
-      : turn.segments;
+    const members = options.showOnlyFinalAnswer
+      ? (vanguard
+          ? turn.segments.filter((_, index) => index !== vanguardIndex)
+          : turn.segments)
+      : turn.segments.filter((segment) => segment.kind !== 'answer');
     if (members.length === 0) return;
 
     const turnKey = turn.userMessage
@@ -125,13 +267,8 @@ export function deriveExecutionProcessProjection(
       : `process:tail:${firstMemberKey}`;
     const disclosureKey = turnKey ? `process:turn:${turnKey}` : partialKey;
     const narrationSegments = members.filter((segment) => segment.kind === 'answer');
-    // The live label tracks the tail: reasoning that still streams after the
-    // visible vanguard prose. The vanguard renders in the transcript, so the
-    // summary must not repeat it, and absorbed narration is stale and stays
-    // hidden.
-    const liveActivitySegment = [...members].reverse().find((segment) => (
-      segment.kind === 'reasoning' && Boolean(segment.message.isStreaming)
-    ));
+    const isActiveRun = turnIndex === turns.length - 1 && options.isProcessing;
+    const activity = isActiveRun ? deriveLiveActivity(turn.segments) : undefined;
     const attentionSegments = members.filter((segment) => segment.lifecycle === 'attention');
     const attentionKeys = new Set(attentionSegments.map((segment) => segment.id));
     const keepVisibleKeys = new Set(
@@ -140,6 +277,8 @@ export function deriveExecutionProcessProjection(
         .map((segment) => segment.id),
     );
     const toolCount = members.filter((segment) => segment.kind === 'tool').length;
+    const thinkingCount = members.filter((segment) => segment.kind === 'reasoning').length;
+    const failureCount = members.filter((segment) => isFailureMessage(segment.message)).length;
 
     registerGroup(groups, memberDisclosureKeys, {
       turnKey,
@@ -159,7 +298,7 @@ export function deriveExecutionProcessProjection(
       firstMemberKey,
       hasAttention: attentionKeys.size > 0,
       hasActiveSegments: members.some((segment) => segment.lifecycle === 'active'),
-      isActiveRun: turnIndex === turns.length - 1 && options.isProcessing,
+      isActiveRun,
       labelKind: toolCount > 0
         ? 'execution'
         : members.every((segment) => segment.kind === 'reasoning')
@@ -168,10 +307,10 @@ export function deriveExecutionProcessProjection(
             ? 'narration'
             : 'execution',
       narrationKeys: new Set(narrationSegments.map((segment) => segment.id)),
-      activityLabel: liveActivitySegment?.message.content
-        ? String(liveActivitySegment.message.content)
-        : undefined,
+      activity,
       toolCount,
+      thinkingCount,
+      failureCount,
       defaultCollapsed: true,
     });
   });

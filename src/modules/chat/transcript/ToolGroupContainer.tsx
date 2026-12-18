@@ -31,8 +31,6 @@ type ToolGroupContainerProps = {
   onFileOpen?: (filePath: string, diffInfo?: unknown) => void;
   onShowSettings?: () => void;
   onGrantToolPermission?: (suggestion: ClaudePermissionSuggestion) => PermissionGrantResult | null | undefined;
-  showRawParameters?: boolean;
-  showThinking?: boolean;
   selectedProject?: Project | null;
   provider: LLMProvider | string;
   /** Changes whenever a reveal targets one of this group's tools; opens the batch once. */
@@ -100,8 +98,6 @@ function ToolGroupContainer({
   onFileOpen,
   onShowSettings,
   onGrantToolPermission,
-  showRawParameters,
-  showThinking,
   selectedProject,
   provider,
   revealRequestId,
@@ -185,8 +181,6 @@ function ToolGroupContainer({
           onFileOpen={onFileOpen}
           onShowSettings={onShowSettings}
           onGrantToolPermission={onGrantToolPermission}
-          showRawParameters={showRawParameters}
-          showThinking={showThinking}
           selectedProject={selectedProject}
           provider={provider}
           hidesProcessIdentity={hidesProcessIdentity}

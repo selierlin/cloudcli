@@ -70,8 +70,6 @@
       "title": "Exportieren"
     },
     "theme": "Design",
-    "showRawParameters": "Rohe Parameter anzeigen",
-    "showThinking": "Denken anzeigen",
     "sendByCtrlEnter": "Mit Strg+Enter senden",
     "sendByCtrlEnterDescription": "Wenn aktiviert, sendet Strg+Enter die Nachricht anstelle von Enter. Dies ist nützlich für IME-Benutzer:innen, um versehentliches Senden zu vermeiden.",
     "dragHandle": {

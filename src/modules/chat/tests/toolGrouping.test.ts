@@ -218,39 +218,15 @@ test('a group that can name nothing still accounts for every call', () => {
   assert.equal(group.preview, '+5 more');
 });
 
-test('hidden reasoning between two tool calls does not split the run', () => {
-  // Codex interleaves reasoning between consecutive tool calls; with thinking
-  // turned off those messages render nothing, so splitting on them would show
-  // two ungrouped rows with an invisible gap between them.
+test('visible reasoning splits the run', () => {
   const items = groupConsecutiveTools([
-    toolMessage('Read', { file_path: '/a.ts' }),
-    thinkingMessage(),
-    toolMessage('Read', { file_path: '/b.ts' }),
-  ], false);
-
-  assert.equal(items.length, 1);
-  assert.equal(isToolGroupItem(items[0]), true);
-});
-
-test('reasoning the user can see does split the run', () => {
-  const items = groupConsecutiveTools([
-    toolMessage('Read', { file_path: '/a.ts' }),
-    thinkingMessage(),
-    toolMessage('Read', { file_path: '/b.ts' }),
-  ], true);
-
-  assert.equal(items.length, 3);
-  assert.equal(items.filter(isToolGroupItem).length, 2);
-});
-
-test('showThinking defaults to on, so a caller that omits it does not collapse a visible turn', () => {
-  const withThinkingShown = groupConsecutiveTools([
     toolMessage('Read', { file_path: '/a.ts' }),
     thinkingMessage(),
     toolMessage('Read', { file_path: '/b.ts' }),
   ]);
 
-  assert.equal(withThinkingShown.length, 3);
+  assert.equal(items.length, 3);
+  assert.equal(items.filter(isToolGroupItem).length, 2);
 });
 
 test('a subagent container is never absorbed into a group', () => {
@@ -298,7 +274,7 @@ test('an unchanged run comes back as the same group object', () => {
   assert.equal(groupB.messages, groupA.messages, 'and so must its messages array');
 });
 
-test('a run that grew, changed rows, or changed showThinking is rebuilt', () => {
+test('a run that grew or changed rows is rebuilt', () => {
   const first = toolMessage('Read', { file_path: '/a.ts' });
   const second = toolMessage('Read', { file_path: '/b.ts' });
 
@@ -315,8 +291,4 @@ test('a run that grew, changed rows, or changed showThinking is rebuilt', () => 
   assert.ok(isToolGroupItem(replaced));
   assert.notEqual(replaced, initial);
 
-  // Hidden reasoning both joins runs and changes what the preview names.
-  const [rehidden] = groupConsecutiveTools([first, thinkingMessage(), second], false);
-  assert.ok(isToolGroupItem(rehidden));
-  assert.notEqual(rehidden, initial);
 });

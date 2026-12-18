@@ -73,8 +73,7 @@ type ChatInterfaceProps = {
   onSessionEstablished?: (sessionId: string, context: SessionEstablishedContext) => void;
   onSessionForked?: (sessionId: string, context: SessionEstablishedContext) => void;
   onShowSettings?: () => void;
-  showRawParameters?: boolean;
-  showThinking?: boolean;
+  showOnlyFinalAnswer?: boolean;
   sendByCtrlEnter?: boolean;
   externalMessageUpdate?: number;
   newSessionTrigger?: number;
@@ -123,8 +122,7 @@ function ChatInterface({
   onSessionEstablished,
   onSessionForked,
   onShowSettings,
-  showRawParameters,
-  showThinking,
+  showOnlyFinalAnswer,
   sendByCtrlEnter,
   externalMessageUpdate,
   newSessionTrigger,
@@ -1009,8 +1007,8 @@ function ChatInterface({
   // Set when the last attempt threw; the bar reports it until the next attempt
   // or until the reader leaves the mode.
   const [selectionExportFailed, setSelectionExportFailed] = useState(false);
-  // Publishing has its own confirmation flow, so it stays open independently of
-  // the export buttons and never touches the downloaded file.
+  // Publishing has its own dialog, so it stays open independently of the export
+  // buttons and never touches the downloaded file.
   const [shareSelectionOpen, setShareSelectionOpen] = useState(false);
 
   // Same tail-anchored keys the pane renders, so a row picked before older
@@ -1232,8 +1230,7 @@ function ChatInterface({
               onFileOpen={onFileOpen}
               onShowSettings={onShowSettings}
               onGrantToolPermission={handleGrantToolPermission}
-              showRawParameters={showRawParameters}
-              showThinking={showThinking}
+              showOnlyFinalAnswer={showOnlyFinalAnswer}
               selectedProject={selectedProject}
               // Editing replaces the turn and everything after it, so it is only
               // offered when the session is idle — a half-truncated transcript with
@@ -1400,8 +1397,7 @@ function ChatInterface({
             onPromote={() => { void handleSideAskPromote(); }}
             createDiff={createDiff}
             onFileOpen={onFileOpen}
-            showRawParameters={showRawParameters}
-            showThinking={showThinking}
+            showOnlyFinalAnswer={showOnlyFinalAnswer}
           />
         </TranscriptSessionContext.Provider>
       </MarkdownWorkspaceContext.Provider>

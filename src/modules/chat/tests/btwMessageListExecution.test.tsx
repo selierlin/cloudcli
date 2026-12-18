@@ -43,7 +43,6 @@ const renderList = (messages: ChatMessage[] = conversation) => render(
       provider="claude"
       selectedProject={null}
       createDiff={createDiff}
-      showThinking
       isProcessing={false}
       emptyState={<div>EMPTY_STATE</div>}
     />
@@ -56,7 +55,7 @@ test('a side question folds the process run and keeps the answer', () => {
   const pane = container.querySelector('.chat-messages-pane');
   assert.ok(pane, 'the drawer must carry the transcript pane class so font settings apply');
   assert.equal(
-    container.querySelectorAll('button[aria-expanded="false"]').length,
+    container.querySelectorAll('button[aria-expanded="false"]:not([aria-haspopup="menu"])').length,
     1,
     'the run should start folded',
   );
@@ -78,7 +77,7 @@ test('opening the run puts its member rows back in the transcript', () => {
   const { container } = renderList();
   const assistantRowsWhileFolded = container.querySelectorAll('.chat-message.assistant').length;
 
-  fireEvent.click(container.querySelector('button[aria-expanded="false"]')!);
+  fireEvent.click(container.querySelector('button[aria-expanded="false"]:not([aria-haspopup="menu"])')!);
 
   assert.equal(
     container.querySelectorAll('button[aria-expanded="true"]').length,
@@ -116,7 +115,7 @@ test('a folded run keeps the row that is waiting on the reader', () => {
   const { container } = renderList(withAttention);
 
   assert.equal(
-    container.querySelectorAll('button[aria-expanded="false"]').length,
+    container.querySelectorAll('button[aria-expanded="false"]:not([aria-haspopup="menu"])').length,
     1,
     'the run still starts folded',
   );
@@ -141,7 +140,6 @@ test('an assistant row names the branch\'s harness, so opening another conversat
         provider="pi"
         selectedProject={null}
         createDiff={createDiff}
-        showThinking
         isProcessing={false}
         emptyState={<div>EMPTY_STATE</div>}
       />

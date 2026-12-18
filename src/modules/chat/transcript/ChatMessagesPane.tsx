@@ -236,8 +236,8 @@ type ChatMessagesPaneProps = {
   onGrantToolPermission: (suggestion: { entry: string; toolName: string }) => {
     success: boolean;
   };
-  showRawParameters?: boolean;
-  showThinking?: boolean;
+  /** Apply the user's "final answer only" preference to the process projection. */
+  showOnlyFinalAnswer?: boolean;
   selectedProject: Project;
   /** Loads an already-sent message back into the composer; absent when the provider cannot re-run from a point. */
   onEditMessage?: (message: ChatMessage) => void;
@@ -335,8 +335,7 @@ function ChatMessagesPane({
   onFileOpen,
   onShowSettings,
   onGrantToolPermission,
-  showRawParameters,
-  showThinking,
+  showOnlyFinalAnswer = false,
   selectedProject,
 }: ChatMessagesPaneProps) {
   const { t } = useTranslation('chat');
@@ -434,8 +433,9 @@ function ChatMessagesPane({
     () =>
       deriveExecutionProcessProjection(visibleMessages, getMessageKey, {
         isProcessing,
+        showOnlyFinalAnswer,
       }),
-    [getMessageKey, isProcessing, visibleMessages],
+    [getMessageKey, isProcessing, showOnlyFinalAnswer, visibleMessages],
   );
   // The menu entry on an answer picks its whole turn, question included; a row
   // click picks just that row. Resolving a turn needs the rows and the
@@ -478,8 +478,8 @@ function ChatMessagesPane({
     keys: Set<string>;
   }>({ sessionId, initialized: false, keys: new Set() });
   const groupedVisibleMessages = useMemo(
-    () => groupConsecutiveTools(visibleMessages, Boolean(showThinking)),
-    [visibleMessages, showThinking],
+    () => groupConsecutiveTools(visibleMessages),
+    [visibleMessages],
   );
   const revealedMessage = useMemo(() => {
     if (!revealRequest || revealRequest.sessionId !== sessionId) return undefined;
@@ -795,8 +795,7 @@ function ChatMessagesPane({
                         {executionGroup?.firstMemberKey === itemMessageKeys[0] && (
                           <ExecutionProcessSummary
                             collapsed={isProcessCollapsed}
-                            activityLabel={executionGroup.activityLabel}
-                            hasAttention={executionGroup.hasAttention}
+                            activity={executionGroup.activity}
                             isActiveRun={executionGroup.isActiveRun}
                             isWindowTruncated={executionGroup.isWindowTruncated}
                             labelKind={executionGroup.labelKind}
@@ -804,6 +803,8 @@ function ChatMessagesPane({
                             provider={provider}
                             processEndKey={executionGroup.disclosureKey}
                             toolCount={executionGroup.toolCount}
+                            thinkingCount={executionGroup.thinkingCount}
+                            failureCount={executionGroup.failureCount}
                             onToggle={() => toggleExecutionProcess(executionGroup.disclosureKey, isProcessCollapsed)}
                           />
                         )}
@@ -838,8 +839,6 @@ function ChatMessagesPane({
                             onFileOpen={onFileOpen}
                             onShowSettings={onShowSettings}
                             onGrantToolPermission={onGrantToolPermission}
-                            showRawParameters={showRawParameters}
-                            showThinking={showThinking}
                             selectedProject={selectedProject}
                             provider={provider}
                             revealRequestId={
@@ -890,8 +889,7 @@ function ChatMessagesPane({
                       {executionGroup?.firstMemberKey === messageKey && (
                         <ExecutionProcessSummary
                           collapsed={isProcessCollapsed}
-                          activityLabel={executionGroup.activityLabel}
-                          hasAttention={executionGroup.hasAttention}
+                          activity={executionGroup.activity}
                           isActiveRun={executionGroup.isActiveRun}
                           isWindowTruncated={executionGroup.isWindowTruncated}
                           labelKind={executionGroup.labelKind}
@@ -899,6 +897,8 @@ function ChatMessagesPane({
                           provider={provider}
                           processEndKey={executionGroup.disclosureKey}
                           toolCount={executionGroup.toolCount}
+                          thinkingCount={executionGroup.thinkingCount}
+                          failureCount={executionGroup.failureCount}
                           onToggle={() => toggleExecutionProcess(executionGroup.disclosureKey, isProcessCollapsed)}
                         />
                       )}
@@ -919,8 +919,6 @@ function ChatMessagesPane({
                           onFileOpen={onFileOpen}
                           onShowSettings={onShowSettings}
                           onGrantToolPermission={onGrantToolPermission}
-                          showRawParameters={showRawParameters}
-                          showThinking={showThinking}
                           selectedProject={selectedProject}
                           provider={provider}
                           reasoningPresentation={reasoningPresentation}

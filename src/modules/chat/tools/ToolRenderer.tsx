@@ -29,8 +29,6 @@ type ToolRendererProps = {
   onFileOpen?: (filePath: string, diffInfo?: any) => void;
   createDiff?: (oldStr: string, newStr: string) => DiffLine[];
   selectedProject?: Project | null;
-  showRawParameters?: boolean;
-  rawToolInput?: string;
   /** Provider timestamp for the tool call, used only for elapsed-time display. */
   startTimestamp?: string | number | Date;
   /** Lifecycle the provider reported, when it reports one. Overrides the result-based inference. */
@@ -112,8 +110,6 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
   onFileOpen,
   createDiff,
   selectedProject,
-  showRawParameters = false,
-  rawToolInput,
   startTimestamp,
   toolStatus: reportedStatus,
   disablePluginRenderer = false,
@@ -152,7 +148,7 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
   if (rendererPlugin) {
     if (mode === 'result') return null;
     const hostProps = {
-      toolName, toolInput, toolResult, toolId, onFileOpen, createDiff, selectedProject, showRawParameters, rawToolInput,
+      toolName, toolInput, toolResult, toolId, onFileOpen, createDiff, selectedProject,
       toolStatus: reportedStatus, disablePluginRenderer: true,
     };
     return (
@@ -186,9 +182,7 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
       ? String(parsedData.command || '')
       : typeof toolInput === 'string'
         ? toolInput
-        : typeof rawToolInput === 'string'
-          ? rawToolInput
-          : '';
+        : '';
     const description = typeof parsedData === 'object' && parsedData !== null && 'description' in parsedData
       ? String(parsedData.description || '')
       : undefined;
@@ -262,8 +256,6 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
         content={contentProps.content || ''}
         defaultOpen={displayConfig.defaultOpen ?? false}
         isStreaming={isStreaming}
-        showRawParameters={mode === 'input' && showRawParameters}
-        rawContent={rawToolInput}
         toolName={toolName}
         toolId={toolId}
       />
@@ -401,8 +393,6 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
         defaultOpen={defaultOpen}
         onTitleClick={handleTitleClick}
         badge={badgeElement}
-        showRawParameters={mode === 'input' && showRawParameters}
-        rawContent={rawToolInput}
         toolCategory={getToolCategory(toolName)}
       >
         {contentComponent}

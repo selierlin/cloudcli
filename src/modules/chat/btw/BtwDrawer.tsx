@@ -86,8 +86,7 @@ type BtwDrawerProps = {
   onPromote: () => void;
   createDiff: (oldStr: string, newStr: string) => DiffLine[];
   onFileOpen?: (filePath: string, diffInfo?: unknown) => void;
-  showRawParameters?: boolean;
-  showThinking?: boolean;
+  showOnlyFinalAnswer?: boolean;
 };
 
 /**
@@ -139,8 +138,7 @@ export default function BtwDrawer({
   onPromote,
   createDiff,
   onFileOpen,
-  showRawParameters,
-  showThinking,
+  showOnlyFinalAnswer,
 }: BtwDrawerProps) {
   const { t } = useTranslation('chat');
 
@@ -318,8 +316,7 @@ export default function BtwDrawer({
         selectedProject={selectedProject}
         createDiff={createDiff}
         onFileOpen={onFileOpen}
-        showRawParameters={showRawParameters}
-        showThinking={showThinking}
+        showOnlyFinalAnswer={showOnlyFinalAnswer}
         isProcessing={isProcessing}
         emptyState={(
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">

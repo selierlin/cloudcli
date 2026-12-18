@@ -76,8 +76,6 @@
       "experimental": "Experimentální"
     },
     "darkMode": "Tmavý režim",
-    "showRawParameters": "Zobrazit surové parametry",
-    "showThinking": "Zobrazit přemýšlení",
     "sendByCtrlEnter": "Odesílat pomocí Ctrl+Enter",
     "voiceEnabled": "Hlas (mikrofon + předčítání)",
     "sendByCtrlEnterDescription": "Po zapnutí se zpráva odesílá klávesami Ctrl+Enter místo samotného Enter. Hodí se uživatelům IME, aby zprávy neodesílali omylem.",

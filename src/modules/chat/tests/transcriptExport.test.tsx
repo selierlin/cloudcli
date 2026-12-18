@@ -425,7 +425,12 @@ describe('html export process runs', () => {
     // The chevron is an SVG, so the summary's text is the label alone.
     assert.equal(
       process.querySelector('summary')?.textContent,
-      `${chatT('transcript.executionProcess.execution')} · ${chatT('transcript.executionProcess.toolCount', { count: 1 })}`,
+      [
+        chatT('transcript.executionProcess.execution'),
+        chatT('transcript.executionProcess.narrationCount', { count: 1 }),
+        chatT('transcript.executionProcess.toolCount', { count: 1 }),
+        chatT('transcript.executionProcess.thinkingCount', { count: 1 }),
+      ].join(' · '),
     );
     assert.ok(process.querySelector('summary .chat-export-disclosure-chevron'));
     // Every member row lives inside the fold — including the narration prose,
@@ -477,7 +482,7 @@ describe('html export process runs', () => {
     // A static document folds the run like the chat does; the summary label is
     // the signal that something inside failed.
     assert.equal(process.hasAttribute('open'), false);
-    assert.ok(process.textContent?.includes(chatT('transcript.executionProcess.attention')));
+    assert.ok(process.textContent?.includes(chatT('transcript.executionProcess.failureCount', { count: 1 })));
   });
 
   it('keeps one fold when the vanguard answer splits the run’s members', async () => {

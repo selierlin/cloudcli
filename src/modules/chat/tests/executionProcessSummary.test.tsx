@@ -17,7 +17,6 @@ const renderSummary = (collapsed: boolean, narrationCount = 0) =>
   render(
     <ExecutionProcessSummary
       collapsed={collapsed}
-      hasAttention={false}
       isActiveRun={false}
       isWindowTruncated={false}
       labelKind="execution"
@@ -25,6 +24,8 @@ const renderSummary = (collapsed: boolean, narrationCount = 0) =>
       provider="workbuddy"
       processEndKey="process:test"
       toolCount={17}
+      thinkingCount={3}
+      failureCount={2}
       onToggle={() => {}}
     />,
   );
@@ -54,6 +55,43 @@ describe("execution process summary", () => {
     const view = renderSummary(false, 2);
 
     expect(view.getByRole("button").textContent).not.toContain("text replies");
+  });
+
+  it("reports thinking blocks and failures in the trailing counts", () => {
+    const view = renderSummary(true, 2);
+    const text = view.getByRole("button").textContent ?? "";
+
+    expect(text).toContain("2 text replies");
+    expect(text).toContain("17 tool calls");
+    expect(text).toContain("3 thinking blocks");
+    expect(text).toContain("2 failures");
+    expect(text).not.toContain("needs attention");
+  });
+
+  it("shows the live activity with its subject and detail", () => {
+    const view = render(
+      <ExecutionProcessSummary
+        collapsed
+        activity={{
+          kind: "command",
+          subject: "git status --short",
+          detail: "Check status",
+        }}
+        isActiveRun
+        isWindowTruncated={false}
+        labelKind="execution"
+        provider="claude"
+        processEndKey="process:test"
+        toolCount={1}
+        thinkingCount={1}
+        failureCount={0}
+        onToggle={() => {}}
+      />,
+    );
+
+    expect(view.getByRole("button").textContent).toBe(
+      "Running command · git status --short · Check status · 1 tool calls · 1 thinking blocks",
+    );
   });
 
   it("keeps the harness header above the summary when the process is open", () => {
@@ -87,7 +125,6 @@ describe("execution process summary", () => {
       <div className="chat-messages-pane">
         <ExecutionProcessSummary
           collapsed={false}
-          hasAttention={false}
           isActiveRun={false}
           isWindowTruncated={false}
           labelKind="execution"
@@ -117,7 +154,6 @@ describe("execution process summary", () => {
       <div className="chat-messages-pane">
         <ExecutionProcessSummary
           collapsed={false}
-          hasAttention={false}
           isActiveRun={false}
           isWindowTruncated={false}
           labelKind="execution"
@@ -170,7 +206,6 @@ describe("execution process summary", () => {
         <div data-user-sticky-header data-pinned style={{ top: "-12px" }} />
         <ExecutionProcessSummary
           collapsed={false}
-          hasAttention={false}
           isActiveRun={false}
           isWindowTruncated={false}
           labelKind="execution"
@@ -205,7 +240,6 @@ describe("execution process summary", () => {
         <div data-user-sticky-header data-pinned />
         <ExecutionProcessSummary
           collapsed={false}
-          hasAttention={false}
           isActiveRun={false}
           isWindowTruncated={false}
           labelKind="execution"
@@ -241,7 +275,6 @@ describe("execution process summary", () => {
         <div data-background-tasks-band />
         <ExecutionProcessSummary
           collapsed={false}
-          hasAttention={false}
           isActiveRun={false}
           isWindowTruncated={false}
           labelKind="execution"
@@ -278,7 +311,6 @@ describe("execution process summary", () => {
         <div data-background-tasks-band />
         <ExecutionProcessSummary
           collapsed={false}
-          hasAttention={false}
           isActiveRun={false}
           isWindowTruncated={false}
           labelKind="execution"
@@ -314,7 +346,6 @@ describe("execution process summary", () => {
         <div data-user-sticky-header data-pinned />
         <ExecutionProcessSummary
           collapsed={false}
-          hasAttention={false}
           isActiveRun={false}
           isWindowTruncated={false}
           labelKind="execution"
@@ -353,7 +384,6 @@ describe("execution process summary", () => {
         <div data-user-sticky-header data-pinned />
         <ExecutionProcessSummary
           collapsed={false}
-          hasAttention={false}
           isActiveRun={false}
           isWindowTruncated={false}
           labelKind="execution"

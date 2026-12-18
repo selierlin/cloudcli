@@ -5,11 +5,11 @@ import { ChevronRight } from 'lucide-react';
 import type { LLMProvider } from '@/shared/types';
 import { LLMProviderLogo } from '@/shared/ui';
 import { getChatProviderLabel } from '@/modules/chat/utils/chatProviderLabel';
+import type { ExecutionProcessActivity, ExecutionProcessActivityKind } from '@/modules/chat/utils/executionProcess';
 
 type ExecutionProcessSummaryProps = {
   collapsed: boolean;
-  activityLabel?: string;
-  hasAttention: boolean;
+  activity?: ExecutionProcessActivity;
   isActiveRun: boolean;
   isWindowTruncated: boolean;
   labelKind: 'reasoning' | 'execution' | 'narration';
@@ -20,7 +20,23 @@ type ExecutionProcessSummaryProps = {
   /** Matches the inert marker immediately after this process's final member. */
   processEndKey: string;
   toolCount: number;
+  /** Reasoning segments hidden in the run. */
+  thinkingCount?: number;
+  /** Failed tool calls, provider errors and failed subagents in the run. */
+  failureCount?: number;
   onToggle: () => void;
+};
+
+const ACTIVITY_LABELS: Record<ExecutionProcessActivityKind, { key: string; defaultValue: string }> = {
+  thinking: { key: 'transcript.executionProcess.activity.thinking', defaultValue: 'Thinking' },
+  command: { key: 'transcript.executionProcess.activity.command', defaultValue: 'Running command' },
+  tool: { key: 'transcript.executionProcess.activity.tool', defaultValue: 'Calling tool' },
+  subagent: { key: 'transcript.executionProcess.activity.subagent', defaultValue: 'Subagent running' },
+  'waiting-answer': { key: 'transcript.executionProcess.activity.waitingAnswer', defaultValue: 'Waiting for your answer' },
+  'waiting-confirm': { key: 'transcript.executionProcess.activity.waitingConfirm', defaultValue: 'Waiting for confirmation' },
+  replying: { key: 'transcript.executionProcess.activity.replying', defaultValue: 'Generating reply' },
+  compacting: { key: 'transcript.executionProcess.activity.compacting', defaultValue: 'Compacting conversation' },
+  running: { key: 'transcript.executionProcess.activity.running', defaultValue: 'Running' },
 };
 
 const ACTIVITY_LABEL_MAX_LENGTH = 48;
@@ -44,8 +60,7 @@ function compactActivityLabel(value: string | undefined): string {
 /** Used by ChatMessagesPane to disclose a turn's earlier execution rows. */
 export default function ExecutionProcessSummary({
   collapsed,
-  activityLabel,
-  hasAttention,
+  activity,
   isActiveRun,
   isWindowTruncated,
   labelKind,
@@ -53,6 +68,8 @@ export default function ExecutionProcessSummary({
   provider,
   processEndKey,
   toolCount,
+  thinkingCount = 0,
+  failureCount = 0,
   onToggle,
 }: ExecutionProcessSummaryProps) {
   const { t } = useTranslation('chat');
@@ -178,9 +195,15 @@ export default function ExecutionProcessSummary({
     : labelKind === 'narration'
       ? t('transcript.executionProcess.narration', { defaultValue: 'Process record' })
       : t('transcript.executionProcess.execution', { defaultValue: 'Execution process' });
-  const liveActivityLabel = compactActivityLabel(activityLabel);
+  const activityLabel = activity
+    ? [
+        t(ACTIVITY_LABELS[activity.kind].key, { defaultValue: ACTIVITY_LABELS[activity.kind].defaultValue }),
+        compactActivityLabel(activity.subject),
+        compactActivityLabel(activity.detail),
+      ].filter(Boolean).join(' · ')
+    : '';
   const label = isActiveRun
-    ? liveActivityLabel || t('transcript.executionProcess.inProgress', { defaultValue: 'Running' })
+    ? activityLabel || t('transcript.executionProcess.inProgress', { defaultValue: 'Running' })
     : settledLabel;
   const details = [
     collapsed && narrationCount > 0
@@ -197,8 +220,17 @@ export default function ExecutionProcessSummary({
           defaultValue: isWindowTruncated ? '{{count}} loaded tool calls' : '{{count}} tool calls',
         })
       : null,
-    hasAttention
-      ? t('transcript.executionProcess.attention', { defaultValue: 'needs attention' })
+    thinkingCount > 0
+      ? t('transcript.executionProcess.thinkingCount', {
+          count: thinkingCount,
+          defaultValue: '{{count}} thinking blocks',
+        })
+      : null,
+    failureCount > 0
+      ? t('transcript.executionProcess.failureCount', {
+          count: failureCount,
+          defaultValue: '{{count}} failures',
+        })
       : null,
     isWindowTruncated
       ? t('transcript.executionProcess.truncated', { defaultValue: 'earlier history not loaded' })

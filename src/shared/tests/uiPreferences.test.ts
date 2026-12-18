@@ -32,8 +32,6 @@ const baseline = (): UiPreferences => readStoredUiPreferences();
 
 test('a fresh install gets the documented defaults', () => {
   assert.deepEqual(readStoredUiPreferences(), {
-    showRawParameters: false,
-    showThinking: true,
     sendByCtrlEnter: false,
     sidebarVisible: true,
     voiceInputEnabled: false,
@@ -41,30 +39,31 @@ test('a fresh install gets the documented defaults', () => {
     keepProjectsExpanded: false,
     autoGenerateSessionTitles: true,
     speakSessionNames: false,
+    showOnlyFinalAnswer: false,
   });
 });
 
 test('the stored blob is read back', () => {
-  storeUiPreferences({ showThinking: false, voiceInputEnabled: true });
+  storeUiPreferences({ sidebarVisible: false, voiceInputEnabled: true });
 
   const preferences = readStoredUiPreferences();
-  assert.equal(preferences.showThinking, false);
+  assert.equal(preferences.sidebarVisible, false);
   assert.equal(preferences.voiceInputEnabled, true);
-  assert.equal(preferences.sidebarVisible, true, 'unlisted keys keep their default');
+  assert.equal(preferences.autoGenerateSessionTitles, true, 'unlisted keys keep their default');
 });
 
 test('values stored as strings are coerced, as older versions wrote them', () => {
-  storeUiPreferences({ showThinking: 'false', voiceInputEnabled: 'true' });
+  storeUiPreferences({ sidebarVisible: 'false', voiceInputEnabled: 'true' });
 
   const preferences = readStoredUiPreferences();
-  assert.equal(preferences.showThinking, false);
+  assert.equal(preferences.sidebarVisible, false);
   assert.equal(preferences.voiceInputEnabled, true);
 });
 
 test('a stored value of the wrong type falls back instead of throwing', () => {
   storeUiPreferences('not an object');
 
-  assert.equal(readStoredUiPreferences().showThinking, true);
+  assert.equal(readStoredUiPreferences().sidebarVisible, true);
 });
 
 test('the legacy voiceEnabled switch is inherited by both new toggles', () => {
@@ -93,15 +92,15 @@ test('once either new toggle has its own stored value the legacy switch is ignor
 
 test('setting a preference changes only that key', () => {
   const state = baseline();
-  const next = uiPreferencesReducer(state, { type: 'set', key: 'showThinking', value: false });
+  const next = uiPreferencesReducer(state, { type: 'set', key: 'sidebarVisible', value: false });
 
-  assert.equal(next.showThinking, false);
-  assert.equal(next.sidebarVisible, state.sidebarVisible);
+  assert.equal(next.sidebarVisible, false);
+  assert.equal(next.keepProjectsExpanded, state.keepProjectsExpanded);
 });
 
 test('setting a preference to its current value keeps the same object', () => {
   const state = baseline();
-  const next = uiPreferencesReducer(state, { type: 'set', key: 'showThinking', value: true });
+  const next = uiPreferencesReducer(state, { type: 'set', key: 'sidebarVisible', value: true });
 
   assert.equal(next, state, 'a no-op must not wake consumers');
 });
@@ -121,10 +120,10 @@ test('a cross-tab update applies every changed key at once', () => {
   const state = baseline();
   const next = uiPreferencesReducer(state, {
     type: 'set_many',
-    value: { showThinking: false, voiceInputEnabled: true },
+    value: { sidebarVisible: false, voiceInputEnabled: true },
   });
 
-  assert.equal(next.showThinking, false);
+  assert.equal(next.sidebarVisible, false);
   assert.equal(next.voiceInputEnabled, true);
 });
 
@@ -132,7 +131,7 @@ test('a cross-tab update with nothing new keeps the same object', () => {
   const state = baseline();
   const next = uiPreferencesReducer(state, {
     type: 'set_many',
-    value: { showThinking: state.showThinking },
+    value: { sidebarVisible: state.sidebarVisible },
   });
 
   assert.equal(next, state);

@@ -25,8 +25,7 @@ type BtwMessageListProps = {
   selectedProject: Project | null;
   createDiff: (oldStr: string, newStr: string) => DiffLine[];
   onFileOpen?: (filePath: string, diffInfo?: unknown) => void;
-  showRawParameters?: boolean;
-  showThinking?: boolean;
+  showOnlyFinalAnswer?: boolean;
   isProcessing: boolean;
   /** Rendered in place of the transcript until the first question is answered. */
   emptyState: ReactNode;
@@ -44,8 +43,7 @@ export default function BtwMessageList({
   selectedProject,
   createDiff,
   onFileOpen,
-  showRawParameters,
-  showThinking,
+  showOnlyFinalAnswer = false,
   isProcessing,
   emptyState,
 }: BtwMessageListProps) {
@@ -79,8 +77,11 @@ export default function BtwMessageList({
   // is what makes the drawer fold like the conversation rather than like a
   // separate approximation of it.
   const executionProjection = useMemo(
-    () => deriveExecutionProcessProjection(messages, getMessageKey, { isProcessing }),
-    [getMessageKey, isProcessing, messages],
+    () => deriveExecutionProcessProjection(messages, getMessageKey, {
+      isProcessing,
+      showOnlyFinalAnswer,
+    }),
+    [getMessageKey, isProcessing, messages, showOnlyFinalAnswer],
   );
 
   const isGroupCollapsed = useCallback(
@@ -118,7 +119,7 @@ export default function BtwMessageList({
       // the card the turn is waiting on, so those members stay visible while
       // the rest of the run is closed — the same exemption the main transcript
       // makes. Failed tool calls fold like anything else; the summary's
-      // "needs attention" detail carries that signal.
+      // failure count carries that signal.
       const staysVisible = !collapsed || group.keepVisibleKeys.has(key);
 
       if (group.firstMemberKey === key) {
@@ -171,14 +172,16 @@ export default function BtwMessageList({
                 <ExecutionProcessSummary
                   key={row.key}
                   collapsed={row.collapsed}
-                  activityLabel={row.group.activityLabel}
-                  hasAttention={row.group.hasAttention}
+                  activity={row.group.activity}
                   isActiveRun={row.group.isActiveRun}
                   isWindowTruncated={row.group.isWindowTruncated}
                   labelKind={row.group.labelKind}
+                  narrationCount={row.group.narrationKeys.size}
                   provider={provider}
                   processEndKey={row.group.disclosureKey}
                   toolCount={row.group.toolCount}
+                  thinkingCount={row.group.thinkingCount}
+                  failureCount={row.group.failureCount}
                   onToggle={() => toggleGroup(row.group, row.collapsed)}
                 />
               );
@@ -199,8 +202,6 @@ export default function BtwMessageList({
                 prevMessage={row.prevMessage}
                 createDiff={createDiff}
                 onFileOpen={onFileOpen}
-                showRawParameters={showRawParameters}
-                showThinking={showThinking}
                 selectedProject={selectedProject}
                 provider={provider}
                 isProcessRunMember={Boolean(row.group)}

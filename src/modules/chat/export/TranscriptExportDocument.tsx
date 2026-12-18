@@ -96,6 +96,12 @@ function processSummary(group: ExecutionProcessGroup): string {
     ? t('transcript.executionProcess.narration', { defaultValue: 'Process record' })
     : t('transcript.executionProcess.execution', { defaultValue: 'Execution process' });
   const details = [
+    group.narrationKeys.size > 0
+      ? t('transcript.executionProcess.narrationCount', {
+          count: group.narrationKeys.size,
+          defaultValue: '{{count}} text replies',
+        })
+      : null,
     group.toolCount > 0
       ? t(group.isWindowTruncated
         ? 'transcript.executionProcess.loadedToolCount'
@@ -104,8 +110,17 @@ function processSummary(group: ExecutionProcessGroup): string {
           defaultValue: group.isWindowTruncated ? '{{count}} loaded tool calls' : '{{count}} tool calls',
         })
       : null,
-    group.hasAttention
-      ? t('transcript.executionProcess.attention', { defaultValue: 'needs attention' })
+    group.thinkingCount > 0
+      ? t('transcript.executionProcess.thinkingCount', {
+          count: group.thinkingCount,
+          defaultValue: '{{count}} thinking blocks',
+        })
+      : null,
+    group.failureCount > 0
+      ? t('transcript.executionProcess.failureCount', {
+          count: group.failureCount,
+          defaultValue: '{{count}} failures',
+        })
       : null,
     group.isWindowTruncated
       ? t('transcript.executionProcess.truncated', { defaultValue: 'earlier history not loaded' })
@@ -145,6 +160,7 @@ export function TranscriptExportDocument({
     messageKeys.get(message) ?? getTranscriptMessageKey(message);
   const projection = deriveExecutionProcessProjection(messages, getKey, {
     isProcessing: false,
+    showOnlyFinalAnswer: true,
   });
   const blocks = buildExportBlocks(messages, projection, getKey);
 
@@ -158,7 +174,7 @@ export function TranscriptExportDocument({
   });
 
   const renderRun = (runMessages: ChatMessage[], isProcessRunMember = false) => {
-    const items = groupConsecutiveTools(runMessages, true);
+    const items = groupConsecutiveTools(runMessages);
     let previous: ChatMessage | null = runMessages[0] ? previousOf.get(runMessages[0]) ?? null : null;
 
     return items.map((item, index) => {
@@ -172,8 +188,6 @@ export function TranscriptExportDocument({
             prevMessage={blockPrevious}
             createDiff={createDiff}
             getMessageKey={getKey}
-            showRawParameters={false}
-            showThinking
             selectedProject={selectedProject}
             provider={provider}
           />
@@ -188,8 +202,6 @@ export function TranscriptExportDocument({
           message={item}
           prevMessage={messagePrevious}
           createDiff={createDiff}
-          showRawParameters={false}
-          showThinking
           selectedProject={selectedProject}
           provider={provider}
           isProcessRunMember={isProcessRunMember}
@@ -219,8 +231,8 @@ export function TranscriptExportDocument({
                     </div>
                   </div>
                   {/* Folded like the chat's own run. A run that failed still
-                      says "needs attention" in its summary, which is the only
-                      signal a static document needs. */}
+                      reports its failure count in the summary, which is the
+                      only signal a static document needs. */}
                   <details className="chat-export-disclosure chat-export-process">
                     <summary className="chat-export-disclosure-summary">
                       <ChevronRight

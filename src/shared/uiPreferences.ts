@@ -10,8 +10,6 @@ import { readUserPreference } from '@/shared/userSettings';
 
 /** Toggles the user controls from Quick Settings and the Settings dialog. */
 export type UiPreferences = {
-  showRawParameters: boolean;
-  showThinking: boolean;
   sendByCtrlEnter: boolean;
   sidebarVisible: boolean;
   /** Mic / dictation ("push-to-talk") is offered in the composer. */
@@ -29,6 +27,11 @@ export type UiPreferences = {
   autoGenerateSessionTitles: boolean;
   /** Says the project and session name after the notification sound. */
   speakSessionNames: boolean;
+  /**
+   * Folds every assistant reply but the last into the process run as
+   * narration. Off by default, so every prose row stays visible in place.
+   */
+  showOnlyFinalAnswer: boolean;
 };
 
 export type UiPreferenceKey = keyof UiPreferences;
@@ -38,8 +41,6 @@ export type UiPreferencesAction =
   | { type: 'set_many'; value?: Partial<Record<UiPreferenceKey, unknown>> };
 
 const DEFAULTS: UiPreferences = {
-  showRawParameters: false,
-  showThinking: true,
   sendByCtrlEnter: false,
   sidebarVisible: true,
   voiceInputEnabled: false,
@@ -47,6 +48,7 @@ const DEFAULTS: UiPreferences = {
   keepProjectsExpanded: false,
   autoGenerateSessionTitles: true,
   speakSessionNames: false,
+  showOnlyFinalAnswer: false,
 };
 
 const PREFERENCE_KEYS = Object.keys(DEFAULTS) as UiPreferenceKey[];

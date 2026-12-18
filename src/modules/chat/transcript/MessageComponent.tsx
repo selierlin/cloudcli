@@ -1,10 +1,11 @@
 import { memo, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Bot, CheckIcon, BrainIcon, ChevronDownIcon, GitBranchIcon, ListChecksIcon, MessageSquareDashed, MoreHorizontal, PencilIcon, Timer, XIcon } from 'lucide-react';
+import { Bot, CheckIcon, BrainIcon, ChevronDownIcon, CopyIcon, GitBranchIcon, ListChecksIcon, MessageSquareDashed, MoreHorizontal, PencilIcon, Share2Icon, Timer, XIcon } from 'lucide-react';
 
 import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult, LLMProvider,DiffLine,Project,ReasoningDisclosureState,ReasoningPresentation,QuoteReference } from '@/shared/types';
 import { cn } from '@/shared/utils';
 import { formatUsageLimitText, stripProposedPlanEnvelope } from '@/modules/chat/utils/chatFormatting';
+import { copyMessageContent } from '@/modules/chat/utils/messageCopy';
 import { isSelectableExportRow } from '@/modules/chat/utils/transcriptSelection';
 import { formatTaskDuration } from '@/modules/chat/utils/backgroundTasks';
 import { ToolRenderer, ToolErrorDisplay, SubagentPanel, WorkflowPanel, shouldHideToolResult } from '@/modules/chat/tools';
@@ -30,8 +31,6 @@ type MessageComponentProps = {
   onFileOpen?: (filePath: string, diffInfo?: unknown) => void;
   onShowSettings?: () => void;
   onGrantToolPermission?: (suggestion: ClaudePermissionSuggestion) => PermissionGrantResult | null | undefined;
-  showRawParameters?: boolean;
-  showThinking?: boolean;
   selectedProject?: Project | null;
   provider: LLMProvider | string;
   reasoningPresentation?: ReasoningPresentation;
@@ -67,6 +66,7 @@ type MessageComponentProps = {
   /**
    * Starts selection (when idle) or toggles this row (while selecting).
    * `wholeTurn` is the turn entry: it picks the question with its answers.
+   * The footer's share button also starts a whole-turn selection through it.
    * Absent in the exported document, which has no reader interaction.
    */
   onSelectExportRow?: (message: ChatMessage, wholeTurn: boolean) => void;
@@ -104,7 +104,7 @@ function SideQuestionDismissButton({ label, onDismiss }: { label: string; onDism
  * Rendered by chat's ChatMessagesPane and ToolGroupContainer to draw one
  * transcript entry — user turn, assistant turn, or a tool call and its result.
  */
-const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, reasoningPresentation, reasoningDisclosureState, isProcessRunMember, hidesProcessIdentity, suppressReasoningAutoCollapse, onReasoningUserOpenChange, onReasoningProgramOpen, onReasoningProgramCollapse, onEditMessage, onForkFromMessage, onAskAsideFromMessage, isExportSelecting, isExportSelected, onSelectExportRow, turnDurationMs, onOpenQuoteSource }: MessageComponentProps) => {
+const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, selectedProject, provider, reasoningPresentation, reasoningDisclosureState, isProcessRunMember, hidesProcessIdentity, suppressReasoningAutoCollapse, onReasoningUserOpenChange, onReasoningProgramOpen, onReasoningProgramCollapse, onEditMessage, onForkFromMessage, onAskAsideFromMessage, isExportSelecting, isExportSelected, onSelectExportRow, turnDurationMs, onOpenQuoteSource }: MessageComponentProps) => {
   const { t } = useTranslation('chat');
   // A side question never groups with its neighbours: it is drawn as its own
   // tinted aside regardless of what came before or after it.
@@ -139,10 +139,10 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
   const isCommandOrFileEditToolResponse = Boolean(
     message.isToolUse && COPY_HIDDEN_TOOL_NAMES.has(String(message.toolName || ''))
   );
-  // Copy and speak are affordances for a live conversation. In an exported
-  // document there is nothing to click, and rendering them statically would
-  // also pull in browser-only voice state that a document render has no
-  // provider for.
+  // Share, speak and the copy menu are affordances for a live conversation.
+  // In an exported document there is nothing to click, and rendering them
+  // statically would also pull in browser-only voice state that a document
+  // render has no provider for.
   const isExporting = useIsExportingTranscript();
   // Stable across stream ticks, since it is part of what the memoized markdown
   // render is keyed on. An exported document has no transcript to scroll.
@@ -156,7 +156,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
   // A question is as copyable in a document as an answer: the exported footer
   // keeps the control, only without the hover gate the chat uses.
   const isExportUserCopy = isExporting && message.type === 'user' && userCopyContent.trim().length > 0;
-  const shouldShowAssistantCopyControl = !isExporting &&
+  const shouldShowAssistantActions = !isExporting &&
     message.type === 'assistant' &&
     assistantCopyContent.trim().length > 0 &&
     !isCommandOrFileEditToolResponse &&
@@ -174,11 +174,26 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
   const isSelectableRow = Boolean(onSelectExportRow)
     && !isExporting
     && isSelectableExportRow(message, Boolean(isProcessRunMember));
-  // Picking rows, branching and side questions are all rare next to copy and
-  // speak, so an answer folds them into one overflow menu instead of giving
-  // each its own icon. They share the answer's footer because each of them acts
-  // on this row.
+  // Copying formats, picking rows, branching and side questions are folded
+  // into one overflow menu instead of each claiming a visible icon in the
+  // answer's footer.
   const answerMenuItems: ActionMenuItem[] = [];
+  if (shouldShowAssistantActions) {
+    answerMenuItems.push(
+      {
+        key: 'copyMarkdown',
+        label: t('copyMessage.copyAsMarkdown'),
+        icon: CopyIcon,
+        onSelect: () => { void copyMessageContent(assistantCopyContent, 'markdown'); },
+      },
+      {
+        key: 'copyText',
+        label: t('copyMessage.copyAsText'),
+        icon: CopyIcon,
+        onSelect: () => { void copyMessageContent(assistantCopyContent, 'text'); },
+      },
+    );
+  }
   if (isSelectableRow && message.type === 'assistant') {
     answerMenuItems.push({
       key: 'select',
@@ -246,12 +261,6 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
     return isToday ? date.toLocaleTimeString() : date.toLocaleString();
   }, [message.timestamp]);
   const formattedTurnDuration = typeof turnDurationMs === 'number' ? formatTaskDuration(turnDurationMs) : null;
-  const shouldHideThinkingMessage = Boolean(message.isThinking && !showThinking);
-
-  if (shouldHideThinkingMessage) {
-    return null;
-  }
-
   if (message.sideQuestion) {
     // A side question is one aside drawn as two rows: the question row is its
     // top half, the answer row its bottom half, joined by the subagent rail
@@ -602,8 +611,6 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                       onFileOpen={onFileOpen}
                       createDiff={createDiff}
                       selectedProject={selectedProject}
-                      showRawParameters={showRawParameters}
-                      rawToolInput={typeof message.toolInput === 'string' ? message.toolInput : undefined}
                       toolStatus={message.toolStatus}
                       startTimestamp={message.timestamp}
                     />
@@ -735,7 +742,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                 data-export-copy-source={isExportAnswer ? 'message' : undefined}
               >
                 {/* Reasoning accordion */}
-                {showThinking && message.reasoning && (
+                {message.reasoning && (
                   <Reasoning className="mb-3" defaultOpen={false}>
                     <ReasoningTrigger />
                     <ReasoningContent lazyMount>
@@ -807,7 +814,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
               <MemoryCitations citations={message.memoryCitations} />
             )}
 
-            {!message.isThinking && (shouldShowAssistantCopyControl || isExportAnswer || !isGrouped || hasAnswerMenu) && (
+            {!message.isThinking && (shouldShowAssistantActions || isExportAnswer || !isGrouped || hasAnswerMenu) && (
               /* The footer scrolls horizontally (hidden scrollbar) instead of
                  wrapping or squeezing: with speak + model + time + duration it
                  can exceed one line on narrow screens. A constant right-edge
@@ -829,10 +836,18 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                     className="inline-flex items-center rounded px-1 py-0.5 text-n-gray-400 transition-[color,transform] duration-150 hover:text-foreground dark:text-n-gray-500"
                   />
                 )}
-                {shouldShowAssistantCopyControl && (
-                  <MessageCopyControl content={assistantCopyContent} messageType="assistant" />
+                {shouldShowAssistantActions && isSelectableRow && !isExportSelecting && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectExportRow?.(message, true)}
+                    title={t('message.share')}
+                    aria-label={t('message.share')}
+                    className="inline-flex items-center rounded px-1 py-0.5 text-n-gray-400 transition-[color,transform] duration-150 hover:text-foreground active:scale-90 active:opacity-60 dark:text-n-gray-500"
+                  >
+                    <Share2Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
                 )}
-                {shouldShowAssistantCopyControl && (
+                {shouldShowAssistantActions && (
                   <MessageSpeakControl content={assistantCopyContent} />
                 )}
                 {hasAnswerMenu && (
@@ -855,10 +870,10 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                 )}
                 {/* Which model actually answered, as the provider recorded it
                     on this row. Provenance rather than an affordance, so unlike
-                    copy and speak it is not gated on the copy control, and an
+                    the live actions it is not gated on their visibility, and an
                     exported transcript keeps it wherever the footer renders. */}
                 <MessageModelLabel model={message.model} />
-                {(shouldShowAssistantCopyControl || isExportAnswer || !isGrouped) && <span>{formattedTime}</span>}
+                {(shouldShowAssistantActions || isExportAnswer || !isGrouped) && <span>{formattedTime}</span>}
                 {/* Last on purpose: this entry disappears on a reload (the
                     measurement is in memory only), and sitting at the tail
                     keeps its absence from shifting the controls before it. */}

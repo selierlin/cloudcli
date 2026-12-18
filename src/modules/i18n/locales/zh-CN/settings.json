@@ -95,8 +95,8 @@
       "share": "分享链接…"
     },
     "theme": "主题",
-    "showRawParameters": "显示原始参数",
-    "showThinking": "显示思考过程",
+    "showOnlyFinalAnswer": "只显示最终正文",
+    "showOnlyFinalAnswerDescription": "开启后，过程中的回复正文会折叠进执行过程，只保留最后一条正文；关闭时全部正文直接显示。",
     "sendByCtrlEnter": "使用 Ctrl+Enter 发送",
     "voiceEnabled": "语音（麦克风 + 朗读）",
     "sendByCtrlEnterDescription": "启用后，按 Ctrl+Enter 发送消息，而不是仅按 Enter。这对于使用输入法的用户可以避免意外发送。",
@@ -1502,7 +1502,7 @@
     }
   },
   "shares": {
-    "description": "已发布的对话链接。撤销后链接立即失效，服务器上的快照文件也会一并删除。",
+    "description": "已发布的对话链接。撤销后链接立即失效，服务器上的快照文件也会一并删除。过期链接会保留 30 天，期间可以续期、撤销，或等待自动清理。",
     "empty": "还没有分享过链接。可以在导出区或选择消息后点「分享」创建。",
     "loading": "正在加载…",
     "loadFailed": "加载分享列表失败",
@@ -1519,7 +1519,17 @@
     "statusRevoked": "已撤销",
     "untitled": "未命名对话",
     "linkUnavailable": "这条分享创建于旧版本，链接无法再次显示，只能撤销。",
-    "confirmRevoke": "撤销后该链接立即失效且无法恢复。确定撤销？"
+    "confirmRevoke": "撤销后该链接立即失效且无法恢复。确定撤销？",
+    "statusExpired": "已过期",
+    "expiredAt": "于 {{time}} 过期",
+    "renew": "续期",
+    "renewing": "续期中…",
+    "renewTitle": "续期分享链接",
+    "renewDaysLabel": "续期天数",
+    "renewHint": "从当前到期时间起顺延；已过期的从当前时间起算。",
+    "renewInvalid": "请输入 1–365 的整数。",
+    "cancel": "取消",
+    "renewConfirm": "确认续期"
   },
   "diagnostics": {
     "title": "诊断",

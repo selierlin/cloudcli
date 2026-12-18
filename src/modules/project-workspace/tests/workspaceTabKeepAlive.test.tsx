@@ -45,7 +45,7 @@ vi.mock('@/modules/code-editor', () => ({
   }),
 }));
 vi.mock('@/shared/context/UiPreferencesContext', () => ({
-  useUiPreferences: () => ({ showRawParameters: false, showThinking: false, sendByCtrlEnter: false }),
+  useUiPreferences: () => ({ showOnlyFinalAnswer: false, sendByCtrlEnter: false }),
 }));
 vi.mock('@/modules/project-workspace/hooks/useFileOpenResolver', () => ({
   useFileOpenResolver: () => () => {},

@@ -47,7 +47,7 @@ const READER_ACTION_TOOL_NAMES = new Set(['AskUserQuestion', 'exit_plan_mode', '
  * Attention rows that stay on screen while their Process Run is folded: a
  * provider-level error banner, or a card the turn is waiting on. A failed tool
  * call is not one of these — it folds with the rest of the run, and the
- * summary's "needs attention" detail is what tells the reader it happened.
+ * summary's failure count is what tells the reader it happened.
  */
 export function keepsVisibleWhenFolded(message: ChatMessage): boolean {
   return message.type === 'error'
