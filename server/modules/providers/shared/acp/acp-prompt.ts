@@ -130,7 +130,9 @@ export function isAcpImageRejection(error: unknown): boolean {
   // Only the bridge's own admission/decoding refusals: those are fixable by
   // re-sending the attachment as a path. A model-side rejection ("this model
   // cannot read images") would fail the retry too, so it must not match.
-  return /does not declare image input|image data must be|image prompts? are not supported/i.test(
+  // DSH 0.3 moved the handshake capability refusal to "inline image prompts
+  // were not advertised by this connection".
+  return /does not declare image input|image data must be|image prompts? are not supported|inline image prompts were not advertised by this connection/i.test(
     `${error.message} ${error.details ?? ''}`,
   );
 }

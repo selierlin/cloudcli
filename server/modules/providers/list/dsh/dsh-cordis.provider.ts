@@ -172,8 +172,18 @@ function parseMapping(
       return block.next;
     }
     if (remainder) {
-      value[key] = parseScalar(remainder);
-      return after;
+      // The serializer folds long scalars across indented lines, including
+      // `!!js` expressions. Those lines belong to this scalar, not to a
+      // nested block, and have to be joined before the rest of the mapping
+      // can be read.
+      let text = remainder;
+      let next = after;
+      while (next < lines.length && lines[next].indent > indent) {
+        text = `${text} ${lines[next].text}`;
+        next += 1;
+      }
+      value[key] = parseScalar(text);
+      return next;
     }
     const child = lines[after];
     if (child && child.indent > indent) {
@@ -229,8 +239,14 @@ function parseSequence(
       continue;
     }
     if (item) {
-      value.push(parseScalar(item));
-      index += 1;
+      let text = item;
+      let next = index + 1;
+      while (next < lines.length && lines[next].indent > indent) {
+        text = `${text} ${lines[next].text}`;
+        next += 1;
+      }
+      value.push(parseScalar(text));
+      index = next;
       continue;
     }
     const child = lines[index + 1];

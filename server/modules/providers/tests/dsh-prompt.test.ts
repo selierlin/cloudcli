@@ -79,6 +79,10 @@ test('isAcpImageRejection only matches the ACP errors an image block can cause',
     isAcpImageRejection(new AcpRequestError('Internal error', { details: 'image data must be canonical base64' })),
     true,
   );
+  assert.equal(
+    isAcpImageRejection(new AcpRequestError('Invalid params: inline image prompts were not advertised by this connection')),
+    true,
+  );
   assert.equal(isAcpImageRejection(new AcpRequestError('Unknown session')), false);
   assert.equal(isAcpImageRejection(new Error('image')), false);
   // A model-side refusal is not fixable by re-sending a path reference.

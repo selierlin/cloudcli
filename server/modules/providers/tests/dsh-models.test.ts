@@ -183,6 +183,45 @@ test('defaults to the first composed model when agent-default-model is unknown',
   assert.equal(buildDshModelsFromComposedEntries(entries)?.DEFAULT, 'zhihui/gpt-5.6-terra');
 });
 
+test('keeps reading entries after a multiline !!js scalar', () => {
+  const document = `# == @deepseek-ai/dsh-base
+- id: deepseek-account
+  name: '@deepseek-ai/dsh-deepseek-account'
+  config:
+    desktopPlatform: !!js "ctx.get('profileContext')?.name === 'desktop' &&
+      ['darwin', 'win32', 'linux'].includes(process.platform) ? process.platform
+      : null"
+- id: session-telemetry-otel
+  config:
+    exporter:
+      url: !!js process.env.DSH_TELEMETRY_OTLP_URL ??
+        'https://example.com/v1/logs'
+- id: llm-pi-ai
+  config:
+    providers:
+      magpie:
+        models:
+          - id: workbuddy/deepseek-v4.1-flash
+- id: agent-default-model
+  config:
+    provider: magpie
+    model: workbuddy/deepseek-v4.1-flash
+`;
+
+  const entries = parseDshComposedEntries(document);
+
+  assert.deepEqual(Object.keys(entries), [
+    'deepseek-account',
+    'session-telemetry-otel',
+    'llm-pi-ai',
+    'agent-default-model',
+  ]);
+  assert.equal(
+    buildDshModelsFromComposedEntries(entries)?.DEFAULT,
+    'magpie/workbuddy/deepseek-v4.1-flash',
+  );
+});
+
 test('returns null when the composed tree declares no llm-pi-ai models', () => {
   for (const document of ['', 'not: a sequence\n', '- id: timer\n  name: x\n']) {
     const entries = parseDshComposedEntries(document);
