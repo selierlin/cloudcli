@@ -15,9 +15,9 @@ import type { IProviderAuth } from '@/shared/interfaces.js';
 // directory whose only content is either nothing or a stub launcher, which keeps
 // the test independent of the host.
 //
-// Codex is the exception: chats run the `@openai/codex` package resolved from
-// node_modules by the SDK, so a `codex` on PATH is neither required nor
-// consulted. It is covered by its own test below.
+// Each case is exercised with PATH pointing at a temporary
+// directory whose only content is either nothing or a stub launcher, which keeps
+// the test independent of the host.
 type ProviderCase = {
   command: string;
   create: () => IProviderAuth;
@@ -26,6 +26,7 @@ type ProviderCase = {
 const PROVIDER_CASES: ProviderCase[] = [
   { command: 'cursor-agent', create: () => new CursorProviderAuth() },
   { command: 'claude', create: () => new ClaudeProviderAuth() },
+  { command: 'codex', create: () => new CodexProviderAuth() },
 ];
 
 /**
@@ -88,15 +89,3 @@ for (const { command, create } of PROVIDER_CASES) {
     },
   );
 }
-
-// Codex resolves its launcher from the `@openai/codex` dependency, which the SDK
-// loads out of node_modules, so PATH plays no part. Asserting the positive case
-// is what pins that contract: a probe that went back to PATH would answer false
-// here, and a missing dependency would answer false even with a codex on PATH.
-test('getStatus: codex reports installed with no codex on PATH', async () => {
-  await withPathDir(async () => {}, async () => {
-    const status = await new CodexProviderAuth().getStatus();
-
-    assert.equal(status.installed, true);
-  });
-});

@@ -43,14 +43,18 @@ type CliUpdater = {
 // Each CLI updates itself with its own updater. That updater knows how it was
 // installed (npm, a native installer, Homebrew, ...), which a blanket
 // `npm install -g` does not: on a native or Homebrew install it would add a
-// second copy that PATH may not even pick. Codex is absent on purpose: chats
-// run the @openai/codex build CloudCLI depends on, so it changes with CloudCLI.
+// second copy that PATH may not even pick.
 const CLI_UPDATERS: Partial<Record<LLMProvider, CliUpdater>> = {
   claude: {
     // undefined only on Windows when no CLI resolves: the SDK then runs its bundled binary.
     resolveCommand: () => resolveClaudeCodeExecutablePath(process.env.CLAUDE_CLI_PATH),
     args: ['update'],
     npmPackage: '@anthropic-ai/claude-code',
+  },
+  codex: {
+    resolveCommand: () => 'codex',
+    args: ['update'],
+    npmPackage: '@openai/codex',
   },
   cursor: {
     // cursor-agent is distributed by Cursor's installer only, so there is no registry to compare with.
@@ -70,14 +74,6 @@ const CLI_UPDATERS: Partial<Record<LLMProvider, CliUpdater>> = {
  * installed and updated apart from CloudCLI, or the hosting platform manages it.
  */
 type CliUpdateUnavailableReason = 'bundled' | 'self-managed' | 'platform';
-
-/**
- * Providers whose chats run a binary CloudCLI ships in its own dependencies, so
- * a CloudCLI upgrade is the only way they change. Everything else without an
- * updater is a CLI the user installed themselves (npm, Homebrew, a desktop
- * app's bundle), and only that installation knows how to replace it.
- */
-const BUNDLED_WITH_APP: ReadonlySet<LLMProvider> = new Set(['codex']);
 
 /** Why an update run went wrong, as read from its exit code and output. */
 type CliUpdateFailure = 'permission_denied' | 'timed_out' | 'failed';
@@ -420,8 +416,7 @@ export function createProviderCliService(dependencyOverrides: Partial<ProviderCl
       } else if (!update) {
         // Claude reaches this branch only on Windows, where no CLI resolved and
         // the SDK runs the binary it bundles: that one changes with CloudCLI.
-        const shipsWithApp = BUNDLED_WITH_APP.has(provider.id) || provider.id === 'claude';
-        updateUnavailableReason = shipsWithApp ? 'bundled' : 'self-managed';
+        updateUnavailableReason = provider.id === 'claude' ? 'bundled' : 'self-managed';
       }
 
       // The registry is only worth asking when the answer can lead to an update

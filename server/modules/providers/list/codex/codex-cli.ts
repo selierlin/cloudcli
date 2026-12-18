@@ -3,22 +3,18 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 
 import type { CliVersionProbe } from '@/shared/types.js';
-import { isNewerVersion, probeCliVersion } from '@/shared/utils.js';
+import { probeCliVersion } from '@/shared/utils.js';
 
 /**
  * Which Codex CLI CloudCLI runs.
  *
- * CloudCLI depends on a pinned `@openai/codex`, and a machine may also have
- * the user's own Codex (standalone installer, npm, bun, pnpm, Homebrew). The
- * user's install is the one on the server's PATH, the same one a terminal
- * runs, and only that one can be updated without rebuilding CloudCLI. So it
- * wins whenever it is at least as new as the bundled one. An older install
- * loses: chats, forks and side questions are only known to work with the
- * version CloudCLI ships, so CloudCLI never runs one older than that.
+ * Codex is an externally installed CLI (standalone installer, npm, bun, pnpm,
+ * Homebrew) like the other providers: the one on the server's PATH is the one
+ * a terminal runs, and the one CloudCLI uses. null when no Codex is installed.
  *
  * Nothing is cached. An update replaces the binary, and the next chat, fork
  * or Shell launch must start the new one without a server restart. Resolving
- * costs a PATH scan and two native `--version` runs, a few milliseconds.
+ * costs a PATH scan and a native `--version` run, a few milliseconds.
  */
 
 const CODEX_PACKAGE_NAME = '@openai/codex';
@@ -35,8 +31,6 @@ const CODEX_TARGETS: Record<string, { triple: string; platformPackage: string }>
 
 /** One Codex installation and how to start it. */
 type CodexCli = {
-  /** `user`: the `codex` on the server's PATH. `bundled`: the `@openai/codex` package CloudCLI depends on. */
-  source: 'user' | 'bundled';
   /**
    * Program and leading arguments that start the CLI the way a terminal does.
    * An npm install runs its `bin/codex.js` through this server's Node: that
@@ -45,7 +39,7 @@ type CodexCli = {
    */
   command: string;
   commandArgs: string[];
-  /** What a user would type to run this install: its PATH entry, or the bundled launcher. */
+  /** What a user would type to run this install: its PATH entry. */
   displayCommand: string;
   /** A native binary that starts without a shell or Node, for the SDK. */
   executablePath: string;
@@ -138,32 +132,11 @@ function describeCodexPackage(packageRoot: string): { launcherPath: string; nati
   return native ? { launcherPath, native } : null;
 }
 
-function describeBundledCodexCli(): CodexCli | null {
-  let packageRoot: string;
-  try {
-    packageRoot = path.dirname(createRequire(import.meta.url).resolve(`${CODEX_PACKAGE_NAME}/package.json`));
-  } catch {
-    return null;
-  }
-  const codexPackage = describeCodexPackage(packageRoot);
-  if (!codexPackage) {
-    return null;
-  }
-  return {
-    source: 'bundled',
-    command: process.execPath,
-    commandArgs: [codexPackage.launcherPath],
-    displayCommand: codexPackage.launcherPath,
-    ...codexPackage.native,
-    probe: probeCliVersion(codexPackage.native.executablePath),
-  };
-}
-
 /**
  * The first `codex` on PATH, as a shell would pick it, skipping any
- * `node_modules/.bin`. `npm run` and `npx` put those first, and CloudCLI's own
- * holds the bundled CLI: a server started with `npm run dev` would otherwise
- * take its own dependency for the user's install.
+ * `node_modules/.bin`. `npm run` and `npx` put those first, and a server
+ * started with `npm run dev` would otherwise take a project-local dependency
+ * for the user's install.
  */
 function findCodexOnPath(env: NodeJS.ProcessEnv): string | null {
   const pathValue = process.platform === 'win32'
@@ -214,7 +187,6 @@ function describeUserCodexCli(pathEntry: string): CodexCli | null {
       return null;
     }
     return {
-      source: 'user',
       command: process.execPath,
       commandArgs: [codexPackage.launcherPath],
       displayCommand: pathEntry,
@@ -225,7 +197,6 @@ function describeUserCodexCli(pathEntry: string): CodexCli | null {
 
   const releaseHelpers = path.join(path.dirname(path.dirname(realPath)), 'codex-path');
   return {
-    source: 'user',
     command: pathEntry,
     commandArgs: [],
     displayCommand: pathEntry,
@@ -236,9 +207,8 @@ function describeUserCodexCli(pathEntry: string): CodexCli | null {
 }
 
 /**
- * Used by the provider CLI service to pick Codex's updater: the user's own
- * install updates itself with `codex update`, whichever install is running.
- * null when there is no Codex on the server's PATH, or it cannot be started.
+ * Finds the externally installed Codex CLI on the server's PATH. null when
+ * there is no Codex on PATH, or it cannot be started.
  */
 export function findUserCodexCli(env: NodeJS.ProcessEnv = process.env): CodexCli | null {
   const pathEntry = findCodexOnPath(env);
@@ -246,27 +216,19 @@ export function findUserCodexCli(env: NodeJS.ProcessEnv = process.env): CodexCli
 }
 
 /**
- * Used by Codex auth, the SDK runtime, the app-server client and Shell
- * launches, so they all run the same install: the user's own when it is at
- * least as new as the bundled one, else the bundled one. A user install whose
- * version cannot be read only wins when nothing is bundled. null when neither
- * exists.
+ * Used by Codex auth, the runtime, the app-server client and Shell launches,
+ * so they all run the same install: the `codex` on the server's PATH. null
+ * when no Codex is installed.
  */
 export function resolveCodexCli(env: NodeJS.ProcessEnv = process.env): CodexCli | null {
-  const user = findUserCodexCli(env);
-  const bundled = describeBundledCodexCli();
-  const userVersion = user?.probe.version;
-  if (user && userVersion && !(bundled?.probe.version && isNewerVersion(bundled.probe.version, userVersion))) {
-    return user;
-  }
-  return bundled ?? user;
+  return findUserCodexCli(env);
 }
 
 /**
- * Used by the SDK runtime and the app-server client: the server's environment
- * with the install's helper directories first on PATH, which the SDK does
- * itself only for the bundled package. Windows has one PATH under any casing,
- * so duplicate keys are dropped rather than handed to the child.
+ * Used by the runtime and the app-server client: the server's environment
+ * with the install's helper directories first on PATH. Windows has one PATH
+ * under any casing, so duplicate keys are dropped rather than handed to the
+ * child.
  */
 export function createCodexProcessEnv(cli: CodexCli, baseEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};

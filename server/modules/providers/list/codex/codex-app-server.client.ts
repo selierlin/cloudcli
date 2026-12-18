@@ -1,9 +1,9 @@
 import type { ChildProcess } from 'node:child_process';
 import { spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import readline from 'node:readline';
 
+import { createCodexProcessEnv, resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import type { ProviderQuota, ProviderQuotaWindow } from '@/shared/types.js';
 import type { CodexConfigOverrides } from '@/shared/codex-config.js';
 import { toCodexConfigArgs } from '@/shared/codex-config.js';
@@ -20,16 +20,15 @@ import {
  * Minimal JSON-RPC client for `codex app-server`.
  *
  * Codex ships two entry points and they expose different things. `codex exec`
- * — reached through `@openai/codex-sdk`, which this app no longer depends on —
- * is a one-shot channel whose whole surface is `startThread` and `resumeThread`;
- * there is no way to branch a thread or to resume one partway. The same
- * binary's `app-server` subcommand speaks JSON-RPC and does have that
+ * — originally reached through `@openai/codex-sdk`, which this app no longer
+ * depends on — is a one-shot channel whose whole surface is `startThread` and
+ * `resumeThread`; there is no way to branch a thread or to resume one partway.
+ * The same binary's `app-server` subcommand speaks JSON-RPC and does have that
  * primitive, `thread/fork`, which is what the Codex IDE clients build their
  * own "fork" and "edit an earlier message" on top of.
  *
- * So this is a second transport to the same CLI, opened only for the
- * operations the SDK cannot express. Everything else still goes through the
- * SDK.
+ * This is the transport for Codex conversations: chats, forks and edits all
+ * go through the `codex` CLI installed on PATH.
  */
 
 /** How long a single request may take before the child is killed. */
@@ -98,22 +97,22 @@ type CodexAccountRateLimits = {
 };
 
 /**
- * Resolves the `codex` launcher shipped in node_modules.
+ * Resolves the `codex` launcher or native binary on PATH.
  *
- * Deliberately not the `codex` on PATH: a machine can have a second, older
- * install, and the protocol this speaks is only guaranteed against the
- * version this package depends on.
+ * A Node launcher script (`bin/codex.js`) is returned as its path so it can be
+ * run with this server's Node; a standalone binary is returned directly.
  */
 function resolveCodexLauncher(): string {
-  const require_ = createRequire(import.meta.url);
-  try {
-    return require_.resolve('@openai/codex/bin/codex.js');
-  } catch {
-    throw new AppError('The Codex CLI package is not installed, so Codex conversations cannot be branched.', {
+  const cli = resolveCodexCli();
+  if (!cli) {
+    throw new AppError('The Codex CLI is not installed on PATH, so Codex conversations cannot be started.', {
       code: 'CODEX_APP_SERVER_UNAVAILABLE',
       statusCode: 501,
     });
   }
+  return cli.command === process.execPath && cli.commandArgs.length > 0
+    ? cli.commandArgs[0]
+    : cli.executablePath;
 }
 
 /**
@@ -134,17 +133,25 @@ const APP_SERVER_FEATURE_FLAGS = ['--disable', 'apps', '--disable', 'plugins'];
  * Resolves the command line that starts `codex app-server`.
  *
  * `CODEX_APP_SERVER_COMMAND` replaces the launcher script so tests can point at
- * a fake app-server; production always runs the CLI shipped in node_modules —
- * a machine's own `codex` on PATH may be a different version than the protocol
- * this client speaks.
+ * a fake app-server; production runs the Codex CLI installed on PATH.
  */
-function resolveCodexAppServerCommand(extraArgs: readonly string[] = []): { command: string; args: string[] } {
+function resolveCodexAppServerCommand(
+  extraArgs: readonly string[] = [],
+): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
   const tail = [...APP_SERVER_FEATURE_FLAGS, ...extraArgs];
   const override = process.env.CODEX_APP_SERVER_COMMAND?.trim();
   if (override) {
-    return { command: process.execPath, args: [override, 'app-server', ...tail] };
+    return { command: process.execPath, args: [override, 'app-server', ...tail], env: process.env };
   }
-  return { command: process.execPath, args: [codexAppServer.resolveLauncher(), 'app-server', ...tail] };
+  const cli = resolveCodexCli();
+  const launcher = codexAppServer.resolveLauncher();
+  const env = cli ? createCodexProcessEnv(cli) : process.env;
+  // A Node launcher script (npm install, standalone wrapper, test fixture) runs
+  // through this server's Node; a native binary starts on its own.
+  if (cli?.command === process.execPath || /\.(?:c|m)?js$/i.test(launcher)) {
+    return { command: process.execPath, args: [launcher, 'app-server', ...tail], env };
+  }
+  return { command: launcher, args: ['app-server', ...tail], env };
 }
 
 /**
@@ -178,7 +185,7 @@ async function withAppServer<T>(
   // with a fake app-server the same way they already replace `forkThread`.
   const spawnSpec = resolveCodexAppServerCommand();
   const child = spawn(spawnSpec.command, spawnSpec.args, {
-    env: process.env,
+    env: spawnSpec.env,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
 
@@ -643,8 +650,8 @@ export async function startCodexAppServerConnection(
   configOverrides?: CodexConfigOverrides | null,
 ): Promise<CodexAppServerConnection> {
   const configArgs = configOverrides ? toCodexConfigArgs(configOverrides) : [];
-  const { command, args } = resolveCodexAppServerCommand(configArgs);
-  const child = spawn(command, args, { env: process.env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const { command, args, env } = resolveCodexAppServerCommand(configArgs);
+  const child = spawn(command, args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
   const connection = new CodexAppServerConnection(child);
   try {
     await connection.initialize();
@@ -673,11 +680,7 @@ function toQuotaWindow(raw: CodexRateLimitWindow | null | undefined): ProviderQu
 
 export const codexAppServer = {
   /**
-   * Resolves the `codex` launcher shipped in node_modules.
-   *
-   * Deliberately not the `codex` on PATH: a machine can have a second, older
-   * install, and the protocol this speaks is only guaranteed against the
-   * version this package depends on. A property on the exported object
+   * Resolves the `codex` launcher on PATH. A property on the exported object
    * rather than a module function so tests can swap in a fake app-server
    * script, the same seam `forkThread` already uses.
    */

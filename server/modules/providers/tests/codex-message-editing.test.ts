@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
+import { resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import { CodexSessionSynchronizer } from '@/modules/providers/list/codex/codex-session-synchronizer.provider.js';
 import { CodexSessionsProvider } from '@/modules/providers/list/codex/codex-sessions.provider.js';
 
@@ -357,11 +357,8 @@ test('a session detached by an edit reports no token usage of its own', { concur
  * than a pointer at the original.
  */
 test('codex app-server forks a real thread at a turn', { concurrency: false }, async (t) => {
-  const require_ = createRequire(import.meta.url);
-  try {
-    require_.resolve('@openai/codex/bin/codex.js');
-  } catch {
-    t.skip('the Codex CLI package is not installed');
+  if (!resolveCodexCli()) {
+    t.skip('the Codex CLI is not installed on PATH');
     return;
   }
 

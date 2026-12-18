@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -10,6 +9,7 @@ import { appConfigDb, closeConnection, initializeDatabase } from '@/modules/data
 
 // app_config values are encrypted at rest, so the test needs a master key.
 process.env.CLOUDCLI_MASTER_KEY ??= '00'.repeat(32);
+import { resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import {
   CodexProviderModels,
   CODEX_PREDEFINED_MODELS,
@@ -269,24 +269,19 @@ test('tags the catalog with the channel named by the active config profile', asy
     'Latest frontier agentic coding model.',
   );
 }));
-const require = createRequire(import.meta.url);
-
 const findCodexModel = (value: string) =>
   CODEX_PREDEFINED_MODELS.OPTIONS.find((option) => option.value === value);
 
 /**
  * Runs the Codex CLI that chats spawn, with a throwaway CODEX_HOME so no user
- * config or login is read. The SDK spawns the native binary of the
- * `@openai/codex-<platform>` package installed next to the `@openai/codex` it
- * resolves; that package's own launcher, resolved the same way, runs it too.
+ * config or login is read. The CLI is the one installed on PATH, like in the app.
  */
 const runChatCodexCli = async (args: string[]): Promise<string> => {
-  const sdkRequire = createRequire(import.meta.resolve('@openai/codex-sdk'));
-  const packageJsonPath = sdkRequire.resolve('@openai/codex/package.json');
-  const { bin } = sdkRequire('@openai/codex/package.json') as { bin: { codex: string } };
+  const cli = resolveCodexCli();
+  assert.ok(cli, 'Codex CLI is not installed on PATH');
   const codexHome = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-codex-models-'));
   try {
-    return execFileSync(process.execPath, [path.join(path.dirname(packageJsonPath), bin.codex), ...args], {
+    return execFileSync(cli.executablePath, args, {
       encoding: 'utf8',
       env: { ...process.env, CODEX_HOME: codexHome },
       // Piped, not inherited: the CLI warns on stderr that it skips its helper
@@ -335,12 +330,12 @@ test('lists GPT-6.1 Sol and GPT-6.1 Terra with the effort levels the Codex CLI a
   );
 });
 
-test('lists only models the bundled Codex CLI has metadata for', async () => {
+test('lists only models the installed Codex CLI has metadata for', { skip: !resolveCodexCli() }, async () => {
   // Any other model still runs, but on fallback metadata: the CLI warns "Model
   // metadata ... not found" (the chat never shows it), sends no default effort
-  // and leaves tools such as apply_patch out. Codex 0.158.0 dropped gpt-5.4
-  // from its bundled catalog. The CLI also matches a model by slug prefix,
-  // which hands it another model's metadata, so each entry must be a slug.
+  // and leaves tools such as apply_patch out. The built-in catalog drops older
+  // models. The CLI also matches a model by slug prefix, which hands it another
+  // model's metadata, so each entry must be a slug.
   const { models } = JSON.parse(await runChatCodexCli(['debug', 'models', '--bundled'])) as {
     models: Array<{ slug: string }>;
   };
@@ -358,22 +353,4 @@ test('defaults Codex chats to a model the picker lists', () => {
     CODEX_PREDEFINED_MODELS.OPTIONS.some((option) => option.value === CODEX_PREDEFINED_MODELS.DEFAULT),
     `DEFAULT ${CODEX_PREDEFINED_MODELS.DEFAULT} is not a listed Codex model`,
   );
-});
-
-test('bundles a Codex CLI new enough to know the GPT-6.1 Sol and Terra models', () => {
-  // The GPT-6.1 models entered the CLI's bundled catalog in 0.160.0. An older
-  // CLI still sends the request, but on fallback metadata: it warns
-  // "Model metadata ... not found" and quietly drops `ultra` to a lower tier.
-  const { version } = require('@openai/codex/package.json') as { version: string };
-  const [major, minor] = version.split('.').map(Number);
-  assert.ok(major > 0 || minor >= 160, `bundled @openai/codex ${version} predates 0.160.0`);
-});
-
-test('bundles a Codex CLI new enough to know the GPT-6 Sol and Luna models', () => {
-  // Codex only ships metadata for gpt-6-sol / gpt-6-luna from 0.155.0 on. An
-  // older CLI still sends the request, but on fallback metadata: it warns
-  // "Model metadata ... not found" and quietly drops `ultra` to `medium`.
-  const { version } = require('@openai/codex/package.json') as { version: string };
-  const [major, minor] = version.split('.').map(Number);
-  assert.ok(major > 0 || minor >= 155, `bundled @openai/codex ${version} predates 0.155.0`);
 });

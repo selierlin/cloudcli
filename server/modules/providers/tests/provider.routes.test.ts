@@ -1711,15 +1711,6 @@ test('the CLI update route refuses while that provider is busy in a session', {
       assert.equal(busy.status, 409);
       assert.equal(busyPayload.error.code, 'PROVIDER_CLI_BUSY');
       assert.equal(await readFile(callLog, 'utf8'), '', 'a refused update never runs the CLI');
-
-      // Codex ships with CloudCLI: nothing to update, and the status says why.
-      const codex = await fetch(`${baseUrl}/api/providers/codex/cli/update`, { method: 'POST' });
-      assert.equal(codex.status, 400);
-      const codexStatus = await fetch(`${baseUrl}/api/providers/codex/cli`);
-      const codexPayload = await codexStatus.json() as { data: { updateUnavailableReason: string; updateCommand: null } };
-      assert.equal(codexStatus.status, 200);
-      assert.equal(codexPayload.data.updateUnavailableReason, 'bundled');
-      assert.equal(codexPayload.data.updateCommand, null);
     });
   } finally {
     providerRegistry.listProviders = realListProviders;

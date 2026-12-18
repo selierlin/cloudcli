@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test, { afterEach, mock } from 'node:test';
@@ -215,18 +214,17 @@ test('each provider reports the version its CLI prints for --version', async () 
     await cursor.set('version', '2026.07.20-8cc9c0b\n');
     const opencode = await createFakeCli(binDir, 'opencode');
     await opencode.set('version', '1.18.25\n');
+    const codex = await createFakeCli(binDir, 'codex');
+    await codex.set('version', '0.170.0\n');
 
     assert.deepEqual(new ClaudeProviderAuth().checkInstalled(), { installed: true, exitCode: 0, version: '2.1.295' });
     assert.equal(new CursorProviderAuth().checkInstalled().version, '2026.07.20-8cc9c0b');
     const openCodeStatus = await new OpenCodeProviderAuth().getStatus();
     assert.equal(openCodeStatus.installed, true);
     assert.equal(openCodeStatus.installedVersion, '1.18.25');
-
-    // Codex chats run the @openai/codex build CloudCLI depends on, not a `codex` on PATH.
-    const bundledCodex = createRequire(import.meta.url)('@openai/codex/package.json') as { version: string };
     const codexStatus = await new CodexProviderAuth().getStatus();
     assert.equal(codexStatus.installed, true);
-    assert.equal(codexStatus.installedVersion, bundledCodex.version);
+    assert.equal(codexStatus.installedVersion, '0.170.0');
   });
 });
 
@@ -246,6 +244,11 @@ test('a CLI that cannot be started is reported as not installed, with no version
     const openCodeStatus = await new OpenCodeProviderAuth().getStatus();
     assert.equal(openCodeStatus.installed, false);
     assert.equal(openCodeStatus.installedVersion, null);
+
+    const codexStatus = await new CodexProviderAuth().getStatus();
+    assert.equal(codexStatus.installed, false);
+    assert.equal(codexStatus.installedVersion, null);
+    assert.equal(codexStatus.error, 'Codex CLI is not installed on PATH');
   });
 });
 
@@ -428,7 +431,7 @@ test('getCliStatus does not ask the registry about a CLI that is not installed',
   });
 });
 
-test('Cursor has no npm release to compare with; Codex ships with CloudCLI; a fork CLI is self-managed; platform mode offers no update', async () => {
+test('Cursor has no npm release to compare with; a fork CLI is self-managed; platform mode offers no update', async () => {
   await withIsolatedCliEnv(async (binDir) => {
     const cursor = await createFakeCli(binDir, 'cursor-agent');
     await cursor.set('version', '2026.07.20-8cc9c0b\n');
@@ -438,12 +441,6 @@ test('Cursor has no npm release to compare with; Codex ships with CloudCLI; a fo
     assert.equal(cursorStatus.latestVersion, null);
     assert.equal(cursorStatus.updateCommand, 'cursor-agent update');
     assert.equal(cursorStatus.updateUnavailableReason, null);
-
-    const codexStatus = await service.getCliStatus('codex');
-    assert.equal(codexStatus.installed, true);
-    assert.equal(codexStatus.updateCommand, null);
-    assert.equal(codexStatus.updateUnavailableReason, 'bundled');
-    await rejectsWithAppError(service.updateCli('codex'), 'PROVIDER_CLI_UPDATE_UNAVAILABLE', 400);
 
     // The user installed this one themselves, so "ships with CloudCLI" would be wrong.
     const dshStatus = await service.getCliStatus('dsh');
@@ -496,6 +493,21 @@ test('updateCli runs the CLI\'s own updater and reports the version before and a
     assert.equal(openCodeResult.command, 'opencode upgrade');
     assert.equal(openCodeResult.installedVersion, '1.19.0');
     assert.equal(await opencode.read('update-count'), '1');
+
+    const codex = await createFakeCli(binDir, 'codex');
+    await codex.set('version', '0.169.0\n');
+    await codex.set('update-new-version', '0.170.0\n');
+    const registry = createFakeRegistry(async () => jsonResponse({ version: '0.170.0' }));
+    const codexService = createService({ fetch: registry.fetch });
+    const codexStatus = await codexService.getCliStatus('codex');
+    assert.equal(codexStatus.updateCommand, 'codex update');
+    assert.equal(codexStatus.updateUnavailableReason, null);
+    assert.equal(codexStatus.latestVersion, '0.170.0');
+    assert.equal(codexStatus.updateAvailable, true);
+    const codexResult = await codexService.updateCli('codex');
+    assert.equal(codexResult.command, 'codex update');
+    assert.equal(codexResult.installedVersion, '0.170.0');
+    assert.equal(await codex.read('update-count'), '1');
   });
 });
 
