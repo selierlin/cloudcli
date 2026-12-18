@@ -49,6 +49,8 @@ const KNOWN_NOT_READ_TYPES = new Map([
   ['compaction/start', '压缩生命周期'], ['compaction/summary', '压缩摘要元数据'], ['compaction/end', '压缩生命周期'],
   ['llm/retry', '模型重试元数据'], ['llm/retry-started', '模型重试元数据'],
   ['approval/asked', '审批生命周期'], ['approval/decided', '审批生命周期'],
+  ['job/registered', '后台任务注册元数据（关联 toolCall，不携带正文）'],
+  ['job/settled', '后台任务结算元数据（关联 toolCall，不携带正文）'],
 ]);
 const KNOWN_BLOCK_TYPES = new Map([
   ['text', '项目会渲染'],

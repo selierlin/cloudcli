@@ -3,3 +3,5 @@
 {"type": "assistant/message", "seq": 2, "time": 2, "data": {"message": {"role": "assistant", "source": {"kind": "model", "model": "m"}, "content": [{"type": "reasoning", "text": "先思考"}, {"type": "text", "text": "开始"}]}}}
 {"type": "tool/call", "seq": 3, "time": 3, "data": {"callId": "c1", "name": "Bash", "arguments": {"command": "ls"}}}
 {"type": "tool/result", "seq": 4, "time": 4, "data": {"message": {"toolCallId": "c1", "content": [{"type": "text", "text": "a.txt"}], "isError": false}}}
+{"type": "job/registered", "seq": 5, "time": 5, "data": {"jobId": "j1", "owner": "s1", "kind": "bash", "label": "ls", "startedAt": 5, "toolCall": {"callId": "c1", "rootCallId": "c1"}}}
+{"type": "job/settled", "seq": 6, "time": 6, "data": {"jobId": "j1", "owner": "s1", "kind": "bash", "label": "ls", "startedAt": 5, "finishedAt": 6, "status": "completed", "cause": "exit", "toolCall": {"callId": "c1", "rootCallId": "c1"}}}
