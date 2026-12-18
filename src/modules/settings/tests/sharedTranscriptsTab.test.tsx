@@ -16,6 +16,7 @@ import zhSettings from '@/modules/i18n/locales/zh-CN/settings.json';
 
 const sharesApiMocks = vi.hoisted(() => ({
   list: vi.fn(),
+  renew: vi.fn(),
   revoke: vi.fn(),
 }));
 
@@ -27,6 +28,7 @@ vi.mock('@/shared/api', async (importOriginal) => {
       ...actual.api,
       shares: {
         list: sharesApiMocks.list,
+        renew: sharesApiMocks.renew,
         revoke: sharesApiMocks.revoke,
       },
     },
@@ -59,6 +61,15 @@ const REVOKED_SHARE = {
   revokedAt: '2026-10-02T00:00:00.000Z',
 };
 
+const EXPIRED_SHARE = {
+  ...ACTIVE_SHARE,
+  shareId: 'share-expired',
+  urlPath: '/s/expired-token',
+  title: 'Retained expired share',
+  expiresAt: '2026-10-02T00:00:00.000Z',
+  status: 'expired' as const,
+};
+
 const clipboardWrite = vi.fn(() => Promise.resolve());
 
 function jsonResponse(body: unknown): Response {
@@ -75,8 +86,10 @@ async function renderTab() {
 
 beforeEach(() => {
   sharesApiMocks.list.mockReset();
+  sharesApiMocks.renew.mockReset();
   sharesApiMocks.revoke.mockReset();
   sharesApiMocks.list.mockImplementation(() => Promise.resolve(jsonResponse({ success: true, shares: [ACTIVE_SHARE, REVOKED_SHARE] })));
+  sharesApiMocks.renew.mockImplementation(() => Promise.resolve(jsonResponse({ success: true, share: ACTIVE_SHARE })));
   sharesApiMocks.revoke.mockImplementation(() => Promise.resolve(new Response(null, { status: 204 })));
   clipboardWrite.mockClear();
 
@@ -175,6 +188,63 @@ test('revoking a link that is already gone reloads instead of failing', async ()
 
   await waitFor(() => assert.equal(sharesApiMocks.list.mock.calls.length, before + 1));
   assert.equal(queryByText('shares.revoke'), null);
+});
+
+test('an expired share stays listed with renewal and revoke, but no open link', async () => {
+  sharesApiMocks.list.mockImplementation(() => Promise.resolve(jsonResponse({ success: true, shares: [EXPIRED_SHARE] })));
+  const { getByText, getByLabelText, queryByLabelText } = await renderTab();
+
+  await waitFor(() => assert.ok(getByText('Retained expired share')));
+  assert.ok(getByText('shares.statusExpired'));
+  assert.equal(queryByLabelText('shares.open'), null);
+  assert.ok(getByLabelText('shares.copy'));
+  assert.ok(getByText('shares.renew'));
+  assert.ok(getByText('shares.revoke'));
+
+  fireEvent.click(getByText('shares.renew'));
+  const layer = document.querySelector('[data-dialog-layer]');
+  assert.ok(layer?.className.includes('z-[10000]'), 'the renew dialog must sit above the settings modal');
+  const input = getByLabelText('shares.renewDaysLabel') as HTMLInputElement;
+  assert.equal(input.value, '7');
+  fireEvent.change(input, { target: { value: '30' } });
+  fireEvent.click(getByText('shares.renewConfirm'));
+
+  await waitFor(() => assert.equal(sharesApiMocks.renew.mock.calls.length, 1));
+  assert.deepEqual(sharesApiMocks.renew.mock.calls[0], ['share-expired', 30]);
+  await waitFor(() => assert.equal(queryByLabelText('shares.renewDaysLabel'), null));
+});
+
+test('renewing asks for days, extends the link and reloads the list', async () => {
+  const { getByText, getByLabelText, queryByLabelText } = await renderTab();
+
+  await waitFor(() => assert.ok(getByText('shares.renew')));
+  const before = sharesApiMocks.list.mock.calls.length;
+  fireEvent.click(getByText('shares.renew'));
+
+  const input = getByLabelText('shares.renewDaysLabel') as HTMLInputElement;
+  assert.equal(input.value, '7');
+  fireEvent.change(input, { target: { value: '14' } });
+  fireEvent.click(getByText('shares.renewConfirm'));
+
+  await waitFor(() => assert.equal(sharesApiMocks.renew.mock.calls.length, 1));
+  assert.deepEqual(sharesApiMocks.renew.mock.calls[0], ['share-active', 14]);
+  await waitFor(() => assert.equal(sharesApiMocks.list.mock.calls.length, before + 1));
+  await waitFor(() => assert.equal(queryByLabelText('shares.renewDaysLabel'), null));
+});
+
+test('renewal rejects a day count outside the allowed range before calling the server', async () => {
+  const { getByText, getByLabelText } = await renderTab();
+
+  await waitFor(() => assert.ok(getByText('shares.renew')));
+  fireEvent.click(getByText('shares.renew'));
+
+  const input = getByLabelText('shares.renewDaysLabel') as HTMLInputElement;
+  fireEvent.change(input, { target: { value: '0' } });
+  assert.ok(getByText('shares.renewInvalid'));
+  const confirm = getByText('shares.renewConfirm') as HTMLButtonElement;
+  assert.equal(confirm.disabled, true);
+  fireEvent.click(confirm);
+  assert.equal(sharesApiMocks.renew.mock.calls.length, 0);
 });
 
 test('shows the empty state when nothing has been published', async () => {

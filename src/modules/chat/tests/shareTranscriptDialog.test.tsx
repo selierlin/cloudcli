@@ -22,11 +22,18 @@ const messages = [
   { id: 'u1', type: 'user', content: 'Question', timestamp: '2026-10-20T10:00:00.000Z' },
 ] as ChatMessage[];
 
+const clipboardWrite = vi.fn(() => Promise.resolve());
+
 beforeAll(async () => {
   await i18n.changeLanguage('en');
 });
 
 beforeEach(() => {
+  clipboardWrite.mockClear();
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: clipboardWrite },
+  });
   publishMock.mockReset();
   publishMock.mockResolvedValue({
     shareId: 'share-1',
@@ -59,7 +66,16 @@ test('opens above the quick settings panel and builds a script-free snapshot', a
   assert.equal(input.interactive, false);
 });
 
-test('publishes nothing until the reader confirms, then shows the link', async () => {
+test('publishes as soon as it opens and shows the link without a second confirmation', async () => {
+  let resolvePublish!: (value: {
+    shareId: string;
+    url: string;
+    expiresAt: string;
+  }) => void;
+  publishMock.mockReturnValueOnce(new Promise((resolve) => {
+    resolvePublish = resolve;
+  }));
+
   const { unmount } = render(
     <ShareTranscriptDialog
       onClose={() => {}}
@@ -69,13 +85,25 @@ test('publishes nothing until the reader confirms, then shows the link', async (
     />,
   );
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Create link' }));
-  assert.equal(publishMock.mock.calls.length, 1);
+  await waitFor(() => assert.equal(publishMock.mock.calls.length, 1));
+  assert.equal(screen.queryByRole('button', { name: 'Create link' }), null);
+  expect(screen.getByText('Creating link…')).toBeTruthy();
   assert.match((publishMock.mock.calls[0][1] as { title: string }).title, /A conversation/);
+
+  resolvePublish({
+    shareId: 'share-1',
+    url: 'https://cloud.example.com/s/token',
+    expiresAt: '2026-10-27T10:00:00.000Z',
+  });
 
   const input = await screen.findByDisplayValue('https://cloud.example.com/s/token') as HTMLInputElement;
   assert.equal(input.readOnly, true);
   expect(screen.getByText(/Expires/)).toBeTruthy();
+  await waitFor(() => expect(clipboardWrite).toHaveBeenCalledWith('https://cloud.example.com/s/token'));
+  expect(screen.getByRole('button', { name: 'Copy link' })).toBeTruthy();
+  expect(screen.getByRole('status').textContent).toContain('Copied to clipboard.');
+  fireEvent.click(screen.getByRole('button', { name: 'Copy link' }));
+  await waitFor(() => expect(clipboardWrite).toHaveBeenCalledTimes(2));
   unmount();
 });
 
@@ -92,11 +120,6 @@ test('leaves the picking mode once the link exists', async () => {
     />,
   );
 
-  // Nothing is published until the reader confirms, so the mode must survive
-  // the dialog simply being open.
-  assert.equal(onShared.mock.calls.length, 0);
-
-  fireEvent.click(await screen.findByRole('button', { name: 'Create link' }));
   await screen.findByDisplayValue('https://cloud.example.com/s/token');
 
   assert.equal(onShared.mock.calls.length, 1);
@@ -114,7 +137,6 @@ test('revoking the link reports that holders can no longer open it', async () =>
     />,
   );
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Create link' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Revoke link' }));
 
   await waitFor(() => expect(revoke).toHaveBeenCalledWith('share-1'));
@@ -136,9 +158,12 @@ test('a failed upload keeps the dialog open and offers a retry', async () => {
     />,
   );
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Create link' }));
   expect(await screen.findByText('Sharing failed. Please try again.')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   // Nothing was published, so the picks are still the reader's to retry with.
   assert.equal(onShared.mock.calls.length, 0);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await screen.findByDisplayValue('https://cloud.example.com/s/token');
+  assert.equal(onShared.mock.calls.length, 1);
 });

@@ -402,11 +402,14 @@ export const api = {
   },
 
   // Published transcript links. Creation uploads the already-built HTML, so the
-  // server never has to render a transcript; revoking deletes the readable copy.
+  // server never has to render a transcript; renewing extends the expiry, and
+  // revoking deletes the readable copy.
   shares: {
     create: (body: { html: string; title: string; sessionId?: string | null; messageCount?: number }) =>
       post('/api/shares', body),
     list: () => get('/api/shares'),
+    renew: (shareId: string, days: number) =>
+      post(`/api/shares/${encodeURIComponent(shareId)}/renew`, { days }),
     revoke: (shareId: string) => del(`/api/shares/${encodeURIComponent(shareId)}`),
   },
 

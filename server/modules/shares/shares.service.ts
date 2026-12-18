@@ -9,6 +9,14 @@ import { AppError } from '@/shared/utils.js';
 /** Every published link stops working after this many days. */
 const SHARE_TTL_DAYS = 7;
 
+/** How long an expired link and its snapshot are kept so it can be renewed. */
+const SHARE_EXPIRED_RETENTION_DAYS = 30;
+
+/** Longest single renewal request; guards against a typo extending for years. */
+const MAX_SHARE_RENEW_DAYS = 365;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /** The largest export we accept; the JSON body limit is 50 MB. */
 const MAX_HTML_BYTES = 32 * 1024 * 1024;
 
@@ -17,7 +25,7 @@ const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 type SharedTranscriptsStore = Pick<
   typeof sharedTranscriptsDb,
-  'insert' | 'findByTokenHash' | 'list' | 'revoke' | 'remove'
+  'insert' | 'findById' | 'findByTokenHash' | 'list' | 'revoke' | 'renew' | 'remove'
 >;
 
 type SharesServiceDependencies = {
@@ -58,7 +66,7 @@ type ListedShare = {
   createdAt: string;
   expiresAt: string;
   revokedAt: string | null;
-  status: 'active' | 'revoked';
+  status: 'active' | 'expired' | 'revoked';
 };
 
 function sharesDirectory(dependencies: SharesServiceDependencies): string {
@@ -67,6 +75,34 @@ function sharesDirectory(dependencies: SharesServiceDependencies): string {
 
 function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
+}
+
+function toListedShare(record: {
+  shareId: string;
+  token: string | null;
+  title: string;
+  sessionId: string | null;
+  messageCount: number;
+  byteSize: number;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+}, now: number): ListedShare {
+  const status = record.revokedAt
+    ? 'revoked'
+    : Date.parse(record.expiresAt) <= now ? 'expired' : 'active';
+  return {
+    shareId: record.shareId,
+    urlPath: status === 'revoked' || !record.token ? null : `/s/${record.token}`,
+    title: record.title,
+    sessionId: record.sessionId,
+    messageCount: record.messageCount,
+    byteSize: record.byteSize,
+    createdAt: record.createdAt,
+    expiresAt: record.expiresAt,
+    revokedAt: record.revokedAt,
+    status,
+  };
 }
 
 /**
@@ -85,16 +121,18 @@ export function createSharesService(dependencies: SharesServiceDependencies) {
   }
 
   /**
-   * Deletes every expired row and its file.
+   * Deletes every row and file that has been expired past the retention window.
    *
-   * `resolveShare` can only clean the link it was asked for, so a share nobody
-   * opens would keep its HTML for ever and the stated expiry would be a lie.
-   * Runs on boot and before every listing; callers must not let a failure
-   * escape — an uncleaned file is better than a server that will not start.
+   * Expired links stop serving immediately but keep their snapshot for a short
+   * grace period so the settings screen can still renew them. Runs on boot and
+   * before every listing; callers must not let a failure escape — an uncleaned
+   * file is better than a server that will not start.
    */
   async function sweepExpired(): Promise<void> {
+    const now = Date.now();
     for (const record of store.list()) {
-      if (Date.parse(record.expiresAt) > Date.now()) continue;
+      const expiresAt = Date.parse(record.expiresAt);
+      if (Number.isFinite(expiresAt) && expiresAt + SHARE_EXPIRED_RETENTION_DAYS * DAY_MS > now) continue;
       await removeShareFile(record.fileName);
       store.remove(record.shareId);
     }
@@ -131,7 +169,7 @@ export function createSharesService(dependencies: SharesServiceDependencies) {
       const fileName = `${shareId}.html`;
       const filePath = path.join(directory, fileName);
       const temporaryPath = `${filePath}.tmp`;
-      const expiresAt = new Date(Date.now() + SHARE_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString();
+      const expiresAt = new Date(Date.now() + SHARE_TTL_DAYS * DAY_MS).toISOString();
       const title = input.title.trim().slice(0, 200);
       const messageCount = Number.isFinite(input.messageCount) ? Math.max(0, Math.trunc(input.messageCount as number)) : 0;
 
@@ -161,9 +199,9 @@ export function createSharesService(dependencies: SharesServiceDependencies) {
     /**
      * Turns a URL token into the file to serve.
      *
-     * Expired rows are deleted on sight along with their file; the link was
-     * going to stop working anyway, and leaving the snapshot on disk after its
-     * stated expiry would make the expiry a lie.
+     * An expired link stops serving at once, but its row and file are kept for
+     * the retention window so it can still be renewed from settings. Only once
+     * that window has passed are both deleted on sight.
      */
     async resolveShare(token: string): Promise<ResolvedShare> {
       if (!TOKEN_PATTERN.test(token)) {
@@ -177,9 +215,13 @@ export function createSharesService(dependencies: SharesServiceDependencies) {
       if (record.revokedAt) {
         return { status: 'revoked' };
       }
-      if (Date.parse(record.expiresAt) <= Date.now()) {
-        await removeShareFile(record.fileName);
-        store.remove(record.shareId);
+      const now = Date.now();
+      const expiresAt = Date.parse(record.expiresAt);
+      if (!Number.isFinite(expiresAt) || expiresAt <= now) {
+        if (!Number.isFinite(expiresAt) || expiresAt + SHARE_EXPIRED_RETENTION_DAYS * DAY_MS <= now) {
+          await removeShareFile(record.fileName);
+          store.remove(record.shareId);
+        }
         return { status: 'expired' };
       }
 
@@ -202,28 +244,55 @@ export function createSharesService(dependencies: SharesServiceDependencies) {
     },
 
     /**
-     * Lists publishable shares, newest first, dropping the ones that expired.
-     *
-     * Expired rows are removed rather than shown as "expired", because there is
-     * nothing left to manage — the link already stopped working and its file is
-     * gone. The sweep lives in `sweepExpired` so the boot path runs the same
-     * cleanup for links nobody ever opens or lists.
+     * Lists shares newest first, including expired ones still in retention so
+     * they can be renewed or revoked. Rows past retention are swept first.
      */
     async listShares(): Promise<ListedShare[]> {
       await sweepExpired();
 
-      return store.list().map((record) => ({
-        shareId: record.shareId,
-        urlPath: record.revokedAt || !record.token ? null : `/s/${record.token}`,
-        title: record.title,
-        sessionId: record.sessionId,
-        messageCount: record.messageCount,
-        byteSize: record.byteSize,
-        createdAt: record.createdAt,
-        expiresAt: record.expiresAt,
-        revokedAt: record.revokedAt,
-        status: record.revokedAt ? 'revoked' : 'active',
-      }));
+      const now = Date.now();
+      return store.list().map((record) => toListedShare(record, now));
+    },
+
+    /**
+     * Extends an active or retained-expired share by `days` from whichever is
+     * later: now or its current expiry. Returns null when it is revoked, gone,
+     * past retention, or its file has disappeared.
+     */
+    async renewShare(shareId: string, days?: number): Promise<ListedShare | null> {
+      const renewalDays = days === undefined ? SHARE_TTL_DAYS : days;
+      if (!Number.isInteger(renewalDays) || renewalDays < 1 || renewalDays > MAX_SHARE_RENEW_DAYS) {
+        throw new AppError(`Renewal days must be a whole number from 1 to ${MAX_SHARE_RENEW_DAYS}`, {
+          code: 'INVALID_RENEW_DAYS',
+          statusCode: 400,
+        });
+      }
+
+      const record = store.findById(shareId);
+      if (!record || record.revokedAt) {
+        return null;
+      }
+
+      const now = Date.now();
+      const expiresAt = Date.parse(record.expiresAt);
+      if (!Number.isFinite(expiresAt) || expiresAt + SHARE_EXPIRED_RETENTION_DAYS * DAY_MS <= now) {
+        await removeShareFile(record.fileName);
+        store.remove(shareId);
+        return null;
+      }
+
+      const filePath = path.join(sharesDirectory(dependencies), record.fileName);
+      try {
+        await fs.access(filePath);
+      } catch {
+        store.remove(shareId);
+        return null;
+      }
+
+      const base = Math.max(now, expiresAt);
+      const nextExpiresAt = new Date(base + renewalDays * DAY_MS).toISOString();
+      const updated = store.renew(shareId, nextExpiresAt);
+      return updated ? toListedShare(updated, Date.now()) : null;
     },
 
     /** Exposed for the boot-time cleanup; see `sweepExpired`. */

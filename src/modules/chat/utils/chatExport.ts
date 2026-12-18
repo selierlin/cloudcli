@@ -179,8 +179,8 @@ export async function downloadTranscriptExport(
  *
  * The server stores the document verbatim, which is what makes a link and a
  * downloaded file identical and lets it keep working after the conversation
- * changes. The dialog builds first so the reader sees the size and confirms
- * before anything becomes publicly reachable.
+ * changes. The dialog builds the snapshot immediately when it opens and then
+ * publishes it, because opening the dialog is the reader's share action.
  */
 export async function publishTranscriptHtml(
   html: string,

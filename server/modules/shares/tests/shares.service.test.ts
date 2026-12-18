@@ -17,6 +17,9 @@ function createStore() {
     insert(input: StoredRow) {
       rows.set(input.shareId, { ...input, revokedAt: null, createdAt: new Date().toISOString() });
     },
+    findById(shareId: string) {
+      return rows.get(shareId) ?? null;
+    },
     findByTokenHash(tokenHash: string) {
       return [...rows.values()].find((row) => row.tokenHash === tokenHash) ?? null;
     },
@@ -27,6 +30,12 @@ function createStore() {
       const row = rows.get(shareId);
       if (!row || row.revokedAt) return null;
       row.revokedAt = new Date().toISOString();
+      return row;
+    },
+    renew(shareId: string, expiresAt: string) {
+      const row = rows.get(shareId);
+      if (!row || row.revokedAt) return null;
+      row.expiresAt = expiresAt;
       return row;
     },
     remove(shareId: string) {
@@ -94,12 +103,24 @@ test('revokeShare deletes the readable copy and is idempotent', async () => {
   assert.equal(await service.revokeShare('never-existed'), false);
 });
 
-test('an expired share is dropped on access instead of being served', async () => {
+test('an expired share stops serving but stays for the retention window', async () => {
   const { directory, store, service } = await createService();
   const created = await service.createShare({ html: HTML, title: 'T' });
   const row = store.rows.get(created.shareId);
   assert.ok(row);
   row.expiresAt = new Date(Date.now() - 1000).toISOString();
+
+  assert.deepEqual(await service.resolveShare(created.token), { status: 'expired' });
+  assert.equal(store.rows.has(created.shareId), true);
+  await fs.access(path.join(directory, `${created.shareId}.html`));
+});
+
+test('an expired share past retention is dropped on access', async () => {
+  const { directory, store, service } = await createService();
+  const created = await service.createShare({ html: HTML, title: 'T' });
+  const row = store.rows.get(created.shareId);
+  assert.ok(row);
+  row.expiresAt = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString();
 
   assert.deepEqual(await service.resolveShare(created.token), { status: 'expired' });
   assert.equal(store.rows.has(created.shareId), false);
@@ -148,30 +169,101 @@ test('listShares keeps the link readable until revoke, then stops handing it out
   assert.ok(afterRevoke[0].revokedAt);
 });
 
-test('listShares sweeps expired rows and their files without waiting for a visit', async () => {
+test('listShares shows retained expired rows and sweeps only past retention', async () => {
   const { directory, store, service } = await createService();
   const live = await service.createShare({ html: HTML, title: 'Live' });
+  const expired = await service.createShare({ html: HTML, title: 'Expired' });
   const dead = await service.createShare({ html: HTML, title: 'Dead' });
-  store.rows.get(dead.shareId)!.expiresAt = new Date(Date.now() - 1000).toISOString();
+  store.rows.get(expired.shareId)!.expiresAt = new Date(Date.now() - 1000).toISOString();
+  store.rows.get(dead.shareId)!.expiresAt = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString();
 
   const listed = await service.listShares();
-  assert.deepEqual(listed.map((share) => share.shareId), [live.shareId]);
+  const byId = new Map(listed.map((share) => [share.shareId, share]));
+  assert.equal(byId.get(live.shareId)?.status, 'active');
+  assert.equal(byId.get(expired.shareId)?.status, 'expired');
+  assert.equal(byId.get(expired.shareId)?.urlPath, `/s/${expired.token}`);
+  assert.equal(byId.has(dead.shareId), false);
   assert.equal(store.rows.has(dead.shareId), false);
   await assert.rejects(fs.access(path.join(directory, `${dead.shareId}.html`)));
 });
 
 // The boot hook calls this directly: a share that is neither opened nor listed
 // would otherwise keep its HTML past the expiry the link page promised.
-test('sweepExpired cleans up without a listing or a visit', async () => {
+test('sweepExpired cleans up past retention without a listing or a visit', async () => {
   const { directory, store, service } = await createService();
   const live = await service.createShare({ html: HTML, title: 'Live' });
+  const expired = await service.createShare({ html: HTML, title: 'Expired' });
   const dead = await service.createShare({ html: HTML, title: 'Dead' });
-  store.rows.get(dead.shareId)!.expiresAt = new Date(Date.now() - 1000).toISOString();
+  store.rows.get(expired.shareId)!.expiresAt = new Date(Date.now() - 1000).toISOString();
+  store.rows.get(dead.shareId)!.expiresAt = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString();
 
   await service.sweepExpired();
 
   assert.equal(store.rows.has(dead.shareId), false);
+  assert.equal(store.rows.has(expired.shareId), true);
   assert.equal(store.rows.has(live.shareId), true);
   await assert.rejects(fs.access(path.join(directory, `${dead.shareId}.html`)));
+  await fs.access(path.join(directory, `${expired.shareId}.html`));
   await fs.access(path.join(directory, `${live.shareId}.html`));
+});
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+test('renewShare extends an active link from its current expiry', async () => {
+  const { store, service } = await createService();
+  const created = await service.createShare({ html: HTML, title: 'T' });
+  const row = store.rows.get(created.shareId)!;
+  const currentExpiry = Date.now() + 2 * DAY_MS;
+  row.expiresAt = new Date(currentExpiry).toISOString();
+
+  const renewed = await service.renewShare(created.shareId, 5);
+  assert.ok(renewed);
+  assert.equal(renewed.status, 'active');
+  assert.equal(renewed.urlPath, `/s/${created.token}`);
+  assert.equal(Date.parse(renewed.expiresAt), currentExpiry + 5 * DAY_MS);
+});
+
+test('renewShare revives a retained expired link from now', async () => {
+  const { store, service } = await createService();
+  const created = await service.createShare({ html: HTML, title: 'T' });
+  store.rows.get(created.shareId)!.expiresAt = new Date(Date.now() - 2 * DAY_MS).toISOString();
+
+  const before = Date.now();
+  const renewed = await service.renewShare(created.shareId, 3);
+  const after = Date.now();
+  assert.ok(renewed);
+  assert.equal(renewed.status, 'active');
+  const expiry = Date.parse(renewed.expiresAt);
+  assert.ok(expiry >= before + 3 * DAY_MS && expiry <= after + 3 * DAY_MS);
+
+  const resolved = await service.resolveShare(created.token);
+  assert.equal(resolved.status, 'ok');
+});
+
+test('renewShare refuses revoked, unknown and past-retention shares', async () => {
+  const { directory, store, service } = await createService();
+  const revoked = await service.createShare({ html: HTML, title: 'Revoked' });
+  await service.revokeShare(revoked.shareId);
+  assert.equal(await service.renewShare(revoked.shareId, 7), null);
+  assert.equal(store.rows.get(revoked.shareId)?.revokedAt != null, true);
+
+  assert.equal(await service.renewShare('never-existed', 7), null);
+
+  const dead = await service.createShare({ html: HTML, title: 'Dead' });
+  store.rows.get(dead.shareId)!.expiresAt = new Date(Date.now() - 31 * DAY_MS).toISOString();
+  assert.equal(await service.renewShare(dead.shareId, 7), null);
+  assert.equal(store.rows.has(dead.shareId), false);
+  await assert.rejects(fs.access(path.join(directory, `${dead.shareId}.html`)));
+});
+
+test('renewShare rejects an invalid day count', async () => {
+  const { service } = await createService();
+  const created = await service.createShare({ html: HTML, title: 'T' });
+
+  for (const days of [0, -1, 366, 1.5, Number.NaN]) {
+    await assert.rejects(
+      service.renewShare(created.shareId, days),
+      (error: Error & { code?: string }) => error.code === 'INVALID_RENEW_DAYS',
+    );
+  }
 });

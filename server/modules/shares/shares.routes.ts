@@ -59,7 +59,7 @@ function setPublicShareHeaders(res: express.Response): void {
 }
 
 /**
- * Authenticated management endpoints: list, create and revoke.
+ * Authenticated management endpoints: list, create, renew and revoke.
  *
  * Mounted by the server entrypoint at `/api/shares` behind `authenticateToken`;
  * the reader-facing `/s/:token` route is in `createPublicSharesRouter`.
@@ -85,6 +85,27 @@ export function createSharesRouter(service: SharesService): express.Router {
         messageCount: typeof body.messageCount === 'number' ? body.messageCount : 0,
       });
       res.status(201).json({ success: true, share: created });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/:shareId/renew', async (req, res, next) => {
+    try {
+      const body = req.body ?? {};
+      const rawDays = body.days;
+      const days = rawDays === undefined
+        ? undefined
+        : typeof rawDays === 'number' ? rawDays : Number.NaN;
+      const renewed = await service.renewShare(req.params.shareId, days);
+      if (!renewed) {
+        res.status(404).json({
+          success: false,
+          error: { code: 'SHARE_NOT_FOUND', message: 'This share no longer exists' },
+        });
+        return;
+      }
+      res.json({ success: true, share: renewed });
     } catch (error) {
       next(error);
     }

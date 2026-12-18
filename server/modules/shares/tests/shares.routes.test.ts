@@ -35,6 +35,9 @@ async function startServer() {
     insert(input) {
       rows.set(input.shareId, { ...input, createdAt: new Date().toISOString(), revokedAt: null });
     },
+    findById(shareId) {
+      return rows.get(shareId) ?? null;
+    },
     findByTokenHash(tokenHash) {
       return [...rows.values()].find((row) => row.tokenHash === tokenHash) ?? null;
     },
@@ -45,6 +48,12 @@ async function startServer() {
       const row = rows.get(shareId);
       if (!row || row.revokedAt) return null;
       row.revokedAt = new Date().toISOString();
+      return row;
+    },
+    renew(shareId, expiresAt) {
+      const row = rows.get(shareId);
+      if (!row || row.revokedAt) return null;
+      row.expiresAt = expiresAt;
       return row;
     },
     remove(shareId) {
@@ -156,6 +165,49 @@ test('the public page forbids scripts, so an uploaded document cannot run one', 
     // No `script-src` at all: it falls back to `default-src 'none'`.
     assert.equal(csp.includes('script-src'), false);
     assert.match(csp, /default-src 'none'/);
+  } finally {
+    close();
+  }
+});
+
+test('POST /api/shares/:shareId/renew extends the link and validates days', async () => {
+  const { base, close } = await startServer();
+  try {
+    const created = await fetch(`${base}/api/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ html: HTML, title: 'Renewable' }),
+    });
+    const { share } = (await created.json()) as {
+      share: { shareId: string; token: string; expiresAt: string };
+    };
+
+    const renewed = await fetch(`${base}/api/shares/${share.shareId}/renew`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ days: 10 }),
+    });
+    assert.equal(renewed.status, 200);
+    const payload = (await renewed.json()) as { share: { status: string; expiresAt: string; urlPath: string | null } };
+    assert.equal(payload.share.status, 'active');
+    assert.equal(payload.share.urlPath, `/s/${share.token}`);
+    assert.equal(Date.parse(payload.share.expiresAt), Date.parse(share.expiresAt) + 10 * 24 * 60 * 60 * 1000);
+
+    const invalid = await fetch(`${base}/api/shares/${share.shareId}/renew`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ days: 0 }),
+    });
+    assert.equal(invalid.status, 400);
+    assert.equal(((await invalid.json()) as { error: { code: string } }).error.code, 'INVALID_RENEW_DAYS');
+
+    await fetch(`${base}/api/shares/${share.shareId}`, { method: 'DELETE' });
+    const revoked = await fetch(`${base}/api/shares/${share.shareId}/renew`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ days: 7 }),
+    });
+    assert.equal(revoked.status, 404);
   } finally {
     close();
   }

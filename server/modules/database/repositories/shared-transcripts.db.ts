@@ -111,6 +111,15 @@ export const sharedTranscriptsDb = {
     return rows.map(toRecord);
   },
 
+  /** Looks up a share by its id; null when unknown. */
+  findById(shareId: string): SharedTranscriptRecord | null {
+    const row = getConnection()
+      .prepare('SELECT * FROM shared_transcripts WHERE share_id = ? LIMIT 1')
+      .get(shareId) as SharedTranscriptRow | undefined;
+
+    return row ? toRecord(row) : null;
+  },
+
   /** Looks up a share by the hash of the token in the URL; null when unknown. */
   findByTokenHash(tokenHash: string): SharedTranscriptRecord | null {
     const row = getConnection()
@@ -142,6 +151,25 @@ export const sharedTranscriptsDb = {
       .run(revokedAt, shareId);
 
     return toRecord({ ...row, revoked_at: revokedAt });
+  },
+
+  /**
+   * Extends an unrevoked share's expiry and returns the updated row, or null
+   * when it was revoked or never existed.
+   */
+  renew(shareId: string, expiresAt: string): SharedTranscriptRecord | null {
+    const row = getConnection()
+      .prepare('SELECT * FROM shared_transcripts WHERE share_id = ? LIMIT 1')
+      .get(shareId) as SharedTranscriptRow | undefined;
+    if (!row || row.revoked_at) {
+      return null;
+    }
+
+    getConnection()
+      .prepare('UPDATE shared_transcripts SET expires_at = ? WHERE share_id = ?')
+      .run(expiresAt, shareId);
+
+    return toRecord({ ...row, expires_at: expiresAt });
   },
 
   /** Removes a row whose HTML has been (or is about to be) deleted. */
