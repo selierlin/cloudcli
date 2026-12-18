@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import {
@@ -1864,6 +1865,49 @@ export function probeCliVersion(command: string, args: string[] = ['--version'])
     exitCode: result.status,
     version: result.status === 0 ? parseCliVersion(String(result.stdout ?? '')) : null,
   };
+}
+
+/**
+ * Asynchronous counterpart of {@link probeCliVersion} for auth-status requests
+ * that must not freeze the Node event loop while a slow CLI starts.
+ *
+ * Used by provider auth adapters whose `--version` probe can take seconds
+ * (Antigravity and TRAE CLI). Resolves with the same `CliVersionProbe` shape:
+ * a spawn failure is "not installed", a non-zero exit is still installed, and
+ * a timeout counts as installed with an unknown version.
+ */
+export function probeCliVersionAsync(
+  command: string,
+  args: string[] = ['--version'],
+  timeoutMs = 5000,
+): Promise<CliVersionProbe> {
+  return new Promise((resolve) => {
+    execFile(command, args, { encoding: 'utf8', timeout: timeoutMs, windowsHide: true }, (error, stdout) => {
+      if (!error) {
+        resolve({
+          installed: true,
+          exitCode: 0,
+          version: parseCliVersion(String(stdout ?? '')),
+        });
+        return;
+      }
+
+      const execError = error as NodeJS.ErrnoException & { killed?: boolean };
+      // execFile reports its own timeout kill as `killed: true` with a null
+      // code (unlike cross-spawn's ETIMEDOUT); a child that signals itself has
+      // `killed: false`, so the flag is what separates the two.
+      if (execError.killed === true) {
+        resolve({ installed: true, exitCode: null, version: null });
+        return;
+      }
+      const code = execError.code;
+      resolve({
+        installed: typeof code === 'number',
+        exitCode: typeof code === 'number' ? code : null,
+        version: null,
+      });
+    });
+  });
 }
 
 // ---------------------------

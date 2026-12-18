@@ -1,11 +1,11 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import type { IProviderAuth } from '@/shared/interfaces.js';
 import type { CliVersionProbe, ProviderAuthStatus } from '@/shared/types.js';
-import { probeCliVersion } from '@/shared/utils.js';
+import { probeCliVersion, probeCliVersionAsync } from '@/shared/utils.js';
 
 /**
  * Antigravity CLI (`agy`) resolves its state from `$HOME/.gemini`; there is no
@@ -220,18 +220,23 @@ export function resetAntigravityCommandForTests(): void {
  * the environment it does so without any Google sign-in, which is exactly the
  * deployment this adapter is built for.
  */
-function readAuthProbe(command: string, baseArgs: string[]): { authenticated: boolean } | null {
-  try {
-    execFileSync(command, [...baseArgs, 'models'], {
+function readAuthProbe(
+  command: string,
+  baseArgs: string[],
+): Promise<{ authenticated: boolean } | null> {
+  // Async on purpose: a sync spawn blocks the whole server event loop for as
+  // long as a slow `agy` start takes, stalling unrelated requests such as the
+  // settings share list.
+  return new Promise((resolve) => {
+    execFile(command, [...baseArgs, 'models'], {
       encoding: 'utf8',
       timeout: STATUS_TIMEOUT_MS,
-      stdio: ['ignore', 'pipe', 'ignore'],
       env: buildAntigravityEnv(),
+      windowsHide: true,
+    }, (error) => {
+      resolve(error ? { authenticated: false } : { authenticated: true });
     });
-    return { authenticated: true };
-  } catch {
-    return { authenticated: false };
-  }
+  });
 }
 
 /**
@@ -249,8 +254,8 @@ export class AntigravityProviderAuth implements IProviderAuth {
     }
 
     const { command, baseArgs } = resolveAntigravityCommand();
-    const probe = command ? probeCliVersion(command, [...baseArgs, '--version']) : null;
-    const installed = probe !== null && probe.exitCode === 0;
+    const probe = command ? await probeCliVersionAsync(command, [...baseArgs, '--version']) : null;
+    const installed = probe !== null && probe.installed;
     let status: ProviderAuthStatus;
 
     if (!command || !installed) {
@@ -265,7 +270,7 @@ export class AntigravityProviderAuth implements IProviderAuth {
         error: `Antigravity CLI not found (set ANTIGRAVITY_COMMAND or install it; tried PATH and ${AGY_STABLE_BIN})`,
       };
     } else {
-      const auth = readAuthProbe(command, baseArgs);
+      const auth = await readAuthProbe(command, baseArgs);
       const authenticated = auth?.authenticated === true;
       const gateway = resolveAntigravityGateway();
       status = {

@@ -1,11 +1,11 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import type { IProviderAuth } from '@/shared/interfaces.js';
 import type { CliVersionProbe, ProviderAuthStatus } from '@/shared/types.js';
-import { probeCliVersion } from '@/shared/utils.js';
+import { probeCliVersion, probeCliVersionAsync } from '@/shared/utils.js';
 
 /** Stable install path the official installer writes, tried after PATH. */
 const TRAECLI_STABLE_BIN = path.join(os.homedir(), '.local', 'bin', 'traecli');
@@ -114,22 +114,30 @@ export function resetTraecliCommandForTests(): void {
 function readLoginStatus(
   command: string,
   baseArgs: string[],
-): { authenticated: boolean; email: string | null } | null {
-  try {
-    const stdout = execFileSync(command, [...baseArgs, 'login', 'status'], {
+): Promise<{ authenticated: boolean; email: string | null } | null> {
+  // Async on purpose: a sync spawn blocks the whole server event loop for as
+  // long as the CLI takes to report its login state.
+  return new Promise((resolve) => {
+    execFile(command, [...baseArgs, 'login', 'status'], {
       encoding: 'utf8',
       timeout: STATUS_TIMEOUT_MS,
-      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    }, (error, stdout) => {
+      if (!error) {
+        const email = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.exec(stdout)?.[0] ?? null;
+        resolve({ authenticated: true, email });
+        return;
+      }
+
+      const errorStdout = (error as { stdout?: unknown }).stdout;
+      const output = typeof stdout === 'string' && stdout ? stdout : errorStdout;
+      if (typeof output === 'string' && /not logged in/i.test(output)) {
+        resolve({ authenticated: false, email: null });
+        return;
+      }
+      resolve(null);
     });
-    const email = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.exec(stdout)?.[0] ?? null;
-    return { authenticated: true, email };
-  } catch (error) {
-    const stdout = (error as { stdout?: unknown }).stdout;
-    if (typeof stdout === 'string' && /not logged in/i.test(stdout)) {
-      return { authenticated: false, email: null };
-    }
-    return null;
-  }
+  });
 }
 
 /**
@@ -146,8 +154,8 @@ export class TraecliProviderAuth implements IProviderAuth {
     }
 
     const { command, baseArgs } = resolveTraecliCommand();
-    const probe = command ? probeCliVersion(command, [...baseArgs, '--version']) : null;
-    const installed = probe !== null && probe.exitCode === 0;
+    const probe = command ? await probeCliVersionAsync(command, [...baseArgs, '--version']) : null;
+    const installed = probe !== null && probe.installed;
     let status: ProviderAuthStatus;
 
     if (!command || !installed) {
@@ -162,7 +170,7 @@ export class TraecliProviderAuth implements IProviderAuth {
         error: `TRAE CLI not found (set TRAECLI_COMMAND or install TRAE CLI; tried PATH and ${TRAECLI_STABLE_BIN})`,
       };
     } else {
-      const login = readLoginStatus(command, baseArgs);
+      const login = await readLoginStatus(command, baseArgs);
       const authenticated = login?.authenticated === true;
       status = {
         installed: true,
