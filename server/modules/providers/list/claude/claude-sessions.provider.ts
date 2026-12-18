@@ -522,14 +522,21 @@ function isUserPromptRow(row: AnyRecord): boolean {
  * that stamp — not the newest row — that decides which branch is replayed. The
  * newest conversation row only takes over when it descends from the stamped
  * leaf (the stamping process kept going), or when the file carries no stamp.
- * A compact boundary clears the stamp, and `progress` rows are skipped over
+ * A compact boundary clears the stamp and starts a fresh uuid chain; its
+ * `logicalParentUuid` points at the tail the session compacted from, so the
+ * chain is followed across the boundary. `progress` rows are skipped over
  * when linking a row to its parent, as the CLI does.
  */
 function resolveResumePath(rows: AnyRecord[]): Set<string> {
   const conversation = new Map<string, AnyRecord>();
   const progressParents = new Map<string, string | null>();
   const parentOf = (row: AnyRecord): string | undefined => {
-    const parentUuid = typeof row.parentUuid === 'string' ? row.parentUuid : undefined;
+    const compactParent = row.type === 'system' && row.subtype === 'compact_boundary'
+      && typeof row.logicalParentUuid === 'string'
+      ? row.logicalParentUuid
+      : undefined;
+    const declaredParent = typeof row.parentUuid === 'string' && row.parentUuid ? row.parentUuid : undefined;
+    const parentUuid = declaredParent ?? compactParent;
     if (parentUuid && progressParents.has(parentUuid)) {
       return progressParents.get(parentUuid) ?? undefined;
     }
@@ -679,18 +686,39 @@ function dropSupersededPromptBranches(rows: AnyRecord[]): AnyRecord[] {
   // same row as the prompt it replaced; sibling detection alone missed those.
   // Only when the resume path names a prompt, so a transcript without an exit
   // stamp can never have its only branch dropped, and never a sidechain prompt,
-  // whose rows belong to a spawned agent.
+  // whose rows belong to a spawned agent. A compaction segment is only pruned
+  // when the resume chain actually visited it: the boundary starts a fresh
+  // uuid chain and its logicalParentUuid can name a row the transcript never
+  // wrote, in which case the chain never reaches the earlier segments and
+  // pruning them by it would drop history the reader still has.
   const resumePathNamesPrompt = rows.some(
     (row) => typeof row.uuid === 'string' && isUserPromptRow(row) && resumePath.has(row.uuid),
   );
+  const segmentOfRow = new Map<AnyRecord, number>();
+  const reachedSegments = new Set<number>();
+  let segment = 0;
+  for (const row of rows) {
+    if (row.type === 'system' && row.subtype === 'compact_boundary') {
+      segment += 1;
+      continue;
+    }
+    segmentOfRow.set(row, segment);
+    if (typeof row.uuid === 'string' && resumePath.has(row.uuid)) {
+      reachedSegments.add(segment);
+    }
+  }
   if (resumePathNamesPrompt) {
     for (const row of rows) {
+      const rowSegment = segmentOfRow.get(row);
       if (
-        row.isSidechain !== true
-        && typeof row.uuid === 'string'
-        && isUserPromptRow(row)
-        && !resumePath.has(row.uuid)
+        rowSegment === undefined
+        || !reachedSegments.has(rowSegment)
+        || row.isSidechain === true
+        || typeof row.uuid !== 'string'
       ) {
+        continue;
+      }
+      if (isUserPromptRow(row) && !resumePath.has(row.uuid)) {
         supersededRoots.add(row.uuid);
       }
     }

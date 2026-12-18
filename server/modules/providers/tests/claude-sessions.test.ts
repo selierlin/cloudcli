@@ -1695,6 +1695,128 @@ test('an edit branched through an attachment row still hides the abandoned promp
   assert.deepEqual(texts, ['first prompt', 'first answer', 'edited second prompt', 'edited second answer']);
 });
 
+test('a compact boundary keeps the conversation history before it', { concurrency: false }, async () => {
+  // A compaction starts a fresh uuid chain: the boundary has no parentUuid and
+  // only names the pre-compaction tail as logicalParentUuid, which in real
+  // transcripts often names a row the file never wrote. Either way, walking the
+  // resume chain without the pre-compaction segment makes every earlier prompt
+  // look abandoned, which dropped the whole pre-compaction history.
+  const sessionId = CONCURRENT_SESSION_ID;
+  let clock = 0;
+  const timestamp = () => new Date(Date.UTC(2026, 7, 23, 10, 0, clock++)).toISOString();
+  const user = (uuid: string, parentUuid: string | null, text: string) => ({
+    type: 'user', uuid, parentUuid, sessionId,
+    timestamp: timestamp(),
+    message: { role: 'user', content: [{ type: 'text', text }] },
+  });
+  const assistant = (uuid: string, parentUuid: string, text: string) => ({
+    type: 'assistant', uuid, parentUuid, sessionId,
+    timestamp: timestamp(),
+    message: { role: 'assistant', model: 'claude-opus-5', content: [{ type: 'text', text }] },
+  });
+  const attachment = (uuid: string, parentUuid: string) => ({
+    type: 'attachment', uuid, parentUuid, sessionId,
+    timestamp: timestamp(),
+  });
+
+  for (const logicalParentUuid of ['a1', 'unwritten-tail']) {
+    const texts = await readConcurrentlyForkedHistory([
+      user('u1', null, 'first prompt'),
+      assistant('a1', 'u1', 'first answer'),
+      {
+        type: 'system', subtype: 'compact_boundary', uuid: 'cb1', parentUuid: null, logicalParentUuid, sessionId,
+        timestamp: timestamp(),
+        compactMetadata: { trigger: 'auto', preTokens: 200_000, postTokens: 12_000, durationMs: 22_000 },
+      },
+      attachment('at1', 'cb1'),
+      {
+        type: 'user', uuid: 'sum1', parentUuid: 'at1', sessionId,
+        timestamp: timestamp(),
+        isCompactSummary: true,
+        message: { role: 'user', content: 'summary text' },
+      },
+      user('u2', 'sum1', 'next prompt'),
+      assistant('a2', 'u2', 'next answer'),
+      exitStamp('a2'),
+    ]);
+
+    assert.deepEqual(texts, [
+      'first prompt',
+      'first answer',
+      'Compacted · auto · 200k → 12k tokens · 22s',
+      'summary text',
+      'next prompt',
+      'next answer',
+    ], `logicalParentUuid=${logicalParentUuid}`);
+  }
+});
+
+test('a compaction still hides an abandoned edit branch from before it', { concurrency: false }, async () => {
+  // The resume chain crosses the boundary when logicalParentUuid names a row
+  // the transcript wrote, so the abandoned pre-compaction branch is no longer
+  // on the chain and must still be dropped. Exempting every earlier segment
+  // left the replaced turns stacked above the edit and the post-compaction
+  // history.
+  const sessionId = CONCURRENT_SESSION_ID;
+  let clock = 0;
+  const timestamp = () => new Date(Date.UTC(2026, 7, 23, 10, 0, clock++)).toISOString();
+  const user = (uuid: string, parentUuid: string | null, text: string) => ({
+    type: 'user', uuid, parentUuid, sessionId,
+    timestamp: timestamp(),
+    message: { role: 'user', content: [{ type: 'text', text }] },
+  });
+  const assistant = (uuid: string, parentUuid: string, text: string) => ({
+    type: 'assistant', uuid, parentUuid, sessionId,
+    timestamp: timestamp(),
+    message: { role: 'assistant', model: 'claude-opus-5', content: [{ type: 'text', text }] },
+  });
+  const attachment = (uuid: string, parentUuid: string) => ({
+    type: 'attachment', uuid, parentUuid, sessionId,
+    timestamp: timestamp(),
+  });
+
+  const texts = await readConcurrentlyForkedHistory([
+    user('u1', null, 'first prompt'),
+    assistant('a1', 'u1', 'first answer'),
+    attachment('at1', 'a1'),
+    user('u2', 'at1', 'second prompt'),
+    assistant('a2', 'u2', 'second answer'),
+    attachment('at2', 'a2'),
+    user('u3', 'at2', 'third prompt'),
+    assistant('a3', 'u3', 'third answer'),
+    // The edit branched off the first answer through its own parent, so the
+    // replaced turns are not siblings of the replacement.
+    user('u4', 'a1', 'edited second prompt'),
+    assistant('a4', 'u4', 'edited second answer'),
+    {
+      type: 'system', subtype: 'compact_boundary', uuid: 'cb1', parentUuid: null, logicalParentUuid: 'a4', sessionId,
+      timestamp: timestamp(),
+      compactMetadata: { trigger: 'auto', preTokens: 200_000, postTokens: 12_000, durationMs: 22_000 },
+    },
+    attachment('at3', 'cb1'),
+    {
+      type: 'user', uuid: 'sum1', parentUuid: 'at3', sessionId,
+      timestamp: timestamp(),
+      isCompactSummary: true,
+      message: { role: 'user', content: 'summary text' },
+    },
+    user('u5', 'sum1', 'post-compact prompt'),
+    assistant('a5', 'u5', 'post-compact answer'),
+    exitStamp('a5'),
+  ]);
+
+  assert.deepEqual(texts, [
+    'first prompt',
+    'first answer',
+    'edited second prompt',
+    'edited second answer',
+    'Compacted · auto · 200k → 12k tokens · 22s',
+    'summary text',
+    'post-compact prompt',
+    'post-compact answer',
+  ]);
+});
+
 test('parallel tool calls are not mistaken for an edit', { concurrency: false }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-parallel-tools-'));
   const sessionId = 'claude-parallel-session';
