@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { MessageSquareDashed, PanelRightClose, X } from 'lucide-react';
+import { Maximize2, MessageSquareDashed, Minimize2, PanelRightClose, X } from 'lucide-react';
 
 import type {
   ChatMessage,
@@ -13,6 +13,7 @@ import { Button } from '@/shared/ui';
 import { isImeKeyEvent } from '@/shared/utils';
 import type { BtwController } from '@/modules/chat/hooks/useBtwSession';
 import type { SideAskPlacement } from '@/modules/chat/hooks/useSideAskPlacement';
+import { SIDE_ASK_DOCKED_WIDTH } from '@/modules/chat/hooks/useSideAskPlacement';
 import { btwFailureMessageKey } from '@/modules/chat/utils/btwFailureMessage';
 import ActivityIndicator from '@/modules/chat/composer/ActivityIndicator';
 import BtwComposer from '@/modules/chat/btw/BtwComposer';
@@ -23,6 +24,12 @@ type BtwDrawerProps = {
   btw: BtwController;
   /** Whether the drawer sits beside the transcript, floats over it, or fills it. */
   placement: SideAskPlacement;
+  /** True when the reader widened the docked panel to read long answers. */
+  expanded: boolean;
+  /** Width of the docked panel, resolved from the chat column by the host. */
+  dockedWidth: number;
+  /** Flips `expanded`; the sheet layout is already full width and hides it. */
+  onToggleExpanded: () => void;
   /** True while the reader has tucked the panel away to use the main conversation. */
   minimized: boolean;
   /** Collapses the panel into the edge tab, whichever layout it is in. */
@@ -98,6 +105,10 @@ type BtwDrawerProps = {
  * on a narrower one it floats over the transcript; on a phone it takes the
  * whole column. The shell lifts all three with the virtual keyboard.
  *
+ * A docked drawer can also be expanded into a wider column (the host resolves
+ * the width); an expanded overlay fills the column, and a sheet is already
+ * full width.
+ *
  * Any of the three can be collapsed into an edge tab. That matters most on a
  * phone, where the sheet would otherwise put the main composer out of reach for
  * as long as the branch lives, and on a laptop where the reader wants the
@@ -112,6 +123,9 @@ export default function BtwDrawer({
   open,
   btw,
   placement,
+  expanded,
+  dockedWidth,
+  onToggleExpanded,
   minimized,
   onMinimize,
   onRestore,
@@ -171,6 +185,14 @@ export default function BtwDrawer({
   const busy = btw.creating || btw.closing;
   const closeFailure = btw.closeFailure;
   const docked = placement === 'docked';
+  // An expanded overlay covers the whole column just like the sheet; a docked
+  // drawer widens in place instead.
+  const fullWidth = placement === 'sheet' || (expanded && placement === 'overlay');
+  // The docked and narrow-overlay widths are measured numbers rather than a
+  // fixed class: the docked one follows the column when expanded.
+  const panelWidth = fullWidth
+    ? undefined
+    : { width: `${docked ? dockedWidth : SIDE_ASK_DOCKED_WIDTH}px` };
 
   // Neither the floating nor the sheet layout subtracts `--keyboard-height`:
   // the workspace shell already sits on `bottom: var(--keyboard-height)`, so
@@ -194,10 +216,11 @@ export default function BtwDrawer({
         }
       }}
       className={docked
-        ? 'relative flex h-full w-[420px] flex-shrink-0 flex-col border-l border-border bg-background'
-        : placement === 'overlay'
-          ? 'absolute right-0 top-0 z-40 flex h-full w-[420px] flex-col border-l border-border bg-background shadow-xl'
-          : 'absolute right-0 top-0 z-40 flex h-full w-full flex-col border-l border-border bg-background shadow-xl'}
+        ? 'relative flex h-full flex-shrink-0 flex-col border-l border-border bg-background'
+        : fullWidth
+          ? 'absolute right-0 top-0 z-40 flex h-full w-full flex-col border-l border-border bg-background shadow-xl'
+          : 'absolute right-0 top-0 z-40 flex h-full flex-col border-l border-border bg-background shadow-xl'}
+      style={panelWidth}
     >
       <header className="flex-shrink-0 border-b border-border/70 px-3 py-2">
         <div className="flex items-start gap-2">
@@ -213,6 +236,19 @@ export default function BtwDrawer({
               {anchorLabel ?? t('sideAsk.anchorDefault')}
             </p>
           </div>
+          {placement !== 'sheet' && (
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className="h-7 w-7 flex-shrink-0"
+              title={expanded ? t('sideAsk.shrink') : t('sideAsk.expand')}
+              aria-label={expanded ? t('sideAsk.shrink') : t('sideAsk.expand')}
+              onClick={onToggleExpanded}
+            >
+              {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            </Button>
+          )}
           <Button
             type="button"
             size="icon"

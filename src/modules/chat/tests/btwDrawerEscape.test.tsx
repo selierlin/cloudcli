@@ -32,6 +32,9 @@ const renderDrawer = (onClose: () => void) => render(
     open
     btw={makeBtw()}
     placement="overlay"
+    expanded={false}
+    dockedWidth={420}
+    onToggleExpanded={() => {}}
     minimized={false}
     onMinimize={() => {}}
     onRestore={() => {}}

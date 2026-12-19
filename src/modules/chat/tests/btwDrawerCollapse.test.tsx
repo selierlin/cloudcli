@@ -31,23 +31,32 @@ const makeBtw = (): BtwController => ({
 
 const renderDrawer = ({
   placement = 'overlay' as SideAskPlacement,
+  expanded = false,
+  dockedWidth = 420,
   minimized = false,
   isProcessing = false,
   restoredPartial = false,
   onMinimize = () => {},
   onRestore = () => {},
+  onToggleExpanded = () => {},
 }: {
   placement?: SideAskPlacement;
+  expanded?: boolean;
+  dockedWidth?: number;
   minimized?: boolean;
   isProcessing?: boolean;
   restoredPartial?: boolean;
   onMinimize?: () => void;
   onRestore?: () => void;
+  onToggleExpanded?: () => void;
 } = {}) => render(
   <BtwDrawer
     open
     btw={makeBtw()}
     placement={placement}
+    expanded={expanded}
+    dockedWidth={dockedWidth}
+    onToggleExpanded={onToggleExpanded}
     minimized={minimized}
     restoredPartial={restoredPartial}
     onMinimize={onMinimize}
@@ -145,6 +154,9 @@ test('a running branch shows what it is doing, for how long, with a way to stop 
       open
       btw={makeBtw()}
       placement="overlay"
+      expanded={false}
+      dockedWidth={420}
+      onToggleExpanded={() => {}}
       minimized={false}
       onMinimize={() => {}}
       onRestore={() => {}}

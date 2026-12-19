@@ -40,7 +40,7 @@ import { buildChatSendOptions } from '@/modules/chat/utils/sendOptions';
 import { useBtwSession } from '@/modules/chat/hooks/useBtwSession';
 import type { BtwAnchorRequest } from '@/modules/chat/hooks/useBtwSession';
 import { useBtwRestore } from '@/modules/chat/hooks/useBtwRestore';
-import { useSideAskPlacement } from '@/modules/chat/hooks/useSideAskPlacement';
+import { resolveSideAskDockedWidth, useSideAskPlacement } from '@/modules/chat/hooks/useSideAskPlacement';
 import BtwDrawer from '@/modules/chat/btw/BtwDrawer';
 import { downloadTranscriptExport } from '@/modules/chat/utils/chatExport';
 import type { PartialExportFormat } from '@/modules/chat/utils/chatExport';
@@ -101,6 +101,26 @@ const EMPTY_CHAT_MESSAGES: ChatMessage[] = [];
  */
 function isInsideSideAskDrawer(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[data-slot="btw-drawer"]') !== null;
+}
+
+const SIDE_ASK_EXPANDED_STORAGE_KEY = 'sideAskDrawerExpanded';
+
+/** Reads the drawer's expanded preference; storage may be unavailable (private mode, quota). */
+function readStoredSideAskExpanded(): boolean {
+  try {
+    return window.localStorage.getItem(SIDE_ASK_EXPANDED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+/** Persists the drawer's expanded preference; a failed write only stops it surviving a reload. */
+function writeStoredSideAskExpanded(expanded: boolean): void {
+  try {
+    window.localStorage.setItem(SIDE_ASK_EXPANDED_STORAGE_KEY, String(expanded));
+  } catch {
+    // Storage unavailable — the drawer just stops remembering the width.
+  }
 }
 
 /** Resolves the provider name shown in chat empty states and composer hints. */
@@ -470,6 +490,9 @@ function ChatInterface({
   // otherwise keep the main composer out of reach for as long as the branch
   // lives, and a docked panel still costs 420px the reader may not want to pay.
   const [sideAskMinimized, setSideAskMinimized] = useState(false);
+  // Whether the reader widened the docked drawer to read long answers. A
+  // reading preference persisted across reloads; a full-width sheet ignores it.
+  const [sideAskExpanded, setSideAskExpanded] = useState<boolean>(readStoredSideAskExpanded);
   // True when this drawer came back from a reload without its earliest turns.
   // Only the restored drawer can say so, so it is cleared with every teardown.
   const [sideAskRestoredPartial, setSideAskRestoredPartial] = useState(false);
@@ -553,6 +576,12 @@ function ChatInterface({
     isConnected,
     onRestored: handleBtwRestored,
   });
+
+  const handleToggleSideAskExpanded = useCallback(() => {
+    const next = !sideAskExpanded;
+    setSideAskExpanded(next);
+    writeStoredSideAskExpanded(next);
+  }, [sideAskExpanded]);
 
   const handleSideAskClose = useCallback(async () => {
     const closed = await btw.close();
@@ -1369,6 +1398,9 @@ function ChatInterface({
             open={sideAskOpen}
             btw={btw}
             placement={sideAskLayout.placement}
+            expanded={sideAskExpanded}
+            dockedWidth={resolveSideAskDockedWidth(sideAskLayout.width, sideAskExpanded)}
+            onToggleExpanded={handleToggleSideAskExpanded}
             minimized={sideAskMinimized}
             restoredPartial={sideAskRestoredPartial}
             onMinimize={() => setSideAskMinimized(true)}

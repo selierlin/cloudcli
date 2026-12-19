@@ -805,6 +805,8 @@
     "badge": "Not saved",
     "close": "Close",
     "minimize": "Collapse",
+    "expand": "Expand",
+    "shrink": "Shrink",
     "restore": "Resume side question",
     "saveAsSession": "Keep as session",
     "refork": "Start over",

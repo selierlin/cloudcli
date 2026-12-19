@@ -791,6 +791,8 @@
     "badge": "不保存",
     "close": "关闭",
     "minimize": "收起",
+    "expand": "放大",
+    "shrink": "还原",
     "restore": "继续侧边提问",
     "saveAsSession": "另存为会话",
     "refork": "重新开始",
