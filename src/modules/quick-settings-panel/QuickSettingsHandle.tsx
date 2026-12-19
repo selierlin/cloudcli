@@ -40,12 +40,9 @@ export default function QuickSettingsHandle({
 }: QuickSettingsHandleProps) {
   const { t } = useTranslation('settings');
 
-  const borderClass = isDragging
-    ? 'border-blue-500 dark:border-blue-400'
-    : 'border-border';
-  const transitionClass = isDragging
-    ? ''
-    : 'transition-all duration-150 ease-out';
+  const stateClass = isDragging
+    ? 'border-primary/60 ring-2 ring-primary/30'
+    : 'border-border hover:bg-muted';
   const cursorClass = isDragging ? 'cursor-grabbing' : 'cursor-pointer';
   const ariaLabel = isDragging
     ? t('quickSettings.dragHandle.dragging')
@@ -56,6 +53,10 @@ export default function QuickSettingsHandle({
     ? t('quickSettings.dragHandle.draggingStatus')
     : t('quickSettings.dragHandle.toggleAndMove');
 
+  // A slim pull-tab on the edge rather than a floating square button: it reads
+  // as part of the panel and matches the flat surfaces around it. Hovering
+  // swaps the chevron for the grip, so the drag is discoverable without losing
+  // the toggle hint the tooltip carries.
   return (
     <button
       type="button"
@@ -65,7 +66,7 @@ export default function QuickSettingsHandle({
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
       onLostPointerCapture={onLostPointerCapture}
-      className={`fixed z-50 ${transitionClass} border bg-card dark:bg-secondary ${borderClass} rounded-l-md p-2 shadow-lg transition-colors hover:bg-muted dark:hover:bg-sunken ${cursorClass} touch-none`}
+      className={`group fixed z-50 flex h-12 w-6 ${cursorClass} touch-none items-center justify-center rounded-l-full border border-r-0 bg-background/85 shadow-sm backdrop-blur-sm transition-[background-color,color,border-color,box-shadow] duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${stateClass}`}
       style={{
         ...style,
         right: isOpen ? openOffset : 0,
@@ -74,14 +75,25 @@ export default function QuickSettingsHandle({
         WebkitUserSelect: 'none',
       }}
       aria-label={ariaLabel}
+      aria-expanded={isOpen}
       title={title}
     >
       {isDragging ? (
-        <GripVertical className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-      ) : isOpen ? (
-        <ChevronRight className="h-5 w-5 text-muted-foreground" />
+        <GripVertical className="h-4 w-4 text-primary" />
       ) : (
-        <ChevronLeft className="h-5 w-5 text-muted-foreground" />
+        <span className="relative flex h-4 w-4 items-center justify-center">
+          {isOpen ? (
+            <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:hidden" />
+          ) : (
+            <ChevronLeft className="h-4 w-4 text-muted-foreground group-hover:hidden" />
+          )}
+          {/* Display swap, not opacity: index.css forces every `group-hover:opacity-100`
+              to opacity 1 under `(hover: none)`, which would leave both icons on a phone. */}
+          <GripVertical
+            aria-hidden="true"
+            className="pointer-events-none absolute hidden h-4 w-4 text-muted-foreground group-hover:block"
+          />
+        </span>
       )}
     </button>
   );
