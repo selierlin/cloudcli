@@ -12,13 +12,15 @@ vi.mock('react-i18next', () => ({
 
 /**
  * Text selected in a reply can be quoted two ways: from a toolbar that appears
- * beside the highlight, and from a menu a right-click on it opens.
+ * for the selection, and from a menu a right-click on it opens.
  *
  * The menu takes the place of the browser's own context menu, so the cases
  * that matter most for it are the ones where it must NOT open: the browser's
  * menu is what the user expects everywhere except on text they selected in a
  * reply. The toolbar replaces nothing, but it has to appear for a selection
- * made by any means and leave with it.
+ * made by any means and leave with it. A touch selection docks it above the
+ * composer so the system's own edit menu, which floats over the page beside
+ * the selection, cannot cover it — and the composer stays usable.
  */
 
 const onQuoteInReply = vi.fn<(selectedText: string) => void>();
@@ -34,16 +36,21 @@ const BESIDE_SELECTION = { clientX: 500, clientY: 400 };
 
 function renderTranscript(withNewSession = true) {
   const containerRef = createRef<HTMLDivElement>();
+  const dockRef = createRef<HTMLDivElement>();
   render(
-    <div ref={containerRef} data-testid="transcript">
-      <div className="chat-message assistant"><p data-testid="reply">The cable is too short for the desk.</p></div>
-      <div className="chat-message user"><p data-testid="own-turn">Which one should I buy?</p></div>
-      <QuoteSelectionMenu
-        containerRef={containerRef}
-        onQuoteInReply={onQuoteInReply}
-        onQuoteInNewSession={withNewSession ? onQuoteInNewSession : undefined}
-      />
-    </div>,
+    <>
+      <div ref={containerRef} data-testid="transcript">
+        <div className="chat-message assistant"><p data-testid="reply">The cable is too short for the desk.</p></div>
+        <div className="chat-message user"><p data-testid="own-turn">Which one should I buy?</p></div>
+        <QuoteSelectionMenu
+          containerRef={containerRef}
+          dockContainerRef={dockRef}
+          onQuoteInReply={onQuoteInReply}
+          onQuoteInNewSession={withNewSession ? onQuoteInNewSession : undefined}
+        />
+      </div>
+      <div ref={dockRef} data-testid="composer-dock" />
+    </>,
   );
   (containerRef.current as HTMLDivElement).getBoundingClientRect = () => TRANSCRIPT_RECT;
 }
@@ -219,23 +226,29 @@ test('a selection made by touch gets the toolbar once it stops changing', () => 
   assert.deepEqual(toolbarButtons(), ['quote.reply', 'quote.replyInNewSession']);
 });
 
-test('a touch toolbar sits under the selection, clear of the system selection bar above it', () => {
+test('a touch selection docks its toolbar above the composer, like the export selection bar', () => {
   renderTranscript();
   selectByTouch('reply');
 
-  const top = Number.parseFloat(screen.getByRole('toolbar').style.top);
-  assert.ok(top >= SELECTION_RECT.bottom, `toolbar top ${top} is under the selection`);
+  const toolbar = screen.getByRole('toolbar');
+  const row = toolbar.parentElement as HTMLElement;
+  assert.equal(toolbar.style.top, '', 'not anchored to the selection');
+  assert.equal(row.parentElement, screen.getByTestId('composer-dock'), 'mounted in the composer wrapper');
+  assert.ok(row.className.includes('absolute'), 'positioned against the composer wrapper');
+  assert.ok(row.className.includes('bottom-full'), 'above the composer rather than covering it');
+  assert.ok(row.className.includes('justify-center'), 'centred like the export selection bar');
 });
 
-test('a touch toolbar goes above the selection and the system bar when the transcript ends under it', () => {
+test('a touch toolbar stays docked above the composer when the selection ends at the bottom of the transcript', () => {
   const lastLine = { ...SELECTION_RECT, top: 570, bottom: 590 } as DOMRect;
   Range.prototype.getClientRects = () => [lastLine] as unknown as DOMRectList;
   Range.prototype.getBoundingClientRect = () => lastLine;
   renderTranscript();
   selectByTouch('reply');
 
-  const top = Number.parseFloat(screen.getByRole('toolbar').style.top);
-  assert.ok(top <= lastLine.top - 48, `toolbar top ${top} leaves the system bar its place above the selection`);
+  const toolbar = screen.getByRole('toolbar');
+  assert.equal(toolbar.style.top, '', 'still not anchored to the selection');
+  assert.equal((toolbar.parentElement as HTMLElement).parentElement, screen.getByTestId('composer-dock'));
 });
 
 test('a mouse toolbar sits above the selection when there is room', () => {

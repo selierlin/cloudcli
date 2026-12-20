@@ -206,6 +206,8 @@ function ChatInterface({
   const lastSeqRef = useRef(new Map<string, number>());
   /** Wrapper around the composer, made inert while the reader picks rows. */
   const composerShellRef = useRef<HTMLDivElement | null>(null);
+  /** Positioning wrapper above the composer where floating chat toolbars dock. */
+  const composerDockRef = useRef<HTMLDivElement | null>(null);
 
   const {
     chatMessages,
@@ -1273,12 +1275,13 @@ function ChatInterface({
               onLoadFullTranscript={loadFullTranscript}
               onQuoteInReply={handleQuoteInReply}
               onQuoteInNewSession={onStartNewSession ? handleQuoteInNewSession : undefined}
+              quoteDockRef={composerDockRef}
               onOpenQuoteSource={handleOpenQuoteSource}
             />
           </TranscriptSessionContext.Provider>
         </MarkdownWorkspaceContext.Provider>
 
-        <div className="relative flex-shrink-0">
+        <div ref={composerDockRef} className="relative flex-shrink-0">
           {exportSelectionActive && (
             /* Floats over the tail of the transcript instead of taking a row of
                its own: the band either side of the pill stays transparent, so

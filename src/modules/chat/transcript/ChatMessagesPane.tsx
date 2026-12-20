@@ -257,6 +257,8 @@ type ChatMessagesPaneProps = {
   onQuoteInReply: (selectedText: string) => void;
   /** Starts a new session with the selected text quoted in its composer; absent when one cannot be started from here. */
   onQuoteInNewSession?: (selectedText: string) => void;
+  /** The composer's positioning wrapper, where a touch selection's quote toolbar docks. */
+  quoteDockRef?: RefObject<HTMLElement | null>;
   /** Goes to the reply a quote in a sent message was taken from. */
   onOpenQuoteSource: (reference: QuoteReference, message: ChatMessage) => void;
 };
@@ -331,6 +333,7 @@ function ChatMessagesPane({
   onLoadFullTranscript,
   onQuoteInReply,
   onQuoteInNewSession,
+  quoteDockRef,
   onOpenQuoteSource,
   onFileOpen,
   onShowSettings,
@@ -973,6 +976,7 @@ function ChatMessagesPane({
       )}
       <QuoteSelectionMenu
         containerRef={scrollContainerRef}
+        dockContainerRef={quoteDockRef}
         onQuoteInReply={onQuoteInReply}
         onQuoteInNewSession={onQuoteInNewSession}
       />

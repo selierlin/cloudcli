@@ -17,20 +17,6 @@ const SELECTION_HIT_SLOP_PX = 3;
 const TOOLBAR_GAP_PX = 8;
 
 /**
- * The gap under a selection made by touch. Larger than the mouse's because the
- * selection handles hang below the last line and the toolbar must not sit on
- * them.
- */
-const TOUCH_TOOLBAR_GAP_PX = 32;
-
-/**
- * The room left above a selection made by touch when the toolbar has to go
- * over it: the phone's own Copy / Select all bar sits right above the
- * highlight and the toolbar goes above that.
- */
-const TOUCH_TOOLBAR_CLEARANCE_ABOVE_PX = 64;
-
-/**
  * How long a selection has to stay unchanged before the toolbar is shown for
  * it, when no mouse release marks its end: dragging a touch handle or
  * extending with the keyboard changes it many times on the way.
@@ -47,6 +33,12 @@ const TOOLBAR_PRESS_GRACE_MS = 400;
 type QuoteSelectionMenuProps = {
   /** The transcript's scroll container: only text selected inside it can be quoted. */
   containerRef: RefObject<HTMLElement>;
+  /**
+   * The composer's positioning wrapper. A touch selection docks its toolbar
+   * above the composer inside it, at the same spot as the export selection
+   * bar, so it never covers the composer.
+   */
+  dockContainerRef?: RefObject<HTMLElement | null>;
   onQuoteInReply: (selectedText: string) => void;
   /** Absent when a new session cannot be started from here, which hides that item. */
   onQuoteInNewSession?: (selectedText: string) => void;
@@ -65,20 +57,24 @@ type SelectionAnchor = {
   /** The start of the first highlighted line; a mouse selection's toolbar sits above it. */
   firstLineLeft: number;
   firstLineTop: number;
-  /** The whole highlight; a touch selection's toolbar is centred under it. */
-  left: number;
-  right: number;
+  /** The bottom of the whole highlight, where a mouse toolbar goes when it cannot sit above. */
   bottom: number;
   /** The visible part of the transcript, which the toolbar stays inside. */
   limitTop: number;
   limitBottom: number;
-  /** Made with a finger or pen, so the system's own selection bar is above it. */
+  /** Made with a finger or pen, so the toolbar docks to the bottom of the screen. */
   byTouch: boolean;
 };
 
 type OpenMenu =
   | { kind: 'context'; text: string; x: number; y: number }
-  | { kind: 'selection'; text: string; anchor: SelectionAnchor };
+  | {
+      kind: 'selection';
+      text: string;
+      anchor: SelectionAnchor;
+      /** Resolved when the toolbar opens; the composer wrapper it docks in, if any. */
+      dockContainer: HTMLElement | null;
+    };
 
 /** The range selected right now, or null when nothing is. */
 function readSelectedRange(): Range | null {
@@ -151,8 +147,6 @@ function readSelectionAnchor(range: Range, container: HTMLElement, byTouch: bool
   return {
     firstLineLeft: firstLine.left,
     firstLineTop: firstLine.top,
-    left: box.left,
-    right: box.right,
     bottom: box.bottom,
     limitTop: limits.top,
     limitBottom: limits.bottom,
@@ -168,18 +162,22 @@ const isSameAnchor = (first: SelectionAnchor, second: SelectionAnchor): boolean 
  * Rendered by chat's ChatMessagesPane: the actions offered on text selected in
  * a reply — quote it in this session, or in a new one.
  *
- * They are offered two ways. A toolbar appears beside the highlight as soon as
- * the selection is made, by mouse, keyboard or touch; and a right-click on the
- * highlight opens the same actions as a menu in place of the browser's own.
+ * They are offered two ways. A toolbar appears as soon as the selection is
+ * made, by mouse, keyboard or touch; and a right-click on the highlight opens
+ * the same actions as a menu in place of the browser's own.
  *
  * The browser's menu is only replaced for a right-click on text the user had
  * already selected. Everywhere else — no selection, a click beside it, the
  * user's own turns — it opens as usual, as it does with Shift held. On a
  * phone nothing of the system's is replaced: its selection bar keeps Copy and
- * the rest, and the toolbar is placed under the highlight to stay clear of it.
+ * the rest. A selection made by touch therefore docks the toolbar above the
+ * composer instead of placing it beside the highlight: the system edit menu
+ * on iOS is a native overlay above the page, anchored to the selection, so
+ * anything in-page placed near the highlight can be covered by it.
  */
 export default function QuoteSelectionMenu({
   containerRef,
+  dockContainerRef,
   onQuoteInReply,
   onQuoteInNewSession,
 }: QuoteSelectionMenuProps) {
@@ -245,9 +243,14 @@ export default function QuoteSelectionMenu({
       if (current && current.text === selected.text && isSameAnchor(current.anchor, anchor)) {
         return current;
       }
-      return { kind: 'selection', text: selected.text, anchor };
+      return {
+        kind: 'selection',
+        text: selected.text,
+        anchor,
+        dockContainer: dockContainerRef?.current ?? null,
+      };
     });
-  }, [containerRef]);
+  }, [containerRef, dockContainerRef]);
 
   const scheduleToolbarSync = useCallback((delayMs: number) => {
     // A sync that is about to run is not pushed back by a later, slower one.
@@ -455,13 +458,16 @@ export default function QuoteSelectionMenu({
   }, [closeMenu, openKind, openText]);
 
   // Placed before paint, from the element's real size, so it never shows in
-  // the wrong place first. The menu opens at the pointer. The toolbar goes
-  // above the first highlighted line for a mouse and under the highlight for a
-  // finger, and takes the other side when its own has no room. Both are then
-  // kept inside the window.
+  // the wrong place first. The menu opens at the pointer. A mouse selection's
+  // toolbar goes above its first highlighted line, or under the highlight when
+  // its own side has no room; both are then kept inside the window. A touch
+  // toolbar is docked by its own styles and needs no positioning here.
   useLayoutEffect(() => {
     const element = menuRef.current;
     if (!menu || !element) {
+      return;
+    }
+    if (menu.kind === 'selection' && menu.anchor.byTouch) {
       return;
     }
     const { width, height } = element.getBoundingClientRect();
@@ -475,18 +481,14 @@ export default function QuoteSelectionMenu({
       const { anchor } = menu;
       const highestTop = Math.max(anchor.limitTop, VIEWPORT_PADDING_PX);
       const lowestTop = anchor.limitBottom - height - VIEWPORT_PADDING_PX;
-      const gapAbove = anchor.byTouch ? TOUCH_TOOLBAR_CLEARANCE_ABOVE_PX : TOOLBAR_GAP_PX;
-      const gapBelow = anchor.byTouch ? TOUCH_TOOLBAR_GAP_PX : TOOLBAR_GAP_PX;
-      const topAbove = anchor.firstLineTop - height - gapAbove;
-      const topBelow = anchor.bottom + gapBelow;
+      const topAbove = anchor.firstLineTop - height - TOOLBAR_GAP_PX;
+      const topBelow = anchor.bottom + TOOLBAR_GAP_PX;
       const fitsAbove = topAbove >= highestTop;
-      const fitsBelow = topBelow <= lowestTop;
 
-      const goesBelow = anchor.byTouch ? fitsBelow || !fitsAbove : !fitsAbove;
-      left = anchor.byTouch ? (anchor.left + anchor.right - width) / 2 : anchor.firstLineLeft;
+      left = anchor.firstLineLeft;
       // A highlight that fills the transcript leaves no room on either side;
       // the toolbar then sits at the bottom edge, over its last lines.
-      top = goesBelow ? Math.min(topBelow, lowestTop) : topAbove;
+      top = !fitsAbove ? Math.min(topBelow, lowestTop) : topAbove;
     }
 
     left = Math.min(left, window.innerWidth - width - VIEWPORT_PADDING_PX);
@@ -527,7 +529,44 @@ export default function QuoteSelectionMenu({
     }] : []),
   ];
 
+  const quoteButtons = quoteActions.map((action) => (
+    <button
+      key={action.key}
+      type="button"
+      onClick={runAndClose(action)}
+      className="flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm transition-colors hover:bg-accent focus:bg-accent focus:outline-none"
+    >
+      <action.icon className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
+      <span>{action.label}</span>
+    </button>
+  ));
+
   if (menu.kind === 'selection') {
+    if (menu.anchor.byTouch) {
+      const dockContainer = menu.dockContainer;
+      if (!dockContainer) {
+        return null;
+      }
+      return createPortal(
+        /* Floats over the tail of the transcript, above the composer, in the
+           same spot as the export selection bar. */
+        <div className="pointer-events-none absolute bottom-full left-0 right-0 z-20 mb-2 flex justify-center px-3">
+          <div
+            ref={menuRef}
+            role="toolbar"
+            aria-label={t('quote.menuLabel')}
+            // Wraps onto a second row rather than run off a narrow screen.
+            className="animate-in fade-in-0 slide-in-from-bottom-2 pointer-events-auto flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center gap-0.5 rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+            // Keeps the selection highlighted while a button is being pressed.
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            {quoteButtons}
+          </div>
+        </div>,
+        dockContainer,
+      );
+    }
+
     return createPortal(
       <div
         ref={menuRef}
@@ -539,17 +578,7 @@ export default function QuoteSelectionMenu({
         // Keeps the selection highlighted while a button is being pressed.
         onMouseDown={(event) => event.preventDefault()}
       >
-        {quoteActions.map((action) => (
-          <button
-            key={action.key}
-            type="button"
-            onClick={runAndClose(action)}
-            className="flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm transition-colors hover:bg-accent focus:bg-accent focus:outline-none"
-          >
-            <action.icon className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
-            <span>{action.label}</span>
-          </button>
-        ))}
+        {quoteButtons}
       </div>,
       document.body,
     );
