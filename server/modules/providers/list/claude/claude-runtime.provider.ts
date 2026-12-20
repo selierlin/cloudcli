@@ -29,6 +29,7 @@ import {
   CLAUDE_PREDEFINED_MODELS,
   CLAUDE_ULTRACODE_EFFORT
 } from '@/modules/providers/list/claude/claude-models.provider.js';
+import { withAgentMcpParentSessionId } from '@/shared/index.js';
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import { askClaudeSideQuestion } from '@/modules/providers/list/claude/claude-side-question.provider.js';
 import {
@@ -1465,7 +1466,7 @@ async function queryClaudeSDK(
 
     const mcpServers = await loadMcpConfig(options.cwd);
     if (mcpServers) {
-      sdkOptions.mcpServers = mcpServers;
+      sdkOptions.mcpServers = withAgentMcpParentSessionId(mcpServers, sessionId);
     }
 
     // A configured settings file (claude --settings) is loaded for the run.
@@ -1635,6 +1636,17 @@ async function queryClaudeSDK(
         if (isAllowed) {
           return { behavior: 'allow', updatedInput: input };
         }
+      }
+
+      // An unattended run has no approval UI. Sending a permission request
+      // would only wait out the default timeout and then deny, stalling the
+      // turn for a person who is not there. Fail at once with a usable next
+      // step so the model can adapt or report the blocker.
+      if (options.unattended) {
+        return {
+          behavior: 'deny',
+          message: `This run is unattended and nobody can approve ${toolName}. Do not wait for approval: use built-in tools such as Read, Grep, or Glob when possible, or stop and report that shell access is required.`,
+        };
       }
 
       const requestId = createRequestId();

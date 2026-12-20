@@ -757,3 +757,101 @@ flowchart LR
 | T4 | 其余细节（实现层） | 复核确认 `dispatchRun` 在第一个 `await` 前同步 `chatRunRegistry.startRun`，无需 300ms 经验等待 | **定稿**：① 启动确认改 `setImmediate` 后直接查 registry + promise 终态；从未起跑时 force delete 新会话 + `broadcastSessionRemoved` + 释放计数，已起跑后失败保留会话；② `timeoutMs=0` 只检查一次；兜底轮询 1s；③ `checkInstalled` list 30s TTL 缓存、spawn 新鲜探测；④ continue 省略 model 用会话行记录/默认并显式传；⑤ browser-use Electron 既有隐患单独 commit 修 | §4.2、§4.3、§4.4、§7.1、§8 |
 
 > **对三审前的自我修正**：此前建议「continue 省略 `permissionMode` 沿用会话行」时，未核实 detached 路径不读会话行；定向复核指出后已改为「service 主动解析 + 显式注入 + 非法报错」，特此记录。
+
+---
+
+## 实现与验证记录（2026-12-19）
+
+### M0 实测结论（V1–V3 部分）
+
+- **V1 通过**：Claude/Codex 启动 stdio MCP bridge 时 `process.cwd()` 等于当前项目目录，`agent_spawn` 可缺省使用 bridge cwd 作为 `projectPath`。
+- **V2 通过**：Claude/Codex 单次 MCP 工具调用 70s/125s 均成功；`agent_wait` 上限 120s + bridge 动态 HTTP 超时 15s 余量（135s）可用。
+- **权限行为**：Codex 在 `never` 审批策略下拒绝 MCP 工具（确认需按 §5.4 处理）；`pi --tools read,grep,find,ls` 无法创建文件（`readonly` 只读有效）。
+- **V3 未全部完成**：本机 `omp`、`zcode` 未安装，无法做只读/守卫档位写操作拦截实测；`workbuddy` 现已探测为 installed（2.137.1），但其 `auto` 需审批任务 e2e 尚未执行。按三审 T3 放行门槛，这三家在 M2 补测前视为待验证项（不因代码默认值宣称通过）。
+
+### M1 实现与检查
+
+- 新增 `server/modules/agent-mcp/`：`agent-mcp.service.ts`、`agent-mcp.routes.ts`、`agent-mcp.module.ts`、`agent-mcp.ts`、`index.ts` 及三组 tests。
+- 共享引用抽取：`getAssistantMessagesFromEvents` 从 `ResponseCollector` 抽出并保持现状语义（含 `stream_end` 不判 channel）；`AGENT_RUN_PROVIDERS` 从 Agent routes barrel 导出；Agent API 行为不变。
+- CLI 新增 `agent-mcp` 子命令（`cli.service.ts` / `cli.module.ts`）；`server/index.ts` 在 `validateApiKey` 前挂载 `/api/agent-mcp`，启动时 `syncAgentMcpCatalogEntry()` upsert + resync；catalog 条目名 `cloudcli-agent`，默认全部 harness 关闭。
+- 已完成检查：
+  - `CLLOUDCLI_MASTER_KEY=... npx tsx ... --test "server/modules/agent-mcp/tests/*.test.ts"`：**23/23 pass**。
+  - agent + cli + browser-use 既有测试：**55/55 pass**。
+  - `npm run typecheck` 通过；`npm run lint` 仅既有 warning（无新增 error）；`npm run build:server` 通过。
+- 隔离实例 smoke（复制 `~/.cloudcli/auth.db`，临时端口 3199，未触碰线上 DB）：
+  - `/health` 正常；`/api/auth/status` 返回 `{"needsSetup":false,"isAuthenticated":false}`；无/错 token 返回 401；未知工具 404。
+  - `agent_list_providers` 返回 12 家、安装状态与有效权限模式/默认模式；`PROJECT_NOT_FOUND`、`SESSION_NOT_FOUND`、`PROVIDER_NOT_FOUND` 均为结构化错误。
+  - 启动后 `mcp_servers` 出现 `cloudcli-agent` 条目，12 个 `enabled_*` 均为 0；catalog 行存在。
+  - stdio bridge 直接运行 `initialize` / `tools/list` / `tools/call` 正常；`node dist-server/server/modules/cli/cli.js agent-mcp` 同链路正常。
+  - 真实 Claude e2e（隔离实例）：`agent_spawn`（默认 `acceptEdits`）→ `agent_wait` 得到 `AGENT_MCP_SMOKE_OK` → `agent_continue` → `agent_wait` 得到 `AGENT_MCP_CONTINUE_OK`，全部 through HTTP tools。
+  - 真实 Codex e2e（隔离实例）：`agent_spawn` → `agent_wait` 得到 `CODEX_MCP_SMOKE_OK`。
+- 线上重启与 MCP Matrix 配置后的真实 harness 工具调用（M2 部分）：
+  - 线上 daemon 重启后新进程 PID 81312；`claude`/`codex`（及 `dsh`）在 `mcp_servers` 的 `enabled_*` 为 1。
+  - 真实 MCP 工具 `agent_list_providers` 返回 12 家及安装状态/权限表。
+  - 当前会话调用 `agent_spawn`（省略 `projectPath`）→ 默认注入 bridge cwd `/Users/selier/Library/Mobile Documents/iCloud~md~obsidian/Documents/我的工作台`，子会话 `5f95523b-5e3a-413c-a1af-7da383f96cdd`（Claude）`custom_name=M2 Claude child`、`name_source=manual_rename`、`permission_mode=acceptEdits`；`agent_wait` 得 `M2_MCP_PARENT_OK`，`agent_continue` 后 `agent_wait` 得 `M2_MCP_CONTINUE_OK`。
+  - Codex 子会话 `9d85ccf4-5ac8-40ab-8634-31d54d9c3833` spawn→wait 得 `M2_CODEX_CHILD_OK`；`permission_mode=acceptEdits`、`model=auto/deepseek-v4.1-flash`。
+  - 用子会话的 provider-native id 调 `agent_wait` 成功解析回 app session id 并返回结果。
+  - 未知 session 返回 `SESSION_NOT_FOUND` 结构化执行错误；`permissionMode: plan` 返回 `PERMISSION_MODE_NOT_ALLOWED`（带 `allowedModes`/`defaultPermissionMode`），harness 收到的是 `isError` 结构化结果。
+- 尚未执行：Abort→`cancelled`、`SESSION_BUSY` 真机态、`API_KEY` 环境、并发/总量上限、删除 harness 配置条目后重启自愈、desktop:pack、V5–V7 以及 V3 剩余 `omp`/`zcode`/`workbuddy` 实测。线上留下两个验证用子会话（M2 Claude child、M2 Codex child）；当前代码未提交，等待验收/提交安排。
+
+### 自动父会话归属实现（2026-12-19）
+
+按「自动注入优先、手动参数兜底」落地，不把父会话 id 写入全局 MCP catalog 配置：
+
+- 共享层 `server/shared/agent-mcp.ts`（经 `server/shared/index.ts` barrel 导出，并已登记到 `.oxlintrc.json` 的 `backend-shared-utils` 清单，否则 boundaries/no-unknown 报 error）：统一 `AGENT_MCP_SERVER_NAME = 'cloudcli-agent'`、父会话环境变量 `CLOUDCLI_AGENT_MCP_PARENT_SESSION_ID`、请求头 `x-agent-mcp-parent-session-id`，以及只克隆受管 server 配置的 `withAgentMcpParentSessionId()`。
+- Claude runtime：每次 run 读取 MCP 配置后，仅在内存中给 `mcpServers['cloudcli-agent'].env` 追加当前 app session id（保留既有 token/url 与该配置对象其他字段，不改 `~/.claude.json`）。
+- Codex runtime：`codex app-server` 的进程环境不会传给 MCP 子进程；改为只在本次 run 的 app-server 启动参数中追加 `-c mcp_servers.cloudcli-agent.env.CLOUDCLI_AGENT_MCP_PARENT_SESSION_ID="<app session id>"`，不污染 profile 配置，也不重复写入 `thread/start` 的 `config`。
+- stdio bridge：仅在 `agent_spawn` 请求中把该环境变量 trim 后作为请求头发给 `/api/agent-mcp`；其他工具不发送。
+- route / service：route 读取请求头并作为 `spawn(input, { parentSessionId })` 的可信上下文传入；service 创建并广播子会话后尝试调用 `sessionsService.setSessionParent()`。
+  - 同项目且满足一层约束：写入 `sessions.parent_session_id`，返回结果回显 `parentSessionId`。
+  - 跨项目、父会话已是子会话、父会话已有子级、自身/不存在等失败：记录 warning，不阻断 spawn，子会话保持顶层，结果 `parentSessionId: null`。
+  - 由于一层约束，被委托的子会话再 spawn 孙会话时自动归属会软失败并保持顶层，不会形成多层树。
+- 覆盖范围：当前仅 Claude / Codex 运行时支持按 run 注入 MCP env/override；其他 provider 的 MCP 配置由静态配置文件投影，暂不自动归属（仍可通过调用方直接带请求头测试或后续扩展）。
+
+检查结果：
+
+- Agent MCP + Codex app-server 测试：**40/40 pass**（新增 shared helper、route header、bridge header、service 归属成功/失败/空值、Codex runtime override 参数测试）。
+- Providers 测试：**1592 pass / 0 fail / 3 skipped**（共 1595）。
+- `npm run typecheck`、`npm run build:server`、定向 `oxlint` 均通过。
+- 线上重启验收（服务新 PID 92422，端口 3011，`/health` 正常），当前会话 `0bb5f0fa-bb94-4a47-aad1-62598a36130d` 实测：
+  - Claude 子会话 `0d223a55-d265-4028-970a-38df20b9af54`：`agent_spawn` 返回 `parentSessionId = 0bb5f0fa-...`，`agent_wait` 得 `AUTO_PARENT_CLAUDE_OK`；DB `sessions.parent_session_id` 已持久化为当前父会话。
+  - Codex 子会话 `de6548af-3bf3-4717-9eea-472b38e42371`：`agent_spawn` 返回 `parentSessionId = 0bb5f0fa-...`，`agent_wait` 得 `AUTO_PARENT_CODEX_OK`；DB `parent_session_id` 同样写入，验证 `-c mcp_servers.cloudcli-agent.env...` 真实生效。
+  - 跨项目软失败：`projectPath=/Users/selier/Projects/open_projects/cloudcli` 的子会话 `2780ab35-8d80-493f-bcbb-5aecbd6b793f` 仍成功 spawn 并完成（`AUTO_PARENT_FALLBACK_OK`），结果 `parentSessionId: null`，DB 保持顶层；服务日志记录 warning「A can only be filed under a session of the same project」。
+
+### 内置编排引导与子会话 preamble（2026-12-19）
+
+按 Orca 的「何时派工」机制，在不需要安装外部 skill 的前提下补了内置规则和子会话约束：
+
+- 共享层 `server/shared/agent-mcp.ts` 新增 `AGENT_MCP_ORCHESTRATION_INSTRUCTIONS`（说明触发条件、工具顺序、不得在子会话中递归派工）与 `AGENT_MCP_DELEGATED_CHILD_PREAMBLE`、`withAgentMcpDelegatedChildPrompt()`，经 `server/shared/index.ts` 导出。
+- MCP 初始化：stdio bridge 的 `initialize` 结果带 `instructions`，支持 MCP instructions 的客户端会自动看到编排规则（Claude 已在会话上下文的 `MCP Server Instructions` 中验证可见）。
+- Claude runtime：不额外改 `systemPrompt`；Claude 客户端已消费 MCP instructions，重复注入会重复同一段规则。
+- Codex runtime：仅在新建 thread 的 `thread/start` 中加 `developerInstructions: AGENT_MCP_ORCHESTRATION_INSTRUCTIONS` 作为兜底；`thread/resume` 不重发（按 Orca 实测结论，Codex 会沿用旧 thread 的 instructions）。
+- 子会话：`agent_spawn` 创建 app session / 标题仍使用调用方原文 `message`，但传给 `runDetachedTurn` 的首轮内容改为 `withAgentMcpDelegatedChildPrompt(message)`，告知子会话它是被委派的子任务、不要无必要再调 `agent_spawn`/`agent_continue`/`agent_wait`，并在结束时给出简洁最终结果；`agent_continue` 的后续消息不加 preamble。该 preamble 随消息下发，不依赖 harness 是否支持 MCP instructions。
+- 未单独做 skill 安装与 Bot 常驻层：当前 CloudCLI 没有 Orca 那种 bot 子系统，内置 instructions 已覆盖 Claude/Codex 会话；非 Claude/Codex 的 provider 暂未注入。
+
+检查结果：
+
+- 新增/调整测试后，定向测试通过（shared、bridge、service、Codex runtime；Claude 选项映射不再断言重复注入）。
+- `npm run typecheck` 通过；`npm run lint` 无 error（仅既有 warning）；定向修改后复跑 `npm run build` 通过。
+- 当前改动尚未提交。
+
+### Harness MCP instructions 实测与重启验证（2026-12-19）
+
+真机探测方式：所有已安装 provider 的 `cloudcli-agent` MCP 均已启用，分别 `agent_spawn` 子会话询问其上下文是否包含 MCP server instructions：
+
+| Provider | 结论 | 说明 |
+|---|---|---|
+| Claude | 支持 | 当前会话 `MCP Server Instructions` 中直接可见完整正文；不额外注入 systemPrompt |
+| OpenCode | 支持 | 子会话能引述标题 `CloudCLI Agent MCP orchestration` |
+| DSH | 支持 | 会话系统提示的 `### MCP server: cloudcli-agent` 下含完整正文（模型首轮因问法误答，transcript 已核实） |
+| Codex | 仅标题 | 只把 `## CloudCLI Agent MCP orchestration` 作为 deferred tool namespace 标题展示，未带正文；`thread/start` 的 `developerInstructions` 兜底保留 |
+| pi | 无正文 | 仅有 `mcp__cloudcli_agent (codemode)` 与工具清单；显式指定工具时可通过 codemode 调用 `agent_list_providers`（实测成功返回 12 家） |
+| workbuddy | 无正文 | 仅有 MCP 工具列表；探测中出现一次 401 Unauthorized |
+| traecli | 未验证 | 被 TRAE CLI 的 Pro 限制拦截（code 1005），`auto`/`bypassPermissions` 均失败 |
+| cursor / zcode / omp / openclaw / antigravity | 未验证 | 本机未安装 |
+
+重启后验证（服务进程 16095，11:23 启动）：
+
+- Codex 新建子会话（`81171265-d4dd-4fd2-ad24-52dfe20055c9`）的 rollout 中，developer message 已包含完整的 `AGENT_MCP_ORCHESTRATION_INSTRUCTIONS` 正文（含 `agent_list_providers` 条目）；子会话确认收到 delegated marker。
+- Claude 子会话（`31033dbc-480a-4ed9-b848-1fd3c342e1c5`）首轮 user message 的 transcript 记录以 `[CloudCLI delegated task]` 开头；`agent_wait` 返回 `CHILD_ONE_OK`，随后 `agent_continue` + `agent_wait` 返回 `CHILD_TWO_OK`。
+- 当前仍待处理：pi/workbuddy 作为父会话时无自动触发规则（可在 `mcp.json` 加 `description` 或 runtime 注入兜底）；Codex 旧 thread resume 不重发；未安装/Pro 受限 provider 未验证。探测用 `probe-*` / `verify-*` 及 M0/M2 临时会话已清理。

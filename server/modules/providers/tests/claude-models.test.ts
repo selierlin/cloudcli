@@ -251,6 +251,78 @@ test('the predefined catalog itself stays immutable', () => {
   );
 });
 
+test('hides pinned versions, unmapped aliases and 1m variants when aliases map to third-party models', async () => {
+  const models = new ClaudeProviderModels({
+    readBedrockTarget: async () => null,
+    resolveModelMappings: async () => ({
+      sonnet: 'doubao-seed-2.1-turbo',
+      opus: 'doubao-seed-evolving',
+      haiku: 'doubao-seed-2.0-lite',
+    }),
+  });
+
+  const catalog = await models.getSupportedModels();
+
+  assert.deepEqual(
+    catalog.OPTIONS.map((option) => option.value),
+    ['default', 'sonnet', 'opus', 'haiku', 'opusplan'],
+  );
+  assert.equal(
+    catalog.OPTIONS.find((option) => option.value === 'sonnet')?.label,
+    'doubao-seed-2.1-turbo',
+  );
+  assert.equal(catalog.DEFAULT, 'default');
+});
+
+test('hides opusplan when neither of its targets is mapped', async () => {
+  const models = new ClaudeProviderModels({
+    readBedrockTarget: async () => null,
+    resolveModelMappings: async () => ({ haiku: 'doubao-seed-2.0-lite' }),
+  });
+
+  const catalog = await models.getSupportedModels();
+
+  assert.deepEqual(
+    catalog.OPTIONS.map((option) => option.value),
+    ['default', 'haiku'],
+  );
+});
+
+test('keeps the pinned versions when every alias maps to an official Claude model', async () => {
+  const models = new ClaudeProviderModels({
+    readBedrockTarget: async () => null,
+    resolveModelMappings: async () => ({
+      sonnet: 'claude-sonnet-5',
+      opus: 'anthropic.claude-opus-5-5-v1',
+    }),
+  });
+
+  const catalog = await models.getSupportedModels();
+
+  assert.equal(catalog.OPTIONS.length, CLAUDE_PREDEFINED_MODELS.OPTIONS.length);
+  assert.ok(catalog.OPTIONS.some((option) => option.value === 'claude-opus-5-5'));
+  assert.equal(
+    catalog.OPTIONS.find((option) => option.value === 'sonnet')?.label,
+    'claude-sonnet-5',
+  );
+});
+
+test('keeps the pinned versions when mappings use cross-region or ARN Bedrock ids', async () => {
+  const models = new ClaudeProviderModels({
+    readBedrockTarget: async () => null,
+    resolveModelMappings: async () => ({
+      default: 'arn:aws:bedrock:us-east-1:123:inference-profile/us.anthropic.claude-sonnet-5-v1:0',
+      sonnet: 'eu.anthropic.claude-sonnet-5-v1:0',
+      opus: 'us.anthropic.claude-opus-5-5-v1:0',
+    }),
+  });
+
+  const catalog = await models.getSupportedModels();
+
+  assert.equal(catalog.OPTIONS.length, CLAUDE_PREDEFINED_MODELS.OPTIONS.length);
+  assert.ok(catalog.OPTIONS.some((option) => option.value === 'claude-opus-5-5'));
+});
+
 test('pickClaudeModelMappings lets earlier sources win per alias', () => {
   const processEnv = { ANTHROPIC_DEFAULT_SONNET_MODEL: 'from-process-env' };
   const activeFileEnv = {

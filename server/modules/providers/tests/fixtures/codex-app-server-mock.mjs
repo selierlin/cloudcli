@@ -12,6 +12,13 @@
 //   hang           never answer the method named by CODEX_MOCK_HANG_METHOD
 //   exit-on-turn   exit(1) on turn/start without answering it
 //   ignore-sigterm ignore SIGTERM, so stop() must escalate to SIGKILL
+//   ignore-sigterm-tree like ignore-sigterm, but also starts a grandchild that
+//                  ignores SIGTERM and writes its pid to CODEX_MOCK_CHILD_PID_FILE
+//
+// CODEX_MOCK_FAIL_ONCE holds `{ method, error: { code, message, data } }` and
+// makes the first request for that method fail with it. CODEX_MOCK_FAIL_ONCE_FILE
+// latches the failure across restarts, so a retry that respawns this process
+// succeeds the second time.
 //
 // CODEX_MOCK_SCRIPT selects the turn `runtime` mode plays:
 //   text           one assistant message streamed as deltas, then usage + completion
@@ -35,7 +42,8 @@
 // with its params, so tests can assert what the client actually asked for
 // (`excludeTurns`, an image input item, `turn/interrupt`).
 import readline from 'node:readline';
-import { appendFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 
 const mode = process.env.CODEX_MOCK_MODE || 'normal';
 const script = process.env.CODEX_MOCK_SCRIPT || 'text';
@@ -76,6 +84,48 @@ if (mode === 'banner') {
 if (mode === 'ignore-sigterm') {
   process.on('SIGTERM', () => {});
 }
+
+if (mode === 'ignore-sigterm-tree') {
+  process.on('SIGTERM', () => {});
+  const grandchild = spawn(
+    process.execPath,
+    ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)'],
+    { stdio: 'ignore' },
+  );
+  const pidFile = process.env.CODEX_MOCK_CHILD_PID_FILE || '';
+  if (pidFile && grandchild.pid) {
+    writeFileSync(pidFile, String(grandchild.pid), 'utf8');
+  }
+}
+
+const failOnceRaw = process.env.CODEX_MOCK_FAIL_ONCE || '';
+const failOnceFailFile = process.env.CODEX_MOCK_FAIL_ONCE_FILE || '';
+let failOnceSpec = null;
+try {
+  failOnceSpec = failOnceRaw ? JSON.parse(failOnceRaw) : null;
+} catch {
+  failOnceSpec = null;
+}
+
+const maybeFailOnce = (frame) => {
+  if (!failOnceSpec || failOnceSpec.method !== frame.method) {
+    return false;
+  }
+  if (failOnceFailFile && existsSync(failOnceFailFile)) {
+    return false;
+  }
+  if (failOnceFailFile) {
+    writeFileSync(failOnceFailFile, 'failed', 'utf8');
+  }
+  logRequest(frame.method, frame.params);
+  const error = failOnceSpec.error || {};
+  write({
+    jsonrpc: '2.0',
+    id: frame.id,
+    error: { code: error.code ?? -32603, message: error.message ?? 'mock failure', ...(error.data !== undefined ? { data: error.data } : {}) },
+  });
+  return true;
+};
 
 const answerMethod = (method, params) => {
   switch (method) {
@@ -323,6 +373,9 @@ const playRuntimeScript = () => {
 
 const onFrame = (frame) => {
   if (frame.method) {
+    if (frame.id !== undefined && maybeFailOnce(frame)) {
+      return;
+    }
     if (frame.method === 'initialize') {
       if (mode === 'hang' && hangMethod === 'initialize') {
         return;

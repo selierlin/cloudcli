@@ -1,6 +1,15 @@
 export { appendFilesInputTag, buildCodexInputItems, normalizeImageDescriptors } from './image-attachments.js';
+export {
+  AGENT_MCP_DELEGATED_CHILD_PREAMBLE,
+  AGENT_MCP_ORCHESTRATION_INSTRUCTIONS,
+  AGENT_MCP_PARENT_SESSION_ID_ENV,
+  AGENT_MCP_PARENT_SESSION_ID_HEADER,
+  AGENT_MCP_SERVER_NAME,
+  withAgentMcpDelegatedChildPrompt,
+  withAgentMcpParentSessionId,
+} from './agent-mcp.js';
 export { isSessionContentUnread } from './session-unread.js';
-export { createCompleteMessage, createNormalizedMessage } from './utils.js';
+export { createCompleteMessage, createNormalizedMessage, getAssistantMessagesFromEvents } from './utils.js';
 export type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from './types.js';
 // Providers uses these shared request payloads, validators and response helpers.
 export type { CustomProviderModelEffort, CustomProviderModelInput, LLMProvider, McpScope, McpTransport, ProviderSkillCreateFile, ProviderSkillCreateInput, UpsertProviderMcpServerInput } from './types.js';

@@ -250,7 +250,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- NULL for a top-level session. Deliberately NOT a foreign key (a self
     -- reference would force a table rebuild on SQLite); the delete paths clear
     -- it explicitly so children survive their parent (see sessions.db.ts).
-    -- Constrained by the service, not the DB: same project, one level deep.
+    -- Constrained by the service, not the DB: one level deep; cross-project
+    -- links are allowed because delegated child sessions may run elsewhere.
     parent_session_id TEXT,
     isArchived BOOLEAN DEFAULT 0,
     -- Marks a throwaway fork created by the "ask aside" (btw) drawer: a fully

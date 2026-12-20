@@ -32,10 +32,9 @@ type SessionParentPickerProps = {
  * SessionParentPickerProvider, which supplies the candidate list and persists the
  * chosen parent; a session row only asks the provider to open it.
  *
- * Only same-project, top-level sessions are offered: the server enforces both
- * (one level, one project), so anything else would be rejected on submit. The
- * list is filterable because a project can hold more sessions than fit without
- * scrolling.
+ * Only same-project, top-level sessions are offered here by design; the server
+ * also enforces the one-level rule. The list is filterable because a project
+ * can hold more sessions than fit without scrolling.
  */
 export default function SessionParentPicker({
   sessionName,

@@ -197,6 +197,8 @@ test('recent sessions map project metadata and preserve database pagination', { 
         isPinned: false,
         parentSessionId: null,
         parentTitle: null,
+        parentProjectId: null,
+        parentProvider: null,
       }],
       total: 2,
       hasMore: true,
@@ -211,12 +213,15 @@ test('recent sessions resolve the parent title, including an archived parent', {
     sessionsDb.createSession('parent-archived', 'claude', '/tmp/title-project', 'Archived parent', '2026-08-02T10:00:00.000Z', '2026-08-02T10:00:00.000Z');
     sessionsDb.createSession('child-of-archived', 'claude', '/tmp/title-project', 'Child of archived', '2026-08-02T11:00:00.000Z', '2026-08-02T11:00:00.000Z');
     sessionsDb.createSession('child-of-gone', 'claude', '/tmp/title-project', 'Child of gone', '2026-08-02T12:00:00.000Z', '2026-08-02T12:00:00.000Z');
+    sessionsDb.createSession('parent-cross', 'codex', '/tmp/cross-parent-project', 'Cross parent', '2026-08-02T12:30:00.000Z', '2026-08-02T12:30:00.000Z');
+    sessionsDb.createSession('child-of-cross', 'claude', '/tmp/cross-child-project', 'Child of cross', '2026-08-02T13:00:00.000Z', '2026-08-02T13:00:00.000Z');
 
     sessionsDb.updateSessionParent('child-of-active', 'parent-active');
     sessionsDb.updateSessionParent('child-of-archived', 'parent-archived');
     // Deletes are not broadcast, so a child can keep pointing at a parent that
     // is gone — the one case the title cannot resolve.
     sessionsDb.updateSessionParent('child-of-gone', 'ghost-parent');
+    sessionsDb.updateSessionParent('child-of-cross', 'parent-cross');
     sessionsDb.updateSessionIsArchived('parent-archived', true);
 
     const byId = new Map(
@@ -230,6 +235,12 @@ test('recent sessions resolve the parent title, including an archived parent', {
     assert.equal(byId.get('child-of-gone')?.parentTitle, null);
     assert.equal(byId.get('parent-active')?.parentSessionId, null);
     assert.equal(byId.get('parent-active')?.parentTitle, null);
+
+    const crossParentProject = projectsDb.getProjectPath('/tmp/cross-parent-project');
+    assert.equal(byId.get('child-of-cross')?.parentTitle, 'Cross parent');
+    assert.equal(byId.get('child-of-cross')?.parentProjectId, crossParentProject?.project_id ?? null);
+    assert.equal(byId.get('child-of-cross')?.parentProvider, 'codex');
+    assert.equal(byId.get('child-of-cross')?.projectId, projectsDb.getProjectPath('/tmp/cross-child-project')?.project_id ?? null);
   });
 });
 
@@ -834,18 +845,16 @@ test('setSessionParent rejects a session filed under itself', { concurrency: fal
   });
 });
 
-test('setSessionParent rejects a parent outside the session project', { concurrency: false }, async () => {
+test('setSessionParent files a session under a parent in another project', { concurrency: false }, async () => {
   await withIsolatedDatabase(async () => {
     sessionsDb.createAppSession('session-a', 'claude', '/tmp/project-a');
     sessionsDb.createAppSession('session-b', 'claude', '/tmp/project-b');
 
-    await assert.rejects(
-      () => sessionsService.setSessionParent('session-a', 'session-b'),
-      (error: unknown) => {
-        const typedError = error as { code?: string; statusCode?: number };
-        return typedError.code === 'INVALID_SESSION_PARENT' && typedError.statusCode === 400;
-      },
-    );
+    await sessionsService.setSessionParent('session-a', 'session-b');
+    assert.equal(sessionsDb.getSessionById('session-a')?.parent_session_id, 'session-b');
+
+    await sessionsService.setSessionParent('session-a', null);
+    assert.equal(sessionsDb.getSessionById('session-a')?.parent_session_id, null);
   });
 });
 

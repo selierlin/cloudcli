@@ -75,9 +75,11 @@ export function SessionParentPickerProvider({
   }, []);
 
   // Candidates are same-project, loaded, top-level sessions other than the
-  // target itself. Excluding sessions that already have a parent follows from
-  // the one-level rule — it also rules out the target's own children, so a
-  // session that owns children simply gets an empty list.
+  // target itself. The sidebar intentionally keeps manual filing within one
+  // project even though the API allows cross-project links. Excluding sessions
+  // that already have a parent follows from the one-level rule — it also rules
+  // out the target's own children, so a session that owns children simply gets
+  // an empty list.
   const candidates = useMemo<SessionParentCandidate[]>(() => {
     if (!pendingTarget) {
       return [];

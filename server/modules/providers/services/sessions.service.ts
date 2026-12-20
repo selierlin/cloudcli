@@ -105,6 +105,10 @@ type RecentSessionListItem = Pick<
    * archived). Null when the parent no longer exists (permanently deleted).
    */
   parentTitle: string | null;
+  /** Project of the parent session, resolved independently of this row's own project. */
+  parentProjectId: string | null;
+  /** Provider of the parent session, resolved independently of this row's own provider. */
+  parentProvider: LLMProvider | null;
 };
 
 type RecentSessionsPage = {
@@ -473,7 +477,11 @@ export const sessionsService = {
     // still resolves. A miss means the parent is gone; every delete path
     // releases its children, so the dangling window only spans a row delete
     // that has not been refetched yet.
-    const parentTitleCache = new Map<string, string | null>();
+    const parentCache = new Map<string, {
+      title: string;
+      projectId: string | null;
+      provider: LLMProvider;
+    } | null>();
     const conversations = page.sessions.map((session) => {
       const projectPath = session.project_path?.trim() ? session.project_path : null;
       let project = null;
@@ -487,15 +495,33 @@ export const sessionsService = {
 
       const parentSessionId = session.parent_session_id ?? null;
       let parentTitle: string | null = null;
+      let parentProjectId: string | null = null;
+      let parentProvider: LLMProvider | null = null;
       if (parentSessionId) {
-        if (!parentTitleCache.has(parentSessionId)) {
+        if (!parentCache.has(parentSessionId)) {
           const parent = sessionsDb.getSessionById(parentSessionId);
-          parentTitleCache.set(
-            parentSessionId,
-            parent ? parent.custom_name?.trim() || parent.session_id : null,
-          );
+          if (!parent) {
+            parentCache.set(parentSessionId, null);
+          } else {
+            const parentProjectPath = parent.project_path?.trim() ? parent.project_path : null;
+            let parentProject = null;
+            if (parentProjectPath) {
+              if (!projectCache.has(parentProjectPath)) {
+                projectCache.set(parentProjectPath, projectsDb.getProjectPath(parentProjectPath));
+              }
+              parentProject = projectCache.get(parentProjectPath) ?? null;
+            }
+            parentCache.set(parentSessionId, {
+              title: parent.custom_name?.trim() || parent.session_id,
+              projectId: parentProject?.project_id ?? null,
+              provider: parent.provider as LLMProvider,
+            });
+          }
         }
-        parentTitle = parentTitleCache.get(parentSessionId) ?? null;
+        const parent = parentCache.get(parentSessionId) ?? null;
+        parentTitle = parent?.title ?? null;
+        parentProjectId = parent?.projectId ?? null;
+        parentProvider = parent?.provider ?? null;
       }
 
       return {
@@ -508,6 +534,8 @@ export const sessionsService = {
         isPinned: Boolean(session.isPinned),
         parentSessionId,
         parentTitle,
+        parentProjectId,
+        parentProvider,
       };
     });
 
@@ -535,9 +563,10 @@ export const sessionsService = {
   /**
    * Files one session under another, or clears the link when `null` is given.
    *
-   * The ownership tree is one level deep and confined to one project; the
-   * service enforces both because the column is not a foreign key (see
-   * schema.ts). Validation and write are one synchronous block on purpose:
+   * The ownership tree is one level deep; the service enforces that because
+   * the column is not a foreign key (see schema.ts). Sessions in different
+   * projects may be linked (delegated child sessions often run elsewhere).
+   * Validation and write are one synchronous block on purpose:
    * `better-sqlite3` is synchronous and Node is single-threaded, so no other
    * request can slip in between the checks and the write and, for instance, let
    * two sessions each become the other's parent.
@@ -576,11 +605,6 @@ export const sessionsService = {
 
       if (parentSessionId === sessionId) {
         invalidParent('A session cannot be filed under itself.');
-      }
-      // Both paths must exist and match: `null === null` would otherwise let
-      // two project-less sessions be nested together.
-      if (!session.project_path || session.project_path !== parent.project_path) {
-        invalidParent('A session can only be filed under a session of the same project.');
       }
       if (parent.parent_session_id) {
         invalidParent('A session that is already filed under another one cannot own children.');

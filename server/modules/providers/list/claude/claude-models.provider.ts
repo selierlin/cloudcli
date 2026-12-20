@@ -145,6 +145,25 @@ const CLAUDE_PINNED_MODEL_OPTIONS: ProviderModelOption[] = [
   },
 ];
 
+/**
+ * Whether an id names a model Anthropic serves itself (official API or
+ * Bedrock, including cross-region inference-profile prefixes and ARNs).
+ */
+const isOfficialClaudeModelId = (modelId: string): boolean => (
+  /^claude-/i.test(modelId) || /(?:^|[./:])anthropic\./i.test(modelId)
+);
+
+/**
+ * Whether the host routes at least one alias to a model outside Anthropic's
+ * family, i.e. Claude Code runs through a third-party gateway. In that setup
+ * `readCatalog` keeps only the rows such a host can still resolve.
+ */
+const usesThirdPartyClaudeModelMappings = (mappings: ClaudeModelMappings): boolean => (
+  Object.values(mappings).some(
+    (model) => typeof model === 'string' && model.length > 0 && !isOfficialClaudeModelId(model),
+  )
+);
+
 export const CLAUDE_PREDEFINED_MODELS: ProviderModelsDefinition = {
   OPTIONS: [
     {
@@ -331,6 +350,38 @@ const CLAUDE_MAPPED_OPTION_ALIASES: Record<string, ClaudeModelAlias> = {
   sonnet: 'sonnet',
   'sonnet[1m]': 'sonnet',
   haiku: 'haiku',
+};
+
+/** Ids of the built-in catalog rows; rows listed from outside (Bedrock) stay untouched. */
+const CLAUDE_PREDEFINED_OPTION_VALUES = new Set(
+  CLAUDE_PREDEFINED_MODELS.OPTIONS.map((option) => option.value),
+);
+
+/**
+ * Whether one catalog row stays listed when the host routes Claude Code
+ * through a third-party gateway. The pinned release rows and the aliases no
+ * environment variable can fill (`best`, `fable`) only name official Anthropic
+ * models, so they are hidden. `default` stays as the catalog fallback, the
+ * mapped aliases stay, and so does `opusplan` (when either of its Opus/Sonnet
+ * targets is mapped). The `[1m]` variants are dropped: they only duplicate the
+ * mapped alias for an Anthropic-only 1M context window. Rows from outside the
+ * built-in catalog are left as they are.
+ */
+const isVisibleWithThirdPartyMappings = (
+  option: ProviderModelOption,
+  mappings: ClaudeModelMappings,
+): boolean => {
+  if (!CLAUDE_PREDEFINED_OPTION_VALUES.has(option.value) || option.value === 'default') {
+    return true;
+  }
+  if (option.value === 'opusplan') {
+    return Boolean(mappings.opus || mappings.sonnet);
+  }
+  if (option.value.endsWith('[1m]')) {
+    return false;
+  }
+  const alias = CLAUDE_MAPPED_OPTION_ALIASES[option.value];
+  return Boolean(alias && mappings[alias]);
 };
 
 /** Claude tier a mapped option stands for, kept in its rewritten description. */
@@ -670,11 +721,20 @@ export class ClaudeProviderModels implements IProviderModels {
   private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
     const base = await this.readBaseCatalog(refresh);
     const mappings = await this.resolveModelMappings();
+    // A gateway setup cannot serve the official Anthropic ids, so rows it
+    // cannot resolve are left out; the mapped aliases stay and are relabelled
+    // below with the mapped models.
+    const visibleBase = !base.BEDROCK && usesThirdPartyClaudeModelMappings(mappings)
+      ? {
+        ...base,
+        OPTIONS: base.OPTIONS.filter((option) => isVisibleWithThirdPartyMappings(option, mappings)),
+      }
+      : base;
     // No host override: answer the built-in (or Bedrock) catalog object itself,
     // so callers comparing identity keep seeing the shared definition.
     const definition = Object.keys(mappings).length === 0
-      ? base
-      : applyClaudeModelMappings(base, mappings);
+      ? visibleBase
+      : applyClaudeModelMappings(visibleBase, mappings);
     // Claude configures one vendor at a time; the active settings profile's
     // name is the vendor signal (`settings-wuanai-glm.json` -> group `wuanai`).
     const channel = resolveChannelFromProfileFile(

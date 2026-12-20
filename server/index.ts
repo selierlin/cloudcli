@@ -73,6 +73,7 @@ import { fileTreeRoutes } from './modules/file-tree/index.js';
 import { worktreesRoutes } from './modules/worktrees/index.js';
 import browserUseMcpRoutes from './modules/browser-use/browser-use-mcp.routes.js';
 import { browserUseService } from './modules/browser-use/browser-use.service.js';
+import { getAgentMcpModule, syncAgentMcpCatalogEntry } from './modules/agent-mcp/index.js';
 import { authEventsDb, closeOrphanReclaim, initializeDatabase, initializeOrphanReclaim, sessionsDb } from './modules/database/index.js';
 import { applyProxyToProcessEnv, networkRoutes } from './modules/network/index.js';
 import { configureWebPush } from './modules/notifications/index.js';
@@ -148,6 +149,7 @@ const agentRoutes = createAgentModule({
     queryTraecli,
     queryAntigravity,
 });
+const agentMcpModule = getAgentMcpModule();
 
 // Single WebSocket server that handles chat, shell, and plugin proxy paths.
 // A completed run stays subscribable while its session's background work
@@ -258,6 +260,10 @@ app.get('/health', cors({
         version: RUNNING_VERSION
     });
 });
+
+// Agent MCP bridge API (managed local token protected; must mount before the
+// global API-key middleware so it works with or without API_KEY configured).
+app.use('/api/agent-mcp', parsePublicBody, agentMcpModule.router);
 
 // Optional API key validation (if configured)
 app.use('/api', validateApiKey);
@@ -530,6 +536,15 @@ async function startServer() {
             await browserUseService.reconcileMcp();
         } catch (error) {
             console.warn('[WARN] Could not reconcile the Browser MCP layout:', getErrorMessage(error));
+        }
+
+        // Upsert the CloudCLI Agent MCP definition and repair any enabled
+        // harness projection. The entry starts disabled for every harness and
+        // is turned on by the user in the MCP matrix.
+        try {
+            await syncAgentMcpCatalogEntry();
+        } catch (error) {
+            console.warn('[WARN] Could not sync the Agent MCP catalog entry:', getErrorMessage(error));
         }
 
         // Apply the stored global proxy to process.env before any session can

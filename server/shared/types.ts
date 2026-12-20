@@ -2101,3 +2101,121 @@ export type ElicitationAnswer = {
   action: 'accept' | 'decline' | 'cancel';
   content?: Record<string, string | number | boolean | string[]>;
 };
+
+// ---------------------------
+//----------------- AGENT MCP DELEGATION TYPES ------------
+/**
+ * Machine-readable execution error codes returned by the `cloudcli-agent` MCP
+ * tools. They travel as an `isError: true` tool result for execution failures;
+ * transport/auth/method failures stay JSON-RPC errors.
+ */
+export type AgentMcpErrorCode =
+  | 'INVALID_ARGUMENT'
+  | 'PROVIDER_NOT_FOUND'
+  | 'PROVIDER_NOT_INSTALLED'
+  | 'PERMISSION_MODE_NOT_ALLOWED'
+  | 'PERMISSION_MODE_REQUIRED'
+  | 'PROJECT_NOT_FOUND'
+  | 'SESSION_NOT_FOUND'
+  | 'SESSION_BUSY'
+  | 'CONCURRENCY_LIMIT'
+  | 'SPAWN_TOTAL_LIMIT'
+  | 'SPAWN_FAILED'
+  | 'TOOL_NOT_FOUND';
+
+/**
+ * Structured error payload carried by Agent MCP route errors and stdio tool
+ * results. Extra fields are code-specific (for example `allowedModes` and
+ * `recordedMode` on `PERMISSION_MODE_REQUIRED`).
+ */
+export type AgentMcpErrorPayload = {
+  code: AgentMcpErrorCode | string;
+  message: string;
+  retryable: boolean;
+  hint: string;
+  provider?: string;
+  requestedMode?: string;
+  recordedMode?: string;
+  recordedModeSource?: string;
+  allowedModes?: string[];
+  defaultPermissionMode?: string;
+};
+
+/**
+ * Effective permission-mode policy for one provider under an unattended
+ * delegated run. This is intentionally independent from the Agent API's
+ * `AGENT_PERMISSION_MODES` table because several runtimes downgrade or reject
+ * modes when no UI is attached.
+ */
+export type AgentMcpPermissionPolicy = {
+  defaultPermissionMode: string;
+  allowedModes: readonly string[];
+};
+
+/** One provider entry returned by `agent_list_providers`. */
+export type AgentMcpProviderInfo = {
+  id: string;
+  installed: boolean;
+  version: string | null;
+  permissionModes: string[];
+  defaultPermissionMode: string;
+};
+
+/** Narrow session row view the Agent MCP service needs. */
+export type AgentMcpSessionRow = {
+  session_id: string;
+  provider: string;
+  provider_session_id?: string | null;
+  project_path: string | null;
+  model?: string | null;
+  effort?: string | null;
+  permission_mode?: string | null;
+};
+
+/** Run snapshot consumed by `agent_wait` status and result classification. */
+export type AgentMcpRunSnapshot = {
+  status: 'running' | 'completed';
+  exitCode: number | null;
+  lastError: string | null;
+  events: readonly unknown[];
+};
+
+/** Detached turn input the Agent MCP service hands to the runtime gateway. */
+export type AgentMcpDetachedTurnInput = {
+  sessionId: string;
+  userId: string | number | null;
+  content: string;
+  options: {
+    model?: string;
+    effort?: string;
+    permissionMode: string;
+  };
+  unattended: true;
+};
+
+/** Result shape shared by `agent_spawn` and `agent_continue`. */
+export type AgentMcpSpawnResult = {
+  sessionId: string;
+  provider: string;
+  projectPath: string | null;
+  permissionMode: string;
+  model: string | null;
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  /** Effective parent session id when the caller supplied one; null when filing failed. */
+  parentSessionId?: string | null;
+  hint?: string;
+  error?: string | null;
+};
+
+/** Result returned by `agent_wait`. */
+export type AgentMcpWaitResult = {
+  sessionId: string;
+  provider: string;
+  status: 'running' | 'completed' | 'failed' | 'cancelled' | 'unknown';
+  permissionMode: string | null;
+  result: string | null;
+  truncated: boolean;
+  chars: number;
+  error?: string | null;
+  hint?: string;
+};

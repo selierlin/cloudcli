@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import readline from 'node:readline';
 
@@ -49,7 +49,7 @@ const SIDE_QUESTION_TURN_TIMEOUT_MS = 5 * 60_000;
 type JsonRpcResponse = {
   id?: number;
   result?: unknown;
-  error?: { code?: number; message?: string };
+  error?: { code?: number; message?: string; data?: unknown };
 };
 
 /** A line from the app-server: a reply to us, a notification, or a server request. */
@@ -58,7 +58,7 @@ type JsonRpcLine = {
   method?: string;
   params?: unknown;
   result?: unknown;
-  error?: { code?: number; message?: string };
+  error?: { code?: number; message?: string; data?: unknown };
 };
 
 /** Handler for a notification the app-server sent us (never a reply). */
@@ -304,7 +304,7 @@ async function withAppServer<T>(
           reject(new AppError(response.error.message || `Codex app-server rejected "${method}".`, {
             code: 'CODEX_APP_SERVER_ERROR',
             statusCode: 502,
-            details: { method, rpcCode: response.error.code },
+            details: { method, rpcCode: response.error.code, data: response.error.data },
           }));
           return;
         }
@@ -318,7 +318,7 @@ async function withAppServer<T>(
   // once the handshake has returned, so a dismiss while `initialize` hangs
   // would otherwise leave the child up until REQUEST_TIMEOUT_MS. Killing it
   // fails that pending call through the exit handler above.
-  const killOnAbort = () => child.kill();
+  const killOnAbort = () => killCodexProcessTree(child);
   signal?.addEventListener('abort', killOnAbort, { once: true });
 
   try {
@@ -343,7 +343,7 @@ async function withAppServer<T>(
   } finally {
     signal?.removeEventListener('abort', killOnAbort);
     reader.close();
-    child.kill();
+    killCodexProcessTree(child);
   }
 }
 
@@ -351,6 +351,8 @@ type PendingRequest = {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   timer: NodeJS.Timeout;
+  /** Method the request was sent with; kept for error classification. */
+  method: string;
 };
 
 /** Waits for a child to exit, or reports that it did not within `timeoutMs`. */
@@ -369,6 +371,51 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
     }, timeoutMs);
     child.once('exit', onExit);
   });
+}
+
+/**
+ * Force-stops `child` together with any descendants it started.
+ *
+ * An npm-installed Codex runs through `bin/codex.js`, a Node launcher that
+ * starts the native binary as a child process (on Windows; POSIX execve-s the
+ * binary into the same pid). Signalling only the launcher leaves the native
+ * app-server behind, holding the Codex home's process lock. Windows gets
+ * `taskkill /t`; POSIX reaps direct children with `pkill -KILL -P` first.
+ *
+ * Used by the one-shot helper's cleanup and `CodexAppServerConnection.stop()`.
+ */
+function killCodexProcessTree(child: ChildProcess, signal: NodeJS.Signals = 'SIGKILL'): void {
+  const pid = child.pid;
+  if (process.platform === 'win32' && pid) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      return;
+    }
+    try {
+      // Sync so the tree is still reachable when taskkill runs; the parent is
+      // killed only afterwards, or as the fallback when taskkill failed.
+      const result = spawnSync('taskkill', ['/pid', String(pid), '/t', '/f'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      if (result.error || result.status !== 0) {
+        child.kill(signal);
+      }
+      return;
+    } catch {
+      // Fall through to the direct-child best effort when taskkill cannot start.
+    }
+  }
+  if (pid) {
+    try {
+      // Kill descendants synchronously before the wrapper exits: once it is
+      // gone its children are reparented and `pkill -P <pid>` can no longer
+      // find them.
+      spawnSync('pkill', ['-KILL', '-P', String(pid)], { stdio: 'ignore' });
+    } catch {
+      // The direct kill below remains the fallback when pkill is unavailable.
+    }
+  }
+  child.kill(signal);
 }
 
 /**
@@ -483,7 +530,7 @@ export class CodexAppServerConnection {
         }));
       }, timeoutMs);
 
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, timer, method });
       this.write({ jsonrpc: '2.0', id, method, params });
     });
   }
@@ -509,7 +556,7 @@ export class CodexAppServerConnection {
     if (await waitForExit(child, SHUTDOWN_GRACE_MS)) {
       return;
     }
-    child.kill('SIGKILL');
+    killCodexProcessTree(child);
     await waitForExit(child, SHUTDOWN_GRACE_MS);
   }
 
@@ -580,7 +627,7 @@ export class CodexAppServerConnection {
       pending.reject(new AppError(readOptionalString(error?.message) || 'Codex app-server rejected the request.', {
         code: 'CODEX_APP_SERVER_ERROR',
         statusCode: 502,
-        details: { rpcCode: error?.code },
+        details: { method: pending.method, rpcCode: error?.code, data: error?.data },
       }));
       return;
     }
@@ -635,6 +682,59 @@ export function isCodexNotificationForActiveTurn(
 }
 
 /**
+ * Whether a failed startup RPC is one Codex itself declared temporary.
+ *
+ * Mirrored from Orca's startup classification: transient overload, a server
+ * shutting down, a workspace/config change in progress, or a retryable
+ * thread-store error. Only `thread/start` and `thread/resume` qualify beyond
+ * overload; everything else (invalid params, unsupported method, auth) is final
+ * and must surface to the user. Consumed by the Codex runtime's startup retry
+ * and covered by `codex-app-server-client.test.ts`.
+ */
+export function isRetryableCodexStartupError(error: unknown): boolean {
+  if (!(error instanceof AppError)) {
+    return false;
+  }
+  const details = readObjectRecord(error.details) ?? {};
+  const method = readOptionalString(details.method);
+  const rpcCode = typeof details.rpcCode === 'number' ? details.rpcCode : null;
+  const data = readObjectRecord(details.data) ?? {};
+  const message = error.message;
+
+  if (rpcCode === -32001 && message === 'Server overloaded; retry later.') {
+    return true;
+  }
+  if (!method || (method !== 'thread/start' && method !== 'thread/resume')) {
+    return false;
+  }
+  if (rpcCode === -32600) {
+    if (data.reason === 'serverShuttingDown') {
+      return true;
+    }
+    if (message === 'Workspace change in progress; retry when it completes') {
+      return true;
+    }
+    if (method === 'thread/resume' && /^thread .+ is closing; retry thread\/resume after the thread is closed$/.test(message)) {
+      return true;
+    }
+    if (data.reason === 'cloudConfigBundle' && data.action !== 'relogin' && 'errorCode' in data) {
+      if (data.errorCode === 'Timeout') {
+        return true;
+      }
+      if (
+        data.errorCode === 'RequestFailed'
+        && data.detail === 'Failed to load cloud config bundle (workspace-managed policies).'
+      ) {
+        return true;
+      }
+    }
+  }
+  return method === 'thread/start'
+    && rpcCode === -32603
+    && /^error creating thread: .*thread-store retryable error: /s.test(message);
+}
+
+/**
  * Starts a `codex app-server` process and completes the handshake.
  *
  * A process per turn rather than a pooled daemon: it matches the lifecycle the
@@ -648,8 +748,12 @@ export function isCodexNotificationForActiveTurn(
  */
 export async function startCodexAppServerConnection(
   configOverrides?: CodexConfigOverrides | null,
+  runtimeConfigOverrides?: CodexConfigOverrides | null,
 ): Promise<CodexAppServerConnection> {
-  const configArgs = configOverrides ? toCodexConfigArgs(configOverrides) : [];
+  const configArgs = [
+    ...(configOverrides ? toCodexConfigArgs(configOverrides) : []),
+    ...(runtimeConfigOverrides ? toCodexConfigArgs(runtimeConfigOverrides) : []),
+  ];
   const { command, args, env } = resolveCodexAppServerCommand(configArgs);
   const child = spawn(command, args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
   const connection = new CodexAppServerConnection(child);

@@ -17,13 +17,17 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  AGENT_MCP_ORCHESTRATION_INSTRUCTIONS,
+  AGENT_MCP_PARENT_SESSION_ID_ENV,
+  AGENT_MCP_SERVER_NAME,
   appendFilesInputTag,
   buildCodexInputItems,
   normalizeImageDescriptors,
   createCompleteMessage,
   createNormalizedMessage,
 } from '@/shared/index.js';
-import { resolveCodexConfigOverrides } from '@/shared/codex-config.js';
+import type { CodexConfigOverrides } from '@/shared/codex-config.js';
+import { codexConfigDefinesMcpServer, resolveCodexConfigOverrides } from '@/shared/codex-config.js';
 import { createToolApprovalRegistry, MCP_ELICITATION_TOOL_NAME, toElicitationAnswer } from '@/shared/tool-approval.js';
 import {
   createNotificationEvent,
@@ -46,6 +50,7 @@ import {
   CodexAppServerConnection,
   codexAppServer,
   isCodexNotificationForActiveTurn,
+  isRetryableCodexStartupError,
   startCodexAppServerConnection,
 } from '@/modules/providers/list/codex/codex-app-server.client.js';
 
@@ -79,6 +84,9 @@ const CODEX_MCP_ELICITATION_METHOD = 'mcpServer/elicitation/request';
  */
 const IGNORED_CODEX_NOTIFICATIONS = new Set([
   'item/reasoning/summaryPartAdded',
+  // Patch deltas arrive before the completed `fileChange` item, which is the
+  // row that renders them; absorbing them is deliberate, not a gap.
+  'item/fileChange/outputDelta',
   'thread/status/changed',
   'remoteControl/status/changed',
   'account/rateLimits/updated',
@@ -86,6 +94,15 @@ const IGNORED_CODEX_NOTIFICATIONS = new Set([
   'warning',
   'configWarning',
 ]);
+
+/**
+ * How many times a `thread/start` / `thread/resume` declared temporary by Codex
+ * is replayed before the failure is surfaced. Each attempt gets a fresh
+ * app-server because `serverShuttingDown` ends the process that answered.
+ */
+const CODEX_STARTUP_MAX_ATTEMPTS = 3;
+/** Delay before replay attempt N (300ms, 600ms) to let a workspace change finish. */
+const CODEX_STARTUP_RETRY_DELAY_MS = 300;
 
 /**
  * Outstanding permission questions for Codex runs, answered by the chat
@@ -109,6 +126,8 @@ const CODEX_IMAGE_ONLY_PROMPT = 'Please analyze the attached image(s).';
  * other call is indistinguishable from a hang when a turn is stuck in a tool.
  */
 const TURN_INTERRUPT_TIMEOUT_MS = 2_000;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function readUsageNumber(value: unknown) {
   const parsed = Number(value);
@@ -473,7 +492,7 @@ export function createCodexNotificationMapper(): CodexNotificationMapper {
 
         default:
           if (!IGNORED_CODEX_NOTIFICATIONS.has(method)) {
-            reportUnknownProviderEvent('codex', `method:${method}`);
+            reportUnknownProviderEvent('codex', `method:${method}`, params);
           }
           return [];
       }
@@ -674,6 +693,25 @@ async function queryCodex(
     ? context.resolveSettingsFile(sessionId)
     : null;
   const configOverrides = profilePath ? await resolveCodexConfigOverrides(profilePath) : null;
+  const sessionIdText = typeof sessionId === 'string' ? sessionId.trim() : '';
+  // A dotted `-c` override merges into the named server table, so it may only
+  // be sent when the managed entry actually exists in Codex's config. Codex
+  // rejects the app-server start when the override creates a server table
+  // with no transport (the catalog entry is disabled by default).
+  const agentMcpServerPresent = sessionIdText
+    ? await codexConfigDefinesMcpServer(AGENT_MCP_SERVER_NAME)
+    : false;
+  const agentMcpRuntimeConfig: CodexConfigOverrides | null = agentMcpServerPresent
+    ? {
+      mcp_servers: {
+        [AGENT_MCP_SERVER_NAME]: {
+          env: {
+            [AGENT_MCP_PARENT_SESSION_ID_ENV]: sessionIdText,
+          },
+        },
+      },
+    }
+    : null;
 
   const resolvedModel = await context.resolveResumeModel(sessionId, model);
 
@@ -919,8 +957,6 @@ async function queryCodex(
   };
 
   try {
-    connection = await startCodexAppServerConnection(configOverrides);
-
     const threadParams: AnyRecord = {
       cwd: workingDirectory,
       approvalPolicy,
@@ -929,23 +965,59 @@ async function queryCodex(
       ...(configOverrides ? { config: configOverrides } : {}),
     };
 
-    if (providerSessionId) {
-      // `excludeTurns`: a resume response otherwise carries the thread's whole
-      // history back, which would be re-rendered as if it had just happened.
-      // Only the notification channel feeds the client; the response body is
-      // read for the id and nothing else.
-      const resumed = await connection.request('thread/resume', {
-        threadId: providerSessionId,
-        excludeTurns: true,
-        ...threadParams,
-      });
-      threadId = readNestedId(resumed, 'thread') ?? providerSessionId;
-      runModel = readNestedThreadModel(resumed);
-    } else {
-      const started = await connection.request('thread/start', threadParams);
-      threadId = readNestedId(started, 'thread');
-      runModel = readNestedThreadModel(started);
-    }
+    // Opening the thread is the startup boundary: Codex may declare overload, a
+    // server shutdown, or an in-flight workspace/config change there and those
+    // are replayed on a fresh app-server. Everything else fails immediately.
+    const openThread = async () => {
+      let lastError: unknown;
+      for (let attempt = 1; attempt <= CODEX_STARTUP_MAX_ATTEMPTS; attempt += 1) {
+        let candidate: CodexAppServerConnection | null = null;
+        try {
+          candidate = await startCodexAppServerConnection(configOverrides, agentMcpRuntimeConfig);
+          if (providerSessionId) {
+            // `excludeTurns`: a resume response otherwise carries the thread's whole
+            // history back, which would be re-rendered as if it had just happened.
+            // Only the notification channel feeds the client; the response body is
+            // read for the id and nothing else.
+            const resumed = await candidate.request('thread/resume', {
+              threadId: providerSessionId,
+              excludeTurns: true,
+              ...threadParams,
+            });
+            return {
+              connection: candidate,
+              threadId: readNestedId(resumed, 'thread') ?? providerSessionId,
+              runModel: readNestedThreadModel(resumed),
+            };
+          }
+          const started = await candidate.request('thread/start', {
+            ...threadParams,
+            // A resumed thread keeps the instructions it started with, so only a
+            // new thread receives the orchestration guidance — and only when the
+            // managed MCP entry is present in its config.
+            ...(agentMcpServerPresent ? { developerInstructions: AGENT_MCP_ORCHESTRATION_INSTRUCTIONS } : {}),
+          });
+          return {
+            connection: candidate,
+            threadId: readNestedId(started, 'thread'),
+            runModel: readNestedThreadModel(started),
+          };
+        } catch (error) {
+          lastError = error;
+          await candidate?.stop().catch(() => undefined);
+          if (attempt >= CODEX_STARTUP_MAX_ATTEMPTS || !isRetryableCodexStartupError(error)) {
+            throw error;
+          }
+          await sleep(CODEX_STARTUP_RETRY_DELAY_MS * attempt);
+        }
+      }
+      throw lastError;
+    };
+
+    const opened = await openThread();
+    connection = opened.connection;
+    threadId = opened.threadId;
+    runModel = opened.runModel;
 
     if (threadId && typeof ws.setSessionId === 'function') {
       ws.setSessionId(threadId);

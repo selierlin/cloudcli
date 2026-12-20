@@ -58,15 +58,26 @@ test('an empty or oversized shape is normalized before it is counted', () => {
   assert.ok(longShape.endsWith('…'));
 });
 
-test('the codex mapper reports an unknown method but absorbs the known-ignored ones', (t) => {
+test('the codex mapper reports an unknown method with a bounded sample and absorbs known-ignored ones', (t) => {
   const warn = t.mock.method(console, 'warn', () => {});
   const mapper = createCodexNotificationMapper();
 
-  assert.deepEqual(mapper.transformCodexNotification('turn/futureThing', {}), []);
+  assert.deepEqual(mapper.transformCodexNotification('turn/futureThing', { threadId: 'thread-1', extra: true }), []);
   assert.deepEqual(mapper.transformCodexNotification('thread/status/changed', {}), []);
+  assert.deepEqual(mapper.transformCodexNotification('item/fileChange/outputDelta', { itemId: 'x', delta: 'y' }), []);
 
   assert.equal(warn.mock.callCount(), 1);
   assert.deepEqual(getUnknownProviderEventCounts(), [
-    { provider: 'codex', shape: 'method:turn/futureThing', count: 1 },
+    { provider: 'codex', shape: 'method:turn/futureThing', count: 1, sample: '{"threadId":"thread-1","extra":true}' },
   ]);
+});
+
+test('an unknown frame sample is truncated and keeps the first occurrence', () => {
+  reportUnknownProviderEvent('pi', 'type:huge', { blob: 'x'.repeat(400) });
+  reportUnknownProviderEvent('pi', 'type:huge', { blob: 'later' });
+
+  const [entry] = getUnknownProviderEventCounts();
+  assert.equal(entry.count, 2);
+  assert.equal(entry.sample?.length, 241);
+  assert.ok(entry.sample?.endsWith('…'));
 });

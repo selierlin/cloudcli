@@ -176,6 +176,23 @@ export const resolveCodexConfigOverrides = async (
   return Object.keys(overrides).length > 0 ? overrides : null;
 };
 
+/**
+ * Whether Codex's user-level config (`$CODEX_HOME/config.toml`, or
+ * `~/.codex/config.toml` when unset) defines an MCP server table with this
+ * name.
+ *
+ * Consumed by the Codex runtime before it layers a per-run `-c` env override
+ * onto the managed Agent MCP entry: a dotted override naming a server that
+ * does not exist creates a table without a transport, which makes Codex refuse
+ * to start the app-server.
+ */
+export const codexConfigDefinesMcpServer = async (serverName: string): Promise<boolean> => {
+  const codexHome = readOptionalString(process.env.CODEX_HOME) ?? path.join(os.homedir(), '.codex');
+  const config = await readTomlRecord(path.join(codexHome, 'config.toml'));
+  const servers = readObjectRecord(config?.mcp_servers);
+  return Boolean(readObjectRecord(servers?.[serverName]));
+};
+
 /** A TOML bare key, the only shape that can be written without quotes. */
 const TOML_BARE_KEY = /^[A-Za-z0-9_-]+$/;
 

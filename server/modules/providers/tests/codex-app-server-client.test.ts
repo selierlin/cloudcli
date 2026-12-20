@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
+import { readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test, { afterEach, beforeEach } from 'node:test';
 
 import {
   isCodexNotificationForActiveTurn,
+  isRetryableCodexStartupError,
   startCodexAppServerConnection,
 } from '@/modules/providers/list/codex/codex-app-server.client.js';
+import { AppError } from '@/shared/utils.js';
 
 /**
  * The connection is exercised against a fake `codex app-server` process rather
@@ -67,6 +71,9 @@ beforeEach(() => {
   process.env.CODEX_APP_SERVER_COMMAND = MOCK_SERVER;
   delete process.env.CODEX_MOCK_MODE;
   delete process.env.CODEX_MOCK_HANG_METHOD;
+  delete process.env.CODEX_MOCK_CHILD_PID_FILE;
+  delete process.env.CODEX_MOCK_FAIL_ONCE;
+  delete process.env.CODEX_MOCK_FAIL_ONCE_FILE;
 });
 
 afterEach(() => {
@@ -92,6 +99,32 @@ test('passes profile config overrides on the command line, not only per request'
       '-c', 'model_provider="volcano-ark"',
       '-c', 'model_providers.volcano-ark.base_url="https://ark.example.test/api/coding/v3"',
       '-c', 'model_providers.volcano-ark.wire_api="responses"',
+    ]);
+  } finally {
+    await connection.stop();
+  }
+});
+
+test('passes runtime config overrides after profile overrides for agent MCP parent injection', async () => {
+  const connection = await startCodexAppServerConnection(
+    { model_provider: 'volcano-ark' },
+    {
+      mcp_servers: {
+        'cloudcli-agent': {
+          env: { CLOUDCLI_AGENT_MCP_PARENT_SESSION_ID: 'app-parent' },
+        },
+      },
+    },
+  );
+
+  try {
+    const { argv } = await connection.request('mock/argv', {}) as { argv: string[] };
+    assert.deepEqual(argv, [
+      'app-server',
+      '--disable', 'apps',
+      '--disable', 'plugins',
+      '-c', 'model_provider="volcano-ark"',
+      '-c', 'mcp_servers.cloudcli-agent.env.CLOUDCLI_AGENT_MCP_PARENT_SESSION_ID="app-parent"',
     ]);
   } finally {
     await connection.stop();
@@ -233,4 +266,77 @@ test('stop() force-kills a process that ignores SIGTERM', async () => {
       return true;
     }
   }, 5_000);
+});
+
+test('classifies transient startup RPCs as retryable and leaves the rest final', () => {
+  const error = (method: string, rpcCode: number, message: string, data?: unknown) =>
+    new AppError(message, {
+      code: 'CODEX_APP_SERVER_ERROR',
+      statusCode: 502,
+      details: { method, rpcCode, data },
+    });
+
+  // Transient overload is retryable regardless of which RPC said it.
+  assert.equal(isRetryableCodexStartupError(error('thread/start', -32001, 'Server overloaded; retry later.')), true);
+  assert.equal(isRetryableCodexStartupError(error('initialize', -32001, 'Server overloaded; retry later.')), true);
+
+  // Thread startup declares a few more temporary conditions.
+  assert.equal(isRetryableCodexStartupError(error('thread/start', -32600, 'shutting down', { reason: 'serverShuttingDown' })), true);
+  assert.equal(isRetryableCodexStartupError(error('thread/start', -32600, 'Workspace change in progress; retry when it completes')), true);
+  assert.equal(
+    isRetryableCodexStartupError(error('thread/resume', -32600, 'thread th-1 is closing; retry thread/resume after the thread is closed')),
+    true,
+  );
+  assert.equal(
+    isRetryableCodexStartupError(error('thread/start', -32600, 'bundle', { reason: 'cloudConfigBundle', errorCode: 'Timeout' })),
+    true,
+  );
+  assert.equal(
+    isRetryableCodexStartupError(error('thread/start', -32603, 'error creating thread: boom thread-store retryable error: locked')),
+    true,
+  );
+
+  // Final failures must not be replayed: invalid params, auth, relogin, other RPCs.
+  assert.equal(isRetryableCodexStartupError(error('thread/start', -32600, 'invalid params')), false);
+  assert.equal(isRetryableCodexStartupError(error('turn/start', -32600, 'shutting down', { reason: 'serverShuttingDown' })), false);
+  assert.equal(
+    isRetryableCodexStartupError(error('thread/start', -32600, 'bundle', { reason: 'cloudConfigBundle', action: 'relogin', errorCode: 'Timeout' })),
+    false,
+  );
+  assert.equal(isRetryableCodexStartupError(new Error('Server overloaded; retry later.')), false);
+});
+
+test('stop() force-kills the app-server and its grandchild process', async () => {
+  process.env.CODEX_MOCK_MODE = 'ignore-sigterm-tree';
+  const pidFile = path.join(os.tmpdir(), `cloudcli-codex-tree-${process.pid}-${Date.now()}`);
+  process.env.CODEX_MOCK_CHILD_PID_FILE = pidFile;
+  const connection = await startCodexAppServerConnection();
+  const parentPid = connection.pid as number;
+
+  try {
+    const childPid = await waitFor(() => {
+      try {
+        return Number(readFileSync(pidFile, 'utf8')) || undefined;
+      } catch {
+        return undefined;
+      }
+    }, 3_000);
+    assert.equal(typeof childPid, 'number');
+
+    await connection.stop();
+
+    for (const pid of [parentPid, childPid]) {
+      await waitFor(() => {
+        try {
+          process.kill(pid, 0);
+          return undefined;
+        } catch {
+          return true;
+        }
+      }, 5_000);
+    }
+  } finally {
+    await connection.stop();
+    rmSync(pidFile, { force: true });
+  }
 });

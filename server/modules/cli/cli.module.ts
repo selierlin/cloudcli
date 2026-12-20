@@ -91,5 +91,9 @@ export function createCliApplication(): CliApplication {
       const { startBrowserUseMcp } = await import('../browser-use/index.js');
       await startBrowserUseMcp();
     },
+    startAgentMcp: async () => {
+      const { startAgentMcp } = await import('../agent-mcp/index.js');
+      await startAgentMcp();
+    },
   });
 }

@@ -112,13 +112,18 @@ test('Codex surfaces the CC Switch catalog models with the configured model firs
   assert.equal(models.DEFAULT, 'deepseek-v4-flash');
   assert.equal(models.notice, 'Advanced points / million tokens; parentheses are input to output.');
 
-  // The second catalog entry follows, then the curated GPT models (deduped).
+  // The second catalog entry follows; the curated GPT models are not appended
+  // to a configured catalog.
   assert.equal(models.OPTIONS[1]?.value, 'deepseek-v4-pro');
-  assert.ok(models.OPTIONS.some((option) => option.value === 'gpt-5.6-sol'));
+  assert.deepEqual(
+    models.OPTIONS.map((option) => option.value),
+    ['deepseek-v4-flash', 'deepseek-v4-pro'],
+  );
   assert.equal(
     models.OPTIONS.filter((option) => option.value === 'deepseek-v4-flash').length,
     1,
   );
+  assert.equal(models.OPTIONS.every((option) => option.group === undefined), true);
 
   assert.equal((await adapter.getCurrentActiveModel()).model, 'deepseek-v4-flash');
 }));
@@ -222,8 +227,130 @@ test('Codex still lists a configured model that is missing from the catalog JSON
   assert.equal(models.OPTIONS[0]?.label, 'deepseek-v4-flash');
   assert.equal(models.OPTIONS[0]?.description, 'Configured in ~/.codex/config.toml');
   assert.equal(models.DEFAULT, 'deepseek-v4-flash');
-  assert.ok(models.OPTIONS.some((option) => option.value === 'gpt-5.6-sol'));
+  assert.deepEqual(models.OPTIONS.map((option) => option.value), ['deepseek-v4-flash']);
 }));
+
+test('Codex keeps a curated configured model the configured catalog omits', async () => withIsolatedDatabase(async () => {
+  const catalog = JSON.stringify({
+    models: [{ slug: 'deepseek-v4-pro', display_name: 'DeepSeek V4 Pro' }],
+  });
+  const configPath = await writeTempCodexConfig(
+    [
+      'model = "gpt-5.5"',
+      'model_catalog_json = "cc-switch-model-catalog.json"',
+    ].join('\n'),
+    { 'cc-switch-model-catalog.json': catalog },
+  );
+  const adapter = new CodexProviderModels(configPath);
+
+  const models = await adapter.getSupportedModels();
+
+  assert.deepEqual(
+    models.OPTIONS.map((option) => option.value),
+    ['gpt-5.5', 'deepseek-v4-pro'],
+  );
+  assert.equal(models.DEFAULT, 'gpt-5.5');
+}));
+
+test('Codex groups subscription and Magpie models by provider', async () => withIsolatedDatabase(async () => {
+  const catalog = JSON.stringify({
+    models: [
+      {
+        slug: 'gpt-6.3-astra',
+        display_name: 'GPT-6.3-Astra',
+        description: 'Our most capable and intuitive model.',
+      },
+      {
+        slug: 'deepseek-v4-pro',
+        display_name: 'DeepSeek V4 Pro',
+        description: 'DeepSeek V4 Pro',
+      },
+      {
+        slug: 'codex/gpt-6.3-astra',
+        display_name: 'GPT-6.3-Astra',
+        description: 'Our most capable and intuitive model.',
+      },
+      {
+        slug: 'gpt-6-luna',
+        display_name: 'GPT-6-Luna',
+        description: 'Fast and affordable model for easier tasks.',
+      },
+      {
+        slug: 'codex/gpt-6-luna',
+        display_name: 'GPT-6-Luna',
+        description: 'Fast and affordable model for easier tasks.',
+      },
+      {
+        slug: 'auto/glm-5.3-flash',
+        display_name: 'GLM-5.3-Flash · routing group',
+        description: 'GLM-5.3-Flash · routing group via magpie',
+      },
+      {
+        slug: 'wuan/gpt-6.1-sol-vip',
+        display_name: 'GPT-6.1 Sol Vip · 午安 AI',
+        description: 'GPT-6.1 Sol Vip · 午安 AI via magpie',
+      },
+      {
+        slug: 'wuan/claude-sonnet-5-5-vip',
+        display_name: 'claude-sonnet-5-5-vip · 午安 AI',
+        description: 'claude-sonnet-5-5-vip · 午安 AI via magpie',
+      },
+    ],
+  });
+  const configPath = await writeTempCodexConfig(
+    [
+      'model = "gpt-6.3-astra"',
+      'model_catalog_json = "magpie-desktop-models.json"',
+    ].join('\n'),
+    { 'magpie-desktop-models.json': catalog },
+  );
+  const adapter = new CodexProviderModels(configPath);
+
+  const models = await adapter.getSupportedModels();
+  const findOption = (value: string) => models.OPTIONS.find((option) => option.value === value);
+
+  assert.equal(findOption('gpt-6.3-astra')?.group, 'ChatGPT 订阅');
+  assert.equal(findOption('gpt-6.3-astra')?.label, 'GPT-6.3 Astra');
+  assert.equal(findOption('gpt-6.3-astra')?.description, undefined);
+  assert.equal(findOption('codex/gpt-6.3-astra')?.group, 'Magpie');
+  assert.equal(findOption('codex/gpt-6.3-astra')?.label, 'GPT-6.3 Astra · Codex 账号');
+  assert.equal(
+    findOption('codex/gpt-6.3-astra')?.description,
+    'GPT-6.3 Astra · Codex 账号 via magpie',
+  );
+  assert.equal(findOption('gpt-6-luna')?.group, 'ChatGPT 订阅');
+  assert.equal(findOption('gpt-6-luna')?.label, 'GPT-6 Luna');
+  assert.equal(findOption('gpt-6-luna')?.description, undefined);
+  assert.equal(findOption('codex/gpt-6-luna')?.group, 'Magpie');
+  assert.equal(findOption('codex/gpt-6-luna')?.label, 'GPT-6 Luna · Codex 账号');
+  assert.equal(
+    findOption('codex/gpt-6-luna')?.description,
+    'GPT-6 Luna · Codex 账号 via magpie',
+  );
+  assert.equal(findOption('deepseek-v4-pro')?.group, 'ChatGPT 订阅');
+  assert.equal(findOption('deepseek-v4-pro')?.label, 'DeepSeek V4 Pro');
+  assert.equal(findOption('deepseek-v4-pro')?.description, undefined);
+  assert.equal(findOption('auto/glm-5.3-flash')?.group, 'Magpie');
+  assert.equal(findOption('wuan/gpt-6.1-sol-vip')?.group, 'Magpie');
+  assert.equal(findOption('wuan/gpt-6.1-sol-vip')?.label, 'GPT-6.1 Sol Vip · 午安 AI');
+  assert.equal(
+    findOption('wuan/gpt-6.1-sol-vip')?.description,
+    'GPT-6.1 Sol Vip · 午安 AI via magpie',
+  );
+  assert.equal(
+    findOption('wuan/claude-sonnet-5-5-vip')?.label,
+    'Claude Sonnet 5.5 Vip · 午安 AI',
+  );
+  assert.equal(
+    findOption('wuan/claude-sonnet-5-5-vip')?.description,
+    'Claude Sonnet 5.5 Vip · 午安 AI via magpie',
+  );
+}));
+
+test('Codex predefined models are unique', () => {
+  const values = CODEX_PREDEFINED_MODELS.OPTIONS.map((option) => option.value);
+  assert.equal(new Set(values).size, values.length);
+});
 
 test('Codex keeps the curated default when the config sets no model', async () => withIsolatedDatabase(async () => {
   const configPath = await writeTempCodexConfig('model_provider = "custom"\n');
@@ -237,6 +364,46 @@ test('Codex keeps the curated default when the config sets no model', async () =
   );
   assert.equal(models.DEFAULT, CODEX_PREDEFINED_MODELS.DEFAULT);
   assert.equal((await adapter.getCurrentActiveModel()).model, CODEX_PREDEFINED_MODELS.DEFAULT);
+}));
+
+test('Codex falls back to the curated catalog when the configured catalog file is missing and no model is set', async () => withIsolatedDatabase(async () => {
+  const configPath = await writeTempCodexConfig(
+    [
+      'model_provider = "custom"',
+      'model_catalog_json = "missing-catalog.json"',
+    ].join('\n'),
+  );
+  const adapter = new CodexProviderModels(configPath);
+
+  const models = await adapter.getSupportedModels();
+
+  assert.deepEqual(
+    models.OPTIONS.map((option) => option.value),
+    CODEX_PREDEFINED_MODELS.OPTIONS.map((option) => option.value),
+  );
+  assert.equal(models.DEFAULT, CODEX_PREDEFINED_MODELS.DEFAULT);
+}));
+
+test('Codex defaults to the first catalog model when the catalog is configured without a model', async () => withIsolatedDatabase(async () => {
+  const catalog = JSON.stringify({
+    models: [
+      { slug: 'deepseek-v4-flash', display_name: 'DeepSeek V4 Flash' },
+      { slug: 'deepseek-v4-pro', display_name: 'DeepSeek V4 Pro' },
+    ],
+  });
+  const configPath = await writeTempCodexConfig(
+    'model_catalog_json = "cc-switch-model-catalog.json"\n',
+    { 'cc-switch-model-catalog.json': catalog },
+  );
+  const adapter = new CodexProviderModels(configPath);
+
+  const models = await adapter.getSupportedModels();
+
+  assert.deepEqual(
+    models.OPTIONS.map((option) => option.value),
+    ['deepseek-v4-flash', 'deepseek-v4-pro'],
+  );
+  assert.equal(models.DEFAULT, 'deepseek-v4-flash');
 }));
 
 test('Codex ignores malformed catalog JSON without breaking the model list', async () => withIsolatedDatabase(async () => {
@@ -253,6 +420,7 @@ test('Codex ignores malformed catalog JSON without breaking the model list', asy
 
   assert.equal(models.OPTIONS[0]?.value, 'deepseek-v4-flash');
   assert.equal(models.DEFAULT, 'deepseek-v4-flash');
+  assert.deepEqual(models.OPTIONS.map((option) => option.value), ['deepseek-v4-flash']);
 }));
 
 test('tags the catalog with the channel named by the active config profile', async () => withIsolatedDatabase(async () => {

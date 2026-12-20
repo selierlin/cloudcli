@@ -2111,6 +2111,13 @@ export type RecentConversationListItem = Pick<
    * Falls back to a generic label when absent.
    */
   parentTitle?: string | null;
+  /**
+   * Project of the parent session, resolved by the server so the reference
+   * line can open a parent that lives in a different project.
+   */
+  parentProjectId?: string | null;
+  /** Provider of the parent session, resolved independently of this row's provider. */
+  parentProvider?: LLMProvider | null;
 };
 
 /**

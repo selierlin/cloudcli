@@ -85,38 +85,6 @@ export const CODEX_PREDEFINED_MODELS: ProviderModelsDefinition = {
       },
     },
     {
-      value: 'gpt-6.1-sol',
-      label: 'GPT-6.1 Sol',
-      description: 'Latest workhorse model for coding and everyday work.',
-      effort: {
-        default: 'low',
-        values: [
-          { value: 'low' },
-          { value: 'medium' },
-          { value: 'high' },
-          { value: 'xhigh' },
-          { value: 'max' },
-          { value: 'ultra' },
-        ],
-      },
-    },
-    {
-      value: 'gpt-6.1-terra',
-      label: 'GPT-6.1 Terra',
-      description: 'Balanced agentic coding model for everyday work.',
-      effort: {
-        default: 'low',
-        values: [
-          { value: 'low' },
-          { value: 'medium' },
-          { value: 'high' },
-          { value: 'xhigh' },
-          { value: 'max' },
-          { value: 'ultra' },
-        ],
-      },
-    },
-    {
       value: 'gpt-6-sol',
       label: 'GPT-6 Sol',
       description: 'Workhorse model for coding and everyday work.',
@@ -308,6 +276,99 @@ const readCodexCatalogModels = async (catalogPath: string): Promise<CodexModelCa
   } catch {
     return { options: [] };
   }
+};
+
+/** Prefix Magpie uses for the Codex-account twin of a subscription model. */
+const CODEX_ACCOUNT_ROUTE_PREFIX = 'codex/';
+/** Picker group for the ChatGPT subscription's own Codex models. */
+const CODEX_SUBSCRIPTION_GROUP = 'ChatGPT 订阅';
+/** Picker group for models reached through the Magpie gateway. */
+const MAGPIE_MODEL_GROUP = 'Magpie';
+/** Source suffix for Magpie's `codex/<slug>` routes. */
+const CODEX_ACCOUNT_SOURCE_LABEL = 'Codex 账号';
+
+const titleCaseWord = (word: string): string => (
+  word ? `${word[0].toUpperCase()}${word.slice(1).toLowerCase()}` : word
+);
+
+/**
+ * Normalizes Magpie's raw catalog display names to the curated catalog's
+ * naming style: `GPT-6.3-Astra` becomes `GPT-6.3 Astra`, and raw slugs such as
+ * `claude-sonnet-5-5-vip` become `Claude Sonnet 5.5 Vip`. Source suffixes after
+ * ` · ` are preserved.
+ */
+const normalizeCodexCatalogLabel = (label: string): string => {
+  const separator = label.indexOf(' · ');
+  const name = separator === -1 ? label : label.slice(0, separator);
+  const suffix = separator === -1 ? '' : label.slice(separator);
+  const gptMatch = /^(GPT-\d+(?:\.\d+)?)-(.+)$/.exec(name);
+  if (gptMatch) {
+    return `${gptMatch[1]} ${gptMatch[2]}${suffix}`;
+  }
+  const claudeMatch = /^claude-(opus|sonnet|haiku)-(\d+)-(\d+)(?:-(.+))?$/i.exec(name);
+  if (claudeMatch) {
+    const [, family, major, minor, rest] = claudeMatch;
+    const restLabel = rest
+      ? ` ${rest.split('-').filter(Boolean).map(titleCaseWord).join(' ')}`
+      : '';
+    return `Claude ${titleCaseWord(family)} ${major}.${minor}${restLabel}${suffix}`;
+  }
+  return label;
+};
+
+/** Uses the curated label of the bare twin for Magpie's `codex/<slug>` rows. */
+const resolveCodexTwinLabel = (option: ProviderModelOption): string => {
+  const bareValue = option.value.slice(CODEX_ACCOUNT_ROUTE_PREFIX.length);
+  const curated = CODEX_PREDEFINED_MODELS.OPTIONS.find(
+    (candidate) => candidate.value === bareValue,
+  );
+  return curated?.label ?? normalizeCodexCatalogLabel(option.label);
+};
+
+/**
+ * Splits a Magpie Codex catalog into the subscription's own models and
+ * Magpie's models. The desktop catalog Magpie writes beside the Codex app
+ * carries the ChatGPT backend's models under bare slugs (`gpt-...`) and the
+ * same models again under Magpie's `codex/<slug>` route, plus Magpie's other
+ * providers (routing groups, 午安 AI). When both forms of any model are
+ * present, bare rows go under the subscription heading and every prefixed row
+ * under Magpie, so both stay listed and are told apart by their provider.
+ * Labels use one naming style, with `codex/<slug>` rows carrying a
+ * ` · Codex 账号` source suffix like the other Magpie routes. The subscription
+ * rows drop their generic provider description; every Magpie row uses the same
+ * `<label> via magpie` subtitle. Other catalogs (no `codex/<slug>` twin) stay
+ * ungrouped.
+ */
+const groupCodexCatalogSources = (options: ProviderModelOption[]): ProviderModelOption[] => {
+  const values = new Set(options.map((option) => option.value));
+  const hasMagpieTwin = options.some(
+    (option) =>
+      option.value.startsWith(CODEX_ACCOUNT_ROUTE_PREFIX)
+      && values.has(option.value.slice(CODEX_ACCOUNT_ROUTE_PREFIX.length)),
+  );
+  if (!hasMagpieTwin) {
+    return options;
+  }
+  return options.map((option) => {
+    if (!option.value.includes('/')) {
+      const subscriptionOption: ProviderModelOption = {
+        ...option,
+        label: normalizeCodexCatalogLabel(option.label),
+        group: CODEX_SUBSCRIPTION_GROUP,
+      };
+      delete subscriptionOption.description;
+      return subscriptionOption;
+    }
+    const label = option.value.startsWith(CODEX_ACCOUNT_ROUTE_PREFIX)
+      ? `${resolveCodexTwinLabel(option)} · ${CODEX_ACCOUNT_SOURCE_LABEL}`
+      : normalizeCodexCatalogLabel(option.label);
+    return {
+      ...option,
+      label,
+      description: `${label} via magpie`,
+      group: MAGPIE_MODEL_GROUP,
+    };
+  });
 };
 
 const CODEX_CLI_CATALOG_TIMEOUT_MS = 30_000;
@@ -550,9 +611,25 @@ export class CodexProviderModels implements IProviderModels {
       }
     }
 
-    const remainingPredefined = CODEX_PREDEFINED_MODELS.OPTIONS.filter(
-      (option) => !addedValues.has(option.value),
-    );
+    // A configured catalog is the complete list the provider serves: the
+    // curated rows only lend metadata to its slugs and are not appended after
+    // it. A curated configured model the catalog omits is still kept, so the
+    // default never points at a missing row. A configured catalog that yields
+    // no rows at all (missing or unreadable file) without a configured model
+    // falls back to the curated list instead of leaving the picker empty.
+    if (config.model && config.modelCatalogPath && predefinedByValue.has(config.model)) {
+      const predefined = predefinedByValue.get(config.model);
+      if (predefined && !addedValues.has(config.model)) {
+        configOptions.unshift(predefined);
+        addedValues.add(config.model);
+      }
+    }
+
+    const remainingPredefined = config.modelCatalogPath && configOptions.length > 0
+      ? []
+      : CODEX_PREDEFINED_MODELS.OPTIONS.filter(
+        (option) => !addedValues.has(option.value),
+      );
     const options = [...configOptions, ...remainingPredefined];
 
     // Mirror `model_reasoning_effort` from config.toml as the default reasoning
@@ -583,11 +660,17 @@ export class CodexProviderModels implements IProviderModels {
     const channel = resolveChannelFromProfileFile(
       providerSettingsSourceService.resolveActiveSettingsFile('codex'),
     );
+    const fallbackDefault = CODEX_PREDEFINED_MODELS.DEFAULT;
+    const defaultModel = config.model
+      ?? (options.some((option) => option.value === fallbackDefault)
+        ? fallbackDefault
+        : options[0]?.value ?? fallbackDefault);
+    const groupedOptions = groupCodexCatalogSources(applySharedModelDescriptions(options));
     return {
-      OPTIONS: applySharedModelDescriptions(options).map((option) =>
+      OPTIONS: groupedOptions.map((option) =>
         channel ? { ...option, group: channel } : option,
       ),
-      DEFAULT: config.model ?? CODEX_PREDEFINED_MODELS.DEFAULT,
+      DEFAULT: defaultModel,
       ...(catalogNotice ? { notice: catalogNotice } : {}),
     };
   }

@@ -117,11 +117,6 @@ type RecentConversationRowProps = {
   draggingSessionId: string | null;
   /** True when this row is the highlighted drop target. Also the list's state; see the list's drag comment. */
   isDropHighlighted: boolean;
-  /**
-   * Project of the session being dragged, or null. A row only takes a drop from
-   * its own project, which is how the server's same-project rule reaches the UI.
-   */
-  draggingProjectId: string | null;
   onSessionDragStart: () => void;
   onSessionDragEnd: () => void;
   /** Highlights this row as the drop target, or null to clear the highlight. */
@@ -156,7 +151,6 @@ function RecentConversationRow({
   onToggleBatchSelection,
   draggingSessionId,
   isDropHighlighted,
-  draggingProjectId,
   onSessionDragStart,
   onSessionDragEnd,
   onSessionDragOver,
@@ -243,11 +237,15 @@ function RecentConversationRow({
   const clearParent = parentPicker && parentSessionId
     ? () => parentPicker.setSessionParent(conversation.sessionId, null)
     : undefined;
-  // The reference line jumps to the session this one is filed under. The row
-  // only knows the id, so the list above supplies the fallback project/provider
-  // it should hand the workspace when the parent is off the current page.
+  // The reference line jumps to the session this one is filed under. The
+  // parent carries its own project/provider because it may live in another
+  // project; older payloads without those fields fall back to this row's own.
   const openParentSession = parentSessionId
-    ? () => onOpenParentSession(parentSessionId, conversation.projectId, conversation.provider)
+    ? () => onOpenParentSession(
+        parentSessionId,
+        conversation.parentProjectId !== undefined ? conversation.parentProjectId : conversation.projectId,
+        conversation.parentProvider ?? conversation.provider,
+      )
     : undefined;
 
   // Desktop drag is the mouse shortcut for the same move the row menu offers,
@@ -255,14 +253,11 @@ function RecentConversationRow({
   // drag would fight the batch selection. The compact layout renders no <a> at
   // all, so touch never reaches these handlers.
   const canDragSession = canAssignParent && !isManaging;
-  // Only a top-level row of the dragged session's own project can adopt it: the
-  // tree is one level deep and the server refuses a cross-project filing. A
-  // project-less source is deliberately not a match — two sessions without a
-  // project would otherwise look like siblings, which the server refuses.
+  // This feed spans projects, so any top-level row other than the dragged one
+  // can adopt it; the server allows cross-project ownership links. The one-level
+  // rule still keeps a row that already has a parent from adopting children.
   const canAcceptSessionDrop = draggingSessionId !== null
-    && draggingSessionId !== conversation.sessionId
-    && draggingProjectId !== null
-    && draggingProjectId === conversation.projectId;
+    && draggingSessionId !== conversation.sessionId;
   const isSessionDropTarget = canAcceptSessionDrop && !parentSessionId;
   // Fading the source row is the only visual that says which row is in flight.
   const isDragging = draggingSessionId === conversation.sessionId;
@@ -575,9 +570,7 @@ export default function SidebarRecentConversations({
   // drop lands on the existing optimistic overlay and its error rollback.
   const setSessionParent = useSessionParentPicker()?.setSessionParent;
 
-  // The drag's source row as the whole list item rather than only its id: a
-  // drop target has to know whether the two sessions share a project before
-  // offering itself, since the server refuses a cross-project filing.
+  // The drag's source row as the whole list item so a drop can persist its id.
   const [draggingConversation, setDraggingConversation] = useState<RecentConversationListItem | null>(null);
   // The row under the pointer, highlighted as the drop target. Owned by the list
   // rather than by the row: pressing Escape cancels a drag without firing any
@@ -801,7 +794,7 @@ export default function SidebarRecentConversations({
 
   // Opens the session a row is filed under. When the parent is on the current
   // page its own row wins, so its real project/provider travel with the open;
-  // otherwise the workspace resolves the metadata from the server by id.
+  // otherwise the parent metadata the server resolved for the row is used.
   const openParentSession = useCallback(
     (parentSessionId: string, fallbackProjectId: string | null, fallbackProvider: string) => {
       const parent = conversations.find(
@@ -849,7 +842,6 @@ export default function SidebarRecentConversations({
         onToggleBatchSelection={toggleBatchSelection}
         draggingSessionId={draggingConversation?.sessionId ?? null}
         isDropHighlighted={dropTargetSessionId === conversation.sessionId}
-        draggingProjectId={draggingConversation?.projectId ?? null}
         onSessionDragStart={() => beginConversationDrag(conversation)}
         onSessionDragEnd={endConversationDrag}
         onSessionDragOver={setDropTargetSessionId}

@@ -166,8 +166,7 @@ export default function SidebarProjectSessions({
 
   // Which session of this project is being dragged. Deliberately local to the
   // list rather than global: a drag can then never be picked up by another
-  // project's rows, which is the same-project rule enforced structurally instead
-  // of by a check that could be forgotten.
+  // project's rows, keeping manual drag filing within one project structurally.
   const [draggingSessionId, setDraggingSessionId] = useState<string | null>(null);
   // The row under the pointer, highlighted as the drop target. Also the list's
   // state rather than the row's: a cancelled drag fires no dragleave, so a row

@@ -5,10 +5,10 @@ import express from 'express';
 
 import type { ProviderRunFunction } from '@/shared/types.js';
 
-import { normalizeProjectPath } from '../../shared/utils.js';
+import { getAssistantMessagesFromEvents, normalizeProjectPath } from '../../shared/utils.js';
 
 /** The providers an Agent API run can start: the ones with a runtime and a model catalog. */
-const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw', 'traecli', 'antigravity'];
+export const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode', 'dsh', 'workbuddy', 'pi', 'zcode', 'omp', 'openclaw', 'traecli', 'antigravity'];
 
 /**
  * Permission modes an Agent API caller may ask for, per provider. The first entry is what a request that names
@@ -654,39 +654,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
      * the streaming runtimes never produce either — both were always empty.)
      */
     getAssistantMessages() {
-      const replies = [];
-      let pending = null;
-      const finalizePending = () => {
-        if (pending && pending.text) {
-          // Keeps the first delta's id/timestamp/session/provider identity,
-          // like the delta batcher does for its flushed frames.
-          replies.push({ ...pending.base, kind: 'text', role: 'assistant', content: pending.text });
-        }
-        pending = null;
-      };
-      for (const msg of this.messages) {
-        if (!msg || typeof msg.kind !== 'string') {
-          // The route's own protocol events (`{ type: 'status', ... }`).
-          continue;
-        }
-        if (msg.kind === 'text' && msg.role === 'assistant') {
-          replies.push(msg);
-          continue;
-        }
-        if (msg.kind === 'stream_delta' && (msg.streamChannel ?? 'text') === 'text') {
-          if (!pending) {
-            pending = { base: msg, text: '' };
-          }
-          pending.text += msg.content || '';
-          continue;
-        }
-        if (msg.kind === 'stream_end') {
-          finalizePending();
-        }
-      }
-      // A run that ended without a `stream_end` still leaves its reply here.
-      finalizePending();
-      return replies;
+      return getAssistantMessagesFromEvents(this.messages);
     }
 
     /**

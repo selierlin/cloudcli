@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { readFileSync, rmSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,7 @@ import test, { afterEach, beforeEach } from 'node:test';
 
 import { codexRuntime, extractCodexTokenBudget } from '@/modules/providers/list/codex/codex-runtime.provider.js';
 import { CodexSessionsProvider } from '@/modules/providers/list/codex/codex-sessions.provider.js';
+import { AGENT_MCP_ORCHESTRATION_INSTRUCTIONS } from '@/shared/index.js';
 import type { NormalizedMessage, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/types.js';
 
 /**
@@ -56,10 +57,24 @@ let tempDir: string | null = null;
 async function createHarness(input: {
   sessionId?: string;
   providerSessionId?: string | null;
+  agentMcpConfigured?: boolean;
 } = {}): Promise<Harness> {
   tempDir = await mkdtemp(path.join(os.tmpdir(), 'codex-runtime-mock-'));
   const logPath = path.join(tempDir, 'requests.jsonl');
   process.env.CODEX_MOCK_LOG = logPath;
+
+  // Isolate from the operator's real `~/.codex/config.toml` and declare the
+  // managed Agent MCP entry unless the test is about its absence.
+  const codexHome = path.join(tempDir, 'codex-home');
+  await mkdir(codexHome, { recursive: true });
+  await writeFile(
+    path.join(codexHome, 'config.toml'),
+    input.agentMcpConfigured === false
+      ? ''
+      : '[mcp_servers.cloudcli-agent]\ncommand = "node"\nargs = []\n',
+    'utf8',
+  );
+  process.env.CODEX_HOME = codexHome;
 
   const messages: NormalizedMessage[] = [];
   const writer: ProviderRuntimeWriter = {
@@ -115,6 +130,12 @@ afterEach(async () => {
   delete process.env.CODEX_MOCK_MODE;
   delete process.env.CODEX_MOCK_SCRIPT;
   delete process.env.CODEX_MOCK_LOG;
+  delete process.env.CODEX_HOME;
+  delete process.env.CODEX_MOCK_FAIL_ONCE;
+  if (process.env.CODEX_MOCK_FAIL_ONCE_FILE) {
+    rmSync(process.env.CODEX_MOCK_FAIL_ONCE_FILE, { force: true });
+    delete process.env.CODEX_MOCK_FAIL_ONCE_FILE;
+  }
   if (tempDir) {
     await rm(tempDir, { recursive: true, force: true });
     tempDir = null;
@@ -285,6 +306,30 @@ test('a resumed thread excludes its history', async () => {
   assert.equal(byKind(harness.messages, 'session_created').length, 0);
 });
 
+test('a new thread carries the Agent MCP orchestration developer instructions', async () => {
+  const harness = await createHarness();
+  await run(harness);
+
+  const start = harness.requests().find((request) => request.method === 'thread/start');
+  assert.equal(start?.params.developerInstructions, AGENT_MCP_ORCHESTRATION_INSTRUCTIONS);
+});
+
+test('a new thread skips Agent MCP instructions when the managed entry is not configured', async () => {
+  const harness = await createHarness({ agentMcpConfigured: false });
+  await run(harness);
+
+  const start = harness.requests().find((request) => request.method === 'thread/start');
+  assert.equal(start?.params.developerInstructions, undefined);
+});
+
+test('a resumed thread does not resend developer instructions', async () => {
+  const harness = await createHarness({ providerSessionId: 'native-thread' });
+  await run(harness);
+
+  const resume = harness.requests().find((request) => request.method === 'thread/resume');
+  assert.equal(resume?.params.developerInstructions, undefined);
+});
+
 test('an image turn sends the protocol input shape', async () => {
   const harness = await createHarness();
   const imagePath = path.join(process.cwd(), 'public', 'favicon.png');
@@ -332,4 +377,36 @@ test('abort interrupts the turn and leaves the terminal complete to the abort ha
   assert.ok(harness.requests().some((request) => request.method === 'turn/interrupt'));
   assert.equal(byKind(harness.messages, 'complete').length, 0, 'the abort handler owns the terminal complete');
   assert.equal(await codexRuntime.abort('never-seen'), false);
+});
+
+test('a transient thread/start failure is replayed on a fresh app-server', async () => {
+  const failOnceFile = path.join(os.tmpdir(), `codex-fail-once-${process.pid}-${Date.now()}`);
+  process.env.CODEX_MOCK_FAIL_ONCE = JSON.stringify({
+    method: 'thread/start',
+    error: { code: -32001, message: 'Server overloaded; retry later.' },
+  });
+  process.env.CODEX_MOCK_FAIL_ONCE_FILE = failOnceFile;
+  const harness = await createHarness();
+  await run(harness);
+
+  assert.equal(harness.requests().filter((request) => request.method === 'thread/start').length, 2);
+  assert.equal(byKind(harness.messages, 'error').length, 0);
+  assert.equal(textOf(byKind(harness.messages, 'stream_delta')[0]), 'Hello, world');
+  assert.equal((byKind(harness.messages, 'complete')[0] as { exitCode?: number }).exitCode, 0);
+});
+
+test('a final thread/start failure is not replayed and surfaces as an error', async () => {
+  const failOnceFile = path.join(os.tmpdir(), `codex-fail-once-${process.pid}-${Date.now()}`);
+  process.env.CODEX_MOCK_FAIL_ONCE = JSON.stringify({
+    method: 'thread/start',
+    error: { code: -32600, message: 'invalid params' },
+  });
+  process.env.CODEX_MOCK_FAIL_ONCE_FILE = failOnceFile;
+  const harness = await createHarness();
+  await run(harness);
+
+  assert.equal(harness.requests().filter((request) => request.method === 'thread/start').length, 1);
+  assert.equal(byKind(harness.messages, 'error').length, 1);
+  assert.equal(textOf(byKind(harness.messages, 'error')[0]), 'invalid params');
+  assert.equal((byKind(harness.messages, 'complete')[0] as { exitCode?: number }).exitCode, 1);
 });

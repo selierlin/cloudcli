@@ -20,9 +20,9 @@ import type {
  * no indent tree: a filed session shows the same "derived from" line either way.
  *
  * Two things differ from the project list and are pinned here:
- * - The feed is cross-project, so a row only accepts a drop from a session of
- *   its own project. The server compares project paths and refuses the rest, and
- *   two null project ids are deliberately not a match.
+ * - The feed is cross-project and a drop may cross projects: the server accepts
+ *   cross-project ownership links, so any top-level row other than the dragged
+ *   one can adopt it.
  * - A drag can be cancelled (Escape) without any dragleave, so the highlight
  *   belongs to the list. Leaving the list or ending the drag must clear it.
  */
@@ -212,13 +212,13 @@ test('a row from another provider still accepts the drop', () => {
   fireEvent.dragStart(rowOf(container, 'y'), { dataTransfer: data });
   const target = rowOf(container, 'a');
   fireEvent.dragOver(target, { dataTransfer: data });
-  assert.match(String(target.className), /ring-2/, 'the same-project row is a target regardless of provider');
+  assert.match(String(target.className), /ring-2/, 'a top-level row is a target regardless of provider');
 
   fireEvent.drop(target, { dataTransfer: data });
   assert.deepEqual(setSessionParent.mock.calls, [['y', 'a']]);
 });
 
-test('a row from another project never accepts the drop', () => {
+test('a row from another project accepts the drop', () => {
   const setSessionParent = vi.fn();
   const { container } = renderList(setSessionParent);
   const data = dragData();
@@ -227,13 +227,13 @@ test('a row from another project never accepts the drop', () => {
 
   const foreignTarget = rowOf(container, 'a');
   fireEvent.dragOver(foreignTarget, { dataTransfer: data });
-  assert.doesNotMatch(String(foreignTarget.className), /ring-2/, 'cross-project filing is refused by the server');
+  assert.match(String(foreignTarget.className), /ring-2/, 'cross-project filing is allowed');
 
   fireEvent.drop(foreignTarget, { dataTransfer: data });
-  assert.equal(setSessionParent.mock.calls.length, 0);
+  assert.deepEqual(setSessionParent.mock.calls, [['x', 'a']]);
 });
 
-test('a cross-project row clears the highlight the earlier target held', () => {
+test('a cross-project row takes over the highlight from the earlier target', () => {
   const { container } = renderList();
   const data = dragData();
 
@@ -243,7 +243,7 @@ test('a cross-project row clears the highlight the earlier target held', () => {
 
   const foreign = rowOf(container, 'x');
   fireEvent.dragOver(foreign, { dataTransfer: data });
-  assert.doesNotMatch(String(foreign.className), /ring-2/, 'a row of another project never offers itself');
+  assert.match(String(foreign.className), /ring-2/, 'a row of another project offers itself');
   assert.doesNotMatch(
     String(rowOf(container, 'a').className),
     /ring-2/,

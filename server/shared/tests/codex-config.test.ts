@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { resolveCodexConfigOverrides, toCodexConfigArgs } from '@/shared/codex-config.js';
+import { codexConfigDefinesMcpServer, resolveCodexConfigOverrides, toCodexConfigArgs } from '@/shared/codex-config.js';
 
 async function withTempDirectory(runTest: (directory: string) => Promise<void>): Promise<void> {
   const directory = await mkdtemp(path.join(tmpdir(), 'codex-config-'));
@@ -136,6 +136,38 @@ test('resolveCodexConfigOverrides returns null for unusable profiles', async () 
     const unrelatedPath = path.join(directory, 'config-unrelated.toml');
     await writeFile(unrelatedPath, '[mcp_servers.node_repl]\ncommand = "node"\n', 'utf8');
     assert.equal(await resolveCodexConfigOverrides(unrelatedPath), null);
+  });
+});
+
+test('codexConfigDefinesMcpServer reads the entry from CODEX_HOME config.toml', async () => {
+  await withTempDirectory(async (directory) => {
+    const previousCodexHome = process.env.CODEX_HOME;
+    const codexHome = path.join(directory, 'codex-home');
+    process.env.CODEX_HOME = codexHome;
+
+    try {
+      // A missing config file defines nothing.
+      assert.equal(await codexConfigDefinesMcpServer('cloudcli-agent'), false);
+
+      await mkdir(codexHome, { recursive: true });
+      await writeFile(path.join(codexHome, 'config.toml'), [
+        '[mcp_servers.cloudcli-agent]',
+        'command = "node"',
+        'args = []',
+        '',
+        '[mcp_servers.other]',
+        'command = "node"',
+      ].join('\n'), 'utf8');
+
+      assert.equal(await codexConfigDefinesMcpServer('cloudcli-agent'), true);
+      assert.equal(await codexConfigDefinesMcpServer('missing-server'), false);
+    } finally {
+      if (previousCodexHome === undefined) {
+        delete process.env.CODEX_HOME;
+      } else {
+        process.env.CODEX_HOME = previousCodexHome;
+      }
+    }
   });
 });
 

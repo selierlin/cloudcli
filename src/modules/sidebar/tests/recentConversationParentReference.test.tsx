@@ -200,3 +200,26 @@ test('clicking the line falls back to the row identity when the parent is off th
 
   assert.deepEqual(onConversationSelect.mock.calls[0], ['project-9', 'off-page-parent', 'claude']);
 });
+
+test('clicking the line opens a cross-project parent with the parent metadata', () => {
+  const onConversationSelect = vi.fn();
+  const { container } = renderList(
+    [
+      conversation('child', {
+        projectId: 'project-child',
+        provider: 'claude' as LLMProvider,
+        parentSessionId: 'cross-parent',
+        parentTitle: 'Parent elsewhere',
+        parentProjectId: 'project-parent',
+        parentProvider: 'codex' as LLMProvider,
+      }),
+    ],
+    onConversationSelect,
+  );
+
+  const link = container.querySelector('[data-testid="conversation-parent-reference"] [role="button"]');
+  assert.ok(link);
+  fireEvent.click(link);
+
+  assert.deepEqual(onConversationSelect.mock.calls[0], ['project-parent', 'cross-parent', 'codex']);
+});

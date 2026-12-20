@@ -742,6 +742,63 @@ export function omitStreamedAssistantBlocks(
   });
 }
 
+/**
+ * Extracts assistant replies from a run's raw event frames using the same
+ * normalization rules as the Agent API response collector.
+ *
+ * Consumers: the Agent API's `ResponseCollector.getAssistantMessages` and the
+ * Agent MCP service's `agent_wait` result extraction. Streaming runtimes publish
+ * replies as `stream_delta` frames on the `text` channel terminated by one
+ * `stream_end`; runtimes that do not stream text send complete assistant `text`
+ * rows. The `thinking` channel is skipped. `stream_end` finalizes any pending
+ * reply regardless of channel (preserved from the Agent API contract), and a
+ * pending reply is flushed at the end even without a closing `stream_end`.
+ *
+ * The caller decides whether a truncated event buffer is trustworthy (e.g. via
+ * the chat run registry replay-gap check) before calling this extractor.
+ */
+export function getAssistantMessagesFromEvents(events: readonly unknown[]): NormalizedMessage[] {
+  const replies: NormalizedMessage[] = [];
+  let pending: { base: AnyRecord; text: string } | null = null;
+  const finalizePending = () => {
+    if (pending && pending.text) {
+      // Keeps the first delta's id/timestamp/session/provider identity,
+      // like the delta batcher does for its flushed frames.
+      replies.push({ ...pending.base, kind: 'text', role: 'assistant', content: pending.text } as NormalizedMessage);
+    }
+    pending = null;
+  };
+
+  for (const rawEvent of events) {
+    if (!rawEvent || typeof rawEvent !== 'object') {
+      continue;
+    }
+    const msg = rawEvent as AnyRecord;
+    if (typeof msg.kind !== 'string') {
+      // The Agent API route's own protocol events (`{ type: 'status', ... }`).
+      continue;
+    }
+    if (msg.kind === 'text' && msg.role === 'assistant') {
+      replies.push(msg as NormalizedMessage);
+      continue;
+    }
+    if (msg.kind === 'stream_delta' && (msg.streamChannel ?? 'text') === 'text') {
+      if (!pending) {
+        pending = { base: msg, text: '' };
+      }
+      pending.text += msg.content || '';
+      continue;
+    }
+    if (msg.kind === 'stream_end') {
+      finalizePending();
+    }
+  }
+
+  // A run that ended without a `stream_end` still leaves its reply here.
+  finalizePending();
+  return replies;
+}
+
 // ---------------------------
 //----------------- SUBAGENT TIMELINE UTILITIES ------------
 /**
