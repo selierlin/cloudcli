@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection } from '@/modules/database/connection.js';
+import { closeConnection, getConnection } from '@/modules/database/connection.js';
 import {
   registerEphemeralFork,
   resetEphemeralForkRegistryForTests,
@@ -13,6 +13,7 @@ import {
   sweepExpiredEphemeralForks,
 } from '@/modules/database/ephemeral-fork-registry.service.js';
 import { initializeDatabase } from '@/modules/database/init-db.js';
+import { sessionDraftsDb } from '@/modules/database/repositories/session-drafts.db.js';
 import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
 
 const PROJECT_PATH = '/workspace/demo-project';
@@ -156,6 +157,11 @@ test('completing a fork folds in the watcher duplicate and records the transcrip
     // The watcher indexed the transcript before the backfill.
     registerEphemeralFork(PROJECT_PATH, 'placeholder');
     sessionsDb.createSession('provider-fork-id', 'claude', PROJECT_PATH, 'Fork');
+    getConnection()
+      .prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)')
+      .run(7, 'reader', 'x');
+    sessionDraftsDb.saveDraft(7, 'provider-fork-id', { text: 'duplicate draft', queuedMessage: null });
+    sessionDraftsDb.saveDraft(7, 'placeholder', { text: 'placeholder draft', queuedMessage: null });
 
     sessionsDb.completeForkedSession({
       sessionId: 'placeholder',
@@ -164,6 +170,10 @@ test('completing a fork folds in the watcher duplicate and records the transcrip
     });
 
     assert.equal(sessionsDb.getSessionById('provider-fork-id'), null);
+    assert.deepEqual(
+      sessionDraftsDb.getDrafts(7).map((draft) => draft.scope),
+      ['placeholder'],
+    );
     const row = sessionsDb.getSessionById('placeholder');
     assert.equal(row?.provider_session_id, 'provider-fork-id');
     assert.equal(row?.jsonl_path, '/workspace/demo-project/.claude/provider-fork-id.jsonl');

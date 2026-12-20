@@ -242,4 +242,26 @@ export const projectsDb = {
             WHERE project_id = ?
         `).run(projectId);
     },
+
+    /**
+     * Deletes a project row only when it is still unused and unstarred,
+     * returning whether it was removed.
+     *
+     * Consumed by the orphan reclaim sweep, whose filesystem checks run
+     * asynchronously after it listed candidates: a session created or a star
+     * set in that window must keep its project. The guard and delete are one
+     * statement, so a concurrent session cannot be detached by the
+     * `ON DELETE SET NULL` foreign key between a check and the delete.
+     */
+    deleteUnusedProjectById(projectId: string, projectPath: string): boolean {
+        const result = getConnection()
+            .prepare(`
+                DELETE FROM projects
+                WHERE project_id = ?
+                  AND isStarred = 0
+                  AND NOT EXISTS (SELECT 1 FROM sessions WHERE project_path = ?)
+            `)
+            .run(projectId, projectPath);
+        return result.changes > 0;
+    },
 };

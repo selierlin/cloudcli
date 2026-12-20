@@ -397,11 +397,17 @@ test('merging a duplicate on provider-id assignment drops the duplicate watermar
       .prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)')
       .run(7, 'reader', 'x');
     sessionReadStateDb.saveReadState(7, 'provider-session', '2026-01-01T10:00:05.000Z');
+    sessionDraftsDb.saveDraft(7, 'provider-session', { text: 'duplicate draft', queuedMessage: null });
+    sessionDraftsDb.saveDraft(7, 'app-session', { text: 'app draft', queuedMessage: null });
 
     sessionsDb.assignProviderSessionId('app-session', 'provider-session');
 
     assert.equal(sessionsDb.getSessionById('app-session')?.provider_session_id, 'provider-session');
     assert.deepEqual(sessionReadStateDb.getReadState(7), []);
+    assert.deepEqual(
+      sessionDraftsDb.getDrafts(7).map((draft) => draft.scope),
+      ['app-session'],
+    );
   });
 });
 
@@ -415,6 +421,9 @@ test('repointing a session drops the discarded rows watermarks', async () => {
       .run(7, 'reader', 'x');
     sessionReadStateDb.saveReadState(7, 'new-provider-session', '2026-01-01T10:00:05.000Z');
     sessionReadStateDb.saveReadState(7, 'old-provider-session', '2026-01-01T10:00:05.000Z');
+    sessionDraftsDb.saveDraft(7, 'new-provider-session', { text: 'new draft', queuedMessage: null });
+    sessionDraftsDb.saveDraft(7, 'old-provider-session', { text: 'old draft', queuedMessage: null });
+    sessionDraftsDb.saveDraft(7, 'app-session', { text: 'current draft', queuedMessage: null });
 
     sessionsDb.repointSessionToProviderSession('app-session', {
       providerSessionId: 'new-provider-session',
@@ -423,6 +432,10 @@ test('repointing a session drops the discarded rows watermarks', async () => {
     });
 
     assert.deepEqual(sessionReadStateDb.getReadState(7), []);
+    assert.deepEqual(
+      sessionDraftsDb.getDrafts(7).map((draft) => draft.scope),
+      ['app-session'],
+    );
   });
 });
 
@@ -435,6 +448,7 @@ test('creating a forked session drops the watcher rows watermark', async () => {
       .prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)')
       .run(7, 'reader', 'x');
     sessionReadStateDb.saveReadState(7, 'fork-provider-session', '2026-01-01T10:00:05.000Z');
+    sessionDraftsDb.saveDraft(7, 'fork-provider-session', { text: 'watcher row draft', queuedMessage: null });
 
     sessionsDb.createForkedSession({
       sessionId: 'app-fork',
@@ -451,6 +465,7 @@ test('creating a forked session drops the watcher rows watermark', async () => {
     });
 
     assert.deepEqual(sessionReadStateDb.getReadState(7), []);
+    assert.deepEqual(sessionDraftsDb.getDrafts(7), []);
   });
 });
 

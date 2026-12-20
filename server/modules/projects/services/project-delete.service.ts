@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import { projectsDb, sessionDraftsDb, sessionsDb } from '@/modules/database/index.js';
-import { AppError } from '@/shared/utils.js';
+import { AppError, removeDirectoryBesideTranscript } from '@/shared/utils.js';
 
 function uniqueJsonlPathsFromSessions(
   sessions: Array<{ jsonl_path: string | null }>,
@@ -39,7 +39,11 @@ async function unlinkJsonlIfExists(filePath: string): Promise<void> {
 }
 
 /**
- * Loads all session rows for the project path and removes each distinct `jsonl_path` file on disk.
+ * Loads all session rows for the project path and removes each distinct
+ * `jsonl_path` file on disk along with the directory the provider keeps beside
+ * it (subagent transcripts and tool output). Dropping only the transcript
+ * would strand that folder forever once the rows are gone, since nothing in
+ * the app can reach it any more.
  */
 export async function deleteSessionJsonlFilesForProjectPath(projectPath: string): Promise<void> {
   const sessions = sessionsDb.getSessionsByProjectPathIncludingArchived(projectPath);
@@ -55,6 +59,7 @@ export async function deleteSessionJsonlFilesForProjectPath(projectPath: string)
 
   for (const filePath of paths) {
     await unlinkJsonlIfExists(filePath);
+    await removeDirectoryBesideTranscript(filePath);
   }
 
   for (const session of sessions) {
@@ -65,7 +70,7 @@ export async function deleteSessionJsonlFilesForProjectPath(projectPath: string)
 /**
  * - **Soft delete** (`force` false): set `isArchived` on the `projects` row (hide from the active list; DB only).
  * - **Force** (`force` true): for each session row for that `project_path`, delete the file at `jsonl_path`
- *   (when set), then remove session rows, the project's unsent composer draft, and the `projects` row.
+ *   (and the sibling `<id>/` directory when set), then remove session rows, the project's unsent composer draft, and the `projects` row.
  */
 export async function deleteOrArchiveProject(projectId: string, force: boolean): Promise<void> {
   const row = projectsDb.getProjectById(projectId);

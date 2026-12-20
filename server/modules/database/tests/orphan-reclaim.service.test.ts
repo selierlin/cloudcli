@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -122,6 +122,66 @@ test('reclaim drops a project row whose directory was deleted', async () => {
     assert.equal(reclaimed.projects, 1);
     assert.equal(projectsDb.getProjectById(gone.project.project_id), null);
     assert.notEqual(projectsDb.getProjectById(kept.project.project_id), null);
+  });
+});
+
+test('reclaim drops a reclaimed project draft in the same pass as its project row', async () => {
+  await withIsolatedDatabase(async (workspaceRoot) => {
+    createReader();
+    const gone = projectsDb.createProjectPath(path.join(workspaceRoot, 'gone-project'));
+    assert.ok(gone.project);
+    sessionDraftsDb.saveDraft(7, `project:${gone.project.project_id}`, {
+      text: 'draft in a deleted project',
+      queuedMessage: null,
+    });
+
+    const reclaimed = await reclaimOrphanedRows();
+
+    assert.equal(reclaimed.projects, 1);
+    assert.equal(reclaimed.drafts, 1);
+    assert.deepEqual(sessionDraftsDb.getDrafts(7), []);
+  });
+});
+
+test('reclaim keeps a project whose path is a symlink whose target is missing', async (t) => {
+  await withIsolatedDatabase(async (workspaceRoot) => {
+    const linkPath = path.join(workspaceRoot, 'symlinked-project');
+    try {
+      await symlink(path.join(workspaceRoot, 'unmounted-target'), linkPath);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EPERM' || code === 'EACCES' || code === 'ENOSYS') {
+        t.skip('symbolic links are not available in this environment');
+        return;
+      }
+      throw error;
+    }
+
+    const linked = projectsDb.createProjectPath(linkPath);
+    assert.ok(linked.project);
+
+    const reclaimed = await reclaimOrphanedRows();
+
+    // The link itself still exists; its target being unreachable is what an
+    // unmounted volume looks like, not a deleted project.
+    assert.equal(reclaimed.projects, 0);
+    assert.notEqual(projectsDb.getProjectById(linked.project.project_id), null);
+  });
+});
+
+test('deleteUnusedProjectById keeps a project that gained a session after listing', async () => {
+  await withIsolatedDatabase(async (workspaceRoot) => {
+    const projectPath = path.join(workspaceRoot, 'new-session-project');
+    const created = projectsDb.createProjectPath(projectPath);
+    assert.ok(created.project);
+
+    sessionsDb.createSession('late-session', 'claude', projectPath, 'Late');
+
+    assert.equal(
+      projectsDb.deleteUnusedProjectById(created.project.project_id, projectPath),
+      false,
+    );
+    assert.notEqual(projectsDb.getProjectById(created.project.project_id), null);
   });
 });
 

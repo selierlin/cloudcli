@@ -584,6 +584,7 @@ export const sessionsDb = {
       if (duplicate) {
         repointChildrenToSurvivor(db, 'session_id = ?', input.sessionId, duplicate.session_id);
         reclaimReadStateFor(db, 'session_id = ?', duplicate.session_id);
+        reclaimDraftsFor(db, 'session_id = ?', duplicate.session_id);
         db.prepare('DELETE FROM sessions WHERE session_id = ?').run(duplicate.session_id);
       }
 
@@ -638,6 +639,7 @@ export const sessionsDb = {
         input.sessionId,
       );
       reclaimReadStateFor(db, 'session_id = ? AND session_id <> ?', input.providerSessionId, input.sessionId);
+      reclaimDraftsFor(db, 'session_id = ? AND session_id <> ?', input.providerSessionId, input.sessionId);
       db.prepare('DELETE FROM sessions WHERE session_id = ? AND session_id <> ?')
         .run(input.providerSessionId, input.sessionId);
       db.prepare(
@@ -735,6 +737,7 @@ export const sessionsDb = {
         // under it follow onto the surviving row.
         repointChildrenToSurvivor(db, 'session_id = ?', sessionId, duplicate.session_id);
         reclaimReadStateFor(db, 'session_id = ?', duplicate.session_id);
+        reclaimDraftsFor(db, 'session_id = ?', duplicate.session_id);
         db.prepare('DELETE FROM sessions WHERE session_id = ?').run(duplicate.session_id);
         db.prepare(
           `UPDATE sessions SET
@@ -834,6 +837,13 @@ export const sessionsDb = {
         input.providerSessionId,
         sessionId,
       );
+      reclaimDraftsFor(
+        db,
+        '(session_id = ? OR provider_session_id = ?) AND session_id <> ?',
+        input.providerSessionId,
+        input.providerSessionId,
+        sessionId,
+      );
       db.prepare(
         `DELETE FROM sessions
          WHERE (session_id = ? OR provider_session_id = ?)
@@ -849,6 +859,13 @@ export const sessionsDb = {
           sessionId,
         );
         reclaimReadStateFor(
+          db,
+          '(session_id = ? OR provider_session_id = ?) AND session_id <> ?',
+          input.supersededProviderSessionId,
+          input.supersededProviderSessionId,
+          sessionId,
+        );
+        reclaimDraftsFor(
           db,
           '(session_id = ? OR provider_session_id = ?) AND session_id <> ?',
           input.supersededProviderSessionId,

@@ -44,12 +44,24 @@ type OrphanReclaimResult = {
   projects: number;
 };
 
-async function pathExists(target: string): Promise<boolean> {
+type PathState = 'exists' | 'missing' | 'unknown';
+
+/**
+ * Classifies a path without conflating "deleted" with "could not be read".
+ *
+ * The project path itself is inspected with `lstat` so a symlink still counts
+ * as present even when its target volume is unmounted; the parent is checked
+ * with `stat` so a dangling parent symlink does not pass as a live directory.
+ * Any error other than an explicit missing entry leaves the row for a later
+ * pass instead of treating a permission or I/O failure as a deletion.
+ */
+async function readPathState(target: string, followSymlinks: boolean): Promise<PathState> {
   try {
-    await fs.access(target);
-    return true;
-  } catch {
-    return false;
+    await (followSymlinks ? fs.stat(target) : fs.lstat(target));
+    return 'exists';
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'unknown';
   }
 }
 
@@ -59,22 +71,25 @@ async function pathExists(target: string): Promise<boolean> {
  * The parent-directory check is the whole safety story: it separates "the user
  * deleted this folder" from "this volume is not mounted right now". A project
  * whose path is merely unreachable keeps its row, its name, and its star.
+ * The delete statement re-checks the row is still unused, closing the window
+ * opened by the filesystem checks for a session created or a star set meanwhile.
  */
 async function reclaimDeletedProjectDirectories(): Promise<number> {
   let reclaimed = 0;
 
   for (const project of projectsDb.listProjectsWithoutSessions()) {
-    if (await pathExists(project.project_path)) {
+    if (await readPathState(project.project_path, false) !== 'missing') {
       continue;
     }
 
     const parent = path.dirname(project.project_path);
-    if (parent === project.project_path || !(await pathExists(parent))) {
+    if (parent === project.project_path || await readPathState(parent, true) !== 'exists') {
       continue;
     }
 
-    projectsDb.deleteProjectById(project.project_id);
-    reclaimed += 1;
+    if (projectsDb.deleteUnusedProjectById(project.project_id, project.project_path)) {
+      reclaimed += 1;
+    }
   }
 
   return reclaimed;
@@ -86,12 +101,12 @@ async function reclaimDeletedProjectDirectories(): Promise<number> {
  * Exported so a test can drive a pass without waiting on the timer.
  */
 export async function reclaimOrphanedRows(): Promise<OrphanReclaimResult> {
-  // Order matters: the project pass reads "has no sessions", so session rows
-  // must already be settled. Nothing here deletes sessions, so the order
-  // between the three row passes is otherwise free.
+  // The project pass runs first so a `project:<id>` draft it orphans by
+  // dropping a project row is swept by the draft prune in the same pass. It
+  // reads "has no sessions", which none of the passes here change.
+  const projects = await reclaimDeletedProjectDirectories();
   const readState = sessionReadStateDb.pruneOrphanedSessions();
   const drafts = sessionDraftsDb.pruneOrphanedDrafts();
-  const projects = await reclaimDeletedProjectDirectories();
 
   return { readState, drafts, projects };
 }
