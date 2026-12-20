@@ -64,6 +64,15 @@ type LiveCommand = {
   backgrounded: boolean;
 };
 
+/** `processId` is a string on some builds and a number on others. */
+const readProcessId = (value: unknown): string | null => {
+  const text = readOptionalString(value);
+  if (text) {
+    return text;
+  }
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? String(value) : null;
+};
+
 const readTurnIdFrom = (params: Record<string, unknown>): string | null => {
   const direct = readOptionalString(params.turnId);
   if (direct) {
@@ -410,9 +419,9 @@ export class CodexBackgroundWorkTracker {
         key,
         threadId,
         itemId,
-        turnId: readOptionalString(params.turnId),
+        turnId: readOptionalString(params.turnId) ?? null,
         task,
-        processId: readOptionalString(item.processId),
+        processId: readProcessId(item.processId),
         backgrounded: false,
       });
       while (this.commands.size > MAX_LIVE_COMMANDS) {
