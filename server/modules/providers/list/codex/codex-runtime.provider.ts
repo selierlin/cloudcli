@@ -31,6 +31,7 @@ import { codexConfigDefinesMcpServer, resolveCodexConfigOverrides } from '@/shar
 import { createToolApprovalRegistry, MCP_ELICITATION_TOOL_NAME, toElicitationAnswer } from '@/shared/tool-approval.js';
 import {
   createNotificationEvent,
+  notifyBackgroundWorkCompleted,
   notifyRunFailed,
   notifyRunStopped,
   notifyUserIfEnabled,
@@ -38,6 +39,7 @@ import {
 import { reportUnknownProviderEvent } from '@/modules/providers/services/unknown-provider-events.service.js';
 import type {
   AnyRecord,
+  BackgroundTaskSummary,
   NormalizedMessage,
   ProviderRuntimeContext,
   ProviderRuntimeWriter,
@@ -51,8 +53,19 @@ import {
   codexAppServer,
   isCodexNotificationForActiveTurn,
   isRetryableCodexStartupError,
-  startCodexAppServerConnection,
 } from '@/modules/providers/list/codex/codex-app-server.client.js';
+import type { CodexAppServerLease } from '@/modules/providers/list/codex/codex-app-server.pool.js';
+import { codexAppServerPool } from '@/modules/providers/list/codex/codex-app-server.pool.js';
+import type { CodexBackgroundWorkChange } from '@/modules/providers/list/codex/codex-background-work.js';
+import { CodexBackgroundWorkTracker } from '@/modules/providers/list/codex/codex-background-work.js';
+import {
+  codexCapabilityCache,
+  isCodexUnsupportedMethodError,
+} from '@/modules/providers/list/codex/codex-capability-cache.js';
+import {
+  clearCodexActiveRun,
+  recordCodexActiveRun,
+} from '@/modules/providers/list/codex/codex-active-runs.js';
 
 type ActiveCodexSession = {
   connection: CodexAppServerConnection;
@@ -62,8 +75,16 @@ type ActiveCodexSession = {
   threadId: string | null;
   /** Id of the turn this connection is driving, known once `turn/start` answers. */
   turnId: string | null;
-  /** Releases the run loop; called by abort and by an unexpected process end. */
+  /** Background agents/commands this connection still owns. */
+  tracker: CodexBackgroundWorkTracker;
+  /** Releases the primary run loop; called by abort, supersede and process exit. */
   finish: () => void;
+  /** Ends a background-work hold once its tasks settle, abort, or supersede. */
+  releaseHold: () => void;
+  /** Publishes task_status changes on the held run's writer. */
+  publishTaskChanges: (changes: CodexBackgroundWorkChange[]) => void;
+  /** Set when a newer turn for the same session took the connection over. */
+  superseded?: boolean;
 };
 
 const activeCodexSessions = new Map<string, ActiveCodexSession>();
@@ -103,6 +124,20 @@ const IGNORED_CODEX_NOTIFICATIONS = new Set([
 const CODEX_STARTUP_MAX_ATTEMPTS = 3;
 /** Delay before replay attempt N (300ms, 600ms) to let a workspace change finish. */
 const CODEX_STARTUP_RETRY_DELAY_MS = 300;
+
+/**
+ * Backstop for background work kept alive after its turn reported complete.
+ * Normal work releases the connection as soon as its last task settles; this
+ * catches work that never reports so an abandoned session cannot pin a child
+ * forever (same 30-minute silence ceiling Claude uses).
+ */
+const BACKGROUND_HOLD_CEILING_MS = 30 * 60_000;
+
+/** How long a stop waits for the stopped task to leave the tracker. */
+const BACKGROUND_TASK_STOP_CONFIRM_MS = 5_000;
+
+/** Bound on optional background-terminal RPCs (same ceiling Orca uses). */
+const BACKGROUND_TERMINAL_RPC_TIMEOUT_MS = 10_000;
 
 /**
  * Outstanding permission questions for Codex runs, answered by the chat
@@ -183,6 +218,15 @@ export function extractCodexTokenBudget(threadUsage: AnyRecord | null | undefine
  *
  * Consumed by `queryCodex` only.
  */
+export type CodexStreamedTextState = {
+  /** Retained prefix (the whole text unless truncated). */
+  text: string;
+  /** Total characters published through deltas so far. */
+  length: number;
+  /** True once the retained prefix was capped; `length` still counts everything. */
+  truncated: boolean;
+};
+
 export type CodexNotificationMapper = {
   /**
    * Maps one notification to zero or more events in the shape
@@ -196,6 +240,12 @@ export type CodexNotificationMapper = {
    * the transformed final row to avoid sending the reply twice (§5.5 方案二).
    */
   streamedText(itemId: string): string | undefined;
+  /**
+   * Bounded streamed-text state for the final-frame dedup decision: lets the
+   * runtime append a missing suffix and distinguish a capped prefix from a
+   * full streamed reply.
+   */
+  streamedState(itemId: string): CodexStreamedTextState | undefined;
 };
 
 /** `codex app-server` spells in-flight item status `inProgress`; the normalizer reads `in_progress`. */
@@ -300,19 +350,65 @@ function mapCodexThreadItem(item: AnyRecord, commandOutputSoFar: string): AnyRec
 }
 
 /**
+ * Bounds on per-run mapper state: a very long turn with hundreds of items or a
+ * huge streamed answer must not grow this process's memory without limit
+ * (mirrors Orca's bounded item-stream state). The oldest entries are dropped;
+ * a dropped state only degrades final-row dedup, never the live deltas.
+ */
+const MAX_MAPPER_ITEM_STATES = 256;
+const MAX_STREAMED_TEXT_CHARS = 64 * 1024;
+const MAX_COMMAND_OUTPUT_CHARS = 64 * 1024;
+
+/** Inserts/replaces an entry and evicts the oldest ones beyond `max`. */
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    map.delete(oldest);
+  }
+}
+
+/** Keeps the tail of command output, which is what an in-flight row is read for. */
+function appendBoundedOutput(previous: string, delta: string): string {
+  const next = previous + delta;
+  return next.length > MAX_COMMAND_OUTPUT_CHARS
+    ? next.slice(next.length - MAX_COMMAND_OUTPUT_CHARS)
+    : next;
+}
+
+/**
  * Builds a mapper for one run. See `CodexNotificationMapper`.
  */
 export function createCodexNotificationMapper(): CodexNotificationMapper {
-  // Snapshot of each item seen through `item/started`, so an update that names
-  // only an item id can still be rendered as a complete row.
+  // Snapshot of the items the mid-flight branches below read: command
+  // execution and MCP progress. Other item snapshots are never consulted
+  // after `item/started`, so keeping them would only retain their payloads.
   const openItems = new Map<string, AnyRecord>();
   // Command output assembled from `item/commandExecution/outputDelta`.
   const commandOutput = new Map<string, string>();
-  // Reply text already published for an item, per §5.5 方案二.
-  const streamed = new Map<string, string>();
+  // Reply text already published for an item, per §5.5 方案二. The text is a
+  // capped prefix; `length` counts every character sent so the final row can
+  // still be diffed against what the client actually received.
+  const streamed = new Map<string, CodexStreamedTextState>();
   // Last summary block index seen per reasoning item, so a new block starts a
   // new paragraph rather than running into the previous one.
   const reasoningBlockIndex = new Map<string, number>();
+
+  const appendStreamed = (itemId: string, piece: string): void => {
+    const previous = streamed.get(itemId) ?? { text: '', length: 0, truncated: false };
+    const room = MAX_STREAMED_TEXT_CHARS - previous.text.length;
+    const text = room > 0 ? previous.text + piece.slice(0, room) : previous.text;
+    const length = previous.length + piece.length;
+    setBoundedMap(streamed, itemId, {
+      text,
+      length,
+      truncated: previous.truncated || text.length < length,
+    }, MAX_MAPPER_ITEM_STATES);
+  };
 
   const resetTurn = () => {
     openItems.clear();
@@ -323,6 +419,10 @@ export function createCodexNotificationMapper(): CodexNotificationMapper {
 
   return {
     streamedText(itemId) {
+      return streamed.get(itemId)?.text;
+    },
+
+    streamedState(itemId) {
       return streamed.get(itemId);
     },
 
@@ -334,15 +434,16 @@ export function createCodexNotificationMapper(): CodexNotificationMapper {
           if (!item || !itemId) {
             return [];
           }
-          openItems.set(itemId, item);
           // Only the two types that report progress over their own channel get a
           // row now; every other item carries no content yet, so it is rendered
           // once, on completion.
           if (item.type === 'commandExecution') {
-            commandOutput.set(itemId, '');
+            setBoundedMap(openItems, itemId, item, MAX_MAPPER_ITEM_STATES);
+            setBoundedMap(commandOutput, itemId, '', MAX_MAPPER_ITEM_STATES);
             return mapCodexThreadItem(item, '');
           }
           if (item.type === 'mcpToolCall') {
+            setBoundedMap(openItems, itemId, item, MAX_MAPPER_ITEM_STATES);
             return mapCodexThreadItem(item, '');
           }
           return [];
@@ -374,7 +475,7 @@ export function createCodexNotificationMapper(): CodexNotificationMapper {
           if (!itemId || !delta) {
             return [];
           }
-          streamed.set(itemId, (streamed.get(itemId) ?? '') + delta);
+          appendStreamed(itemId, delta);
           return [{ type: 'stream_delta', streamChannel: 'text', content: delta, sourceItemId: itemId }];
         }
 
@@ -386,7 +487,7 @@ export function createCodexNotificationMapper(): CodexNotificationMapper {
       }
       const blockIndex = typeof params.summaryIndex === 'number' ? params.summaryIndex : 0;
       const previousIndex = reasoningBlockIndex.get(itemId);
-      reasoningBlockIndex.set(itemId, blockIndex);
+      setBoundedMap(reasoningBlockIndex, itemId, blockIndex, MAX_MAPPER_ITEM_STATES);
       // The completed row joins the summary blocks with newlines, so a block
       // change has to show up in the streamed text too.
       const separator = previousIndex !== undefined && previousIndex !== blockIndex ? '\n' : '';
@@ -394,7 +495,7 @@ export function createCodexNotificationMapper(): CodexNotificationMapper {
       // Recorded like the agent-message deltas: the completed reasoning row
       // carries the same summary text, and sending both would render the
       // thinking trace twice.
-      streamed.set(itemId, (streamed.get(itemId) ?? '') + piece);
+      appendStreamed(itemId, piece);
       return [{ type: 'stream_delta', streamChannel: 'thinking', content: piece, sourceItemId: itemId }];
     }
 
@@ -410,8 +511,8 @@ export function createCodexNotificationMapper(): CodexNotificationMapper {
           if (!itemId || !open || !delta) {
             return [];
           }
-          const accumulated = (commandOutput.get(itemId) ?? '') + delta;
-          commandOutput.set(itemId, accumulated);
+          const accumulated = appendBoundedOutput(commandOutput.get(itemId) ?? '', delta);
+          setBoundedMap(commandOutput, itemId, accumulated, MAX_MAPPER_ITEM_STATES);
           return mapCodexThreadItem({ ...open, status: 'inProgress' }, accumulated);
         }
 
@@ -623,33 +724,79 @@ function toAppServerInput(prompt: string, images: unknown, cwd: string): AnyReco
   ));
 }
 
+type CodexFinalRowDecision =
+  | { action: 'send' }
+  | { action: 'suppress'; suffix?: string; channel?: 'text' | 'thinking' };
+
 /**
- * Whether a completed item's row is a copy of prose that already streamed.
+ * Decides how to combine a completed assistant/reasoning row with text that
+ * already streamed through deltas.
  *
- * The protocol publishes an assistant message and a reasoning trace twice: once
- * as deltas and once, whole, when the item completes. Only one of them may
- * become a row, or the reply renders twice. The comparison is verbatim because
- * the live path applies no transform to either side — it is the same text.
+ * The protocol publishes an assistant message and a reasoning trace twice:
+ * once as deltas and once, whole, when the item completes. Only one copy may
+ * become a row, or the reply renders twice. Beyond exact equality:
+ * - a final text that extends the streamed text (a trailing suffix the deltas
+ *   missed, or the model's final punctuation/citation) publishes only the
+ *   missing suffix as one more delta and suppresses the final row;
+ * - a capped local prefix uses the recorded total streamed length to compute
+ *   the missing suffix without keeping the whole text in memory;
+ * - a final text that is itself a prefix of the streamed text is suppressed
+ *   (the client already shows the fuller text);
+ * - a genuinely divergent final text falls back to sending the final row, the
+ *   only copy of content the stream did not deliver.
  */
-function isAlreadyStreamedFinalRow(event: AnyRecord, mapper: CodexNotificationMapper): boolean {
+function decideCodexFinalStreamedRow(
+  event: AnyRecord,
+  mapper: CodexNotificationMapper,
+): CodexFinalRowDecision {
   if (event.type !== 'item') {
-    return false;
+    return { action: 'send' };
   }
   const itemType = readOptionalString(event.itemType);
   if (itemType !== 'agent_message' && itemType !== 'reasoning') {
-    return false;
+    return { action: 'send' };
   }
   const itemId = readOptionalString(event.itemId);
   if (!itemId) {
-    return false;
+    return { action: 'send' };
   }
-  const streamed = mapper.streamedText(itemId);
-  if (streamed === undefined) {
-    return false;
+  const state = mapper.streamedState(itemId);
+  if (state === undefined) {
+    return { action: 'send' };
   }
   const message = readObjectRecord(event.message);
   const content = typeof message?.content === 'string' ? message.content : '';
-  return streamed === content;
+  const channel = itemType === 'reasoning' ? 'thinking' : 'text';
+
+  if (!state.truncated) {
+    if (state.text === content) {
+      return { action: 'suppress' };
+    }
+    if (content.startsWith(state.text)) {
+      const suffix = content.slice(state.text.length);
+      return suffix
+        ? { action: 'suppress', suffix, channel }
+        : { action: 'suppress' };
+    }
+    if (state.text.startsWith(content)) {
+      return { action: 'suppress' };
+    }
+    return { action: 'send' };
+  }
+
+  // The retained prefix is capped, but the total streamed length is exact.
+  // The client therefore already has `state.length` characters; anything the
+  // final row has beyond that is the missing suffix.
+  if (content.startsWith(state.text)) {
+    if (content.length > state.length) {
+      const suffix = content.slice(state.length);
+      return suffix
+        ? { action: 'suppress', suffix, channel }
+        : { action: 'suppress' };
+    }
+    return { action: 'suppress' };
+  }
+  return { action: 'send' };
 }
 
 /**
@@ -727,6 +874,13 @@ async function queryCodex(
   const mapper = createCodexNotificationMapper();
 
   let connection: CodexAppServerConnection | null = null;
+  let lease: CodexAppServerLease | null = null;
+  let tracker: CodexBackgroundWorkTracker | null = null;
+  let ownEntry: ActiveCodexSession | null = null;
+  let heldForBackgroundWork = false;
+  let holdTimer: NodeJS.Timeout | null = null;
+  let activeRunSessionId: string | null = null;
+  let keepConnectionAlive = false;
   // Provider-native thread id: starts as the resume id, or comes back with the
   // `thread/start` response for a brand-new session.
   let threadId: string | null = providerSessionId;
@@ -787,6 +941,43 @@ async function queryCodex(
   const runSettled = new Promise<void>((resolve) => {
     releaseRun = resolve;
   });
+
+  // A held run waits until its background tasks settle, abort/supersede, or
+  // the silence ceiling fires.
+  let releaseHold: () => void = () => {};
+  const holdSettled = new Promise<void>((resolve) => {
+    releaseHold = resolve;
+  });
+  const finishHold = () => {
+    if (holdTimer) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+    releaseHold();
+  };
+
+  const publishTaskChanges = (changes: CodexBackgroundWorkChange[]): void => {
+    if (changes.length === 0) {
+      return;
+    }
+    for (const change of changes) {
+      send(createNormalizedMessage({
+        kind: 'task_status',
+        provider: 'codex',
+        sessionId: threadId || sessionId || null,
+        event: change.event,
+        status: change.status,
+        taskId: change.task.taskId,
+        toolUseId: change.task.toolUseId,
+        taskType: change.task.taskType,
+        description: change.task.description,
+        ...(change.task.workflowName ? { workflowName: change.task.workflowName } : {}),
+      }));
+    }
+    if (heldForBackgroundWork && tracker && !tracker.hasOutstanding()) {
+      finishHold();
+    }
+  };
 
   // Session-map key: the app session id when the caller supplied one, else the
   // provider-native thread id once known (legacy/direct API callers).
@@ -905,6 +1096,14 @@ async function queryCodex(
 
   const handleNotification = (method: string, rawParams: unknown): void => {
     const params = readObjectRecord(rawParams) ?? {};
+    // Background subagents and commands report on child threads/turns too, so
+    // the tracker observes before the active-turn filter drops those frames.
+    if (tracker) {
+      const changes = tracker.observe(method, params);
+      if (changes.length > 0) {
+        publishTaskChanges(changes);
+      }
+    }
     // One connection drives one thread and one turn, but the protocol can still
     // deliver frames that are not that turn's: `thread/started` on the
     // new-session path, and past turns if a resume ever leaked its history.
@@ -932,9 +1131,21 @@ async function queryCodex(
         latestTokenUsage = readObjectRecord(event.usage) ?? latestTokenUsage;
         continue;
       }
-      // An assistant message or reasoning trace that already streamed its whole
-      // content is closed by `stream_end` alone.
-      if (isAlreadyStreamedFinalRow(event, mapper)) {
+      // An assistant message or reasoning trace that already streamed is
+      // closed by `stream_end` alone; a final text longer than the stream gets
+      // only its missing suffix as one last delta.
+      const finalDecision = decideCodexFinalStreamedRow(event, mapper);
+      if (finalDecision.action === 'suppress') {
+        if (finalDecision.suffix) {
+          send(createNormalizedMessage({
+            kind: 'stream_delta',
+            streamChannel: finalDecision.channel ?? 'text',
+            content: finalDecision.suffix,
+            sourceItemId: readOptionalString(event.itemId),
+            sessionId: threadId || sessionId || null,
+            provider: 'codex',
+          }));
+        }
         continue;
       }
       for (const message of context.normalizeMessage(event, threadId || sessionId || null)) {
@@ -956,6 +1167,28 @@ async function queryCodex(
     }
   };
 
+  // A new turn on the same session supersedes whatever the last connection
+  // left running (typically background work held after its turn completed):
+  // the composer's "Send now stops the background work" contract. Stop it
+  // before acquiring, so the new run cannot race the old writer.
+  const initialKey = sessionIdText || providerSessionId || null;
+  const previous = initialKey ? activeCodexSessions.get(initialKey) : undefined;
+  if (previous) {
+    previous.superseded = true;
+    previous.status = 'completed';
+    const stoppedChanges = previous.tracker.settleAll('stopped');
+    if (stoppedChanges.length > 0) {
+      previous.publishTaskChanges(stoppedChanges);
+    }
+    previous.finish();
+    previous.releaseHold();
+    codexApprovals.cancelSession(initialKey!, 'run-ended');
+    await previous.connection.stop().catch(() => undefined);
+    if (activeCodexSessions.get(initialKey!) === previous) {
+      activeCodexSessions.delete(initialKey!);
+    }
+  }
+
   try {
     const threadParams: AnyRecord = {
       cwd: workingDirectory,
@@ -971,9 +1204,14 @@ async function queryCodex(
     const openThread = async () => {
       let lastError: unknown;
       for (let attempt = 1; attempt <= CODEX_STARTUP_MAX_ATTEMPTS; attempt += 1) {
-        let candidate: CodexAppServerConnection | null = null;
+        let candidateLease: CodexAppServerLease | null = null;
         try {
-          candidate = await startCodexAppServerConnection(configOverrides, agentMcpRuntimeConfig);
+          candidateLease = await codexAppServerPool.acquire({
+            sessionId: initialKey,
+            configOverrides,
+            runtimeConfigOverrides: agentMcpRuntimeConfig,
+          });
+          const candidate = candidateLease.connection;
           if (providerSessionId) {
             // `excludeTurns`: a resume response otherwise carries the thread's whole
             // history back, which would be re-rendered as if it had just happened.
@@ -985,6 +1223,7 @@ async function queryCodex(
               ...threadParams,
             });
             return {
+              lease: candidateLease,
               connection: candidate,
               threadId: readNestedId(resumed, 'thread') ?? providerSessionId,
               runModel: readNestedThreadModel(resumed),
@@ -998,13 +1237,14 @@ async function queryCodex(
             ...(agentMcpServerPresent ? { developerInstructions: AGENT_MCP_ORCHESTRATION_INSTRUCTIONS } : {}),
           });
           return {
+            lease: candidateLease,
             connection: candidate,
             threadId: readNestedId(started, 'thread'),
             runModel: readNestedThreadModel(started),
           };
         } catch (error) {
           lastError = error;
-          await candidate?.stop().catch(() => undefined);
+          await candidateLease?.release({ keepAlive: false }).catch(() => undefined);
           if (attempt >= CODEX_STARTUP_MAX_ATTEMPTS || !isRetryableCodexStartupError(error)) {
             throw error;
           }
@@ -1015,24 +1255,32 @@ async function queryCodex(
     };
 
     const opened = await openThread();
+    lease = opened.lease;
     connection = opened.connection;
     threadId = opened.threadId;
     runModel = opened.runModel;
+    tracker = new CodexBackgroundWorkTracker(threadId || providerSessionId || '');
 
     if (threadId && typeof ws.setSessionId === 'function') {
       ws.setSessionId(threadId);
     }
 
     const key = sessionKey();
+    const entry: ActiveCodexSession = {
+      connection,
+      status: 'running',
+      startedAt: new Date().toISOString(),
+      threadId,
+      turnId: null,
+      tracker,
+      superseded: false,
+      finish: () => releaseRun(),
+      releaseHold: () => finishHold(),
+      publishTaskChanges,
+    };
+    ownEntry = entry;
     if (key) {
-      activeCodexSessions.set(key, {
-        connection,
-        status: 'running',
-        startedAt: new Date().toISOString(),
-        threadId,
-        turnId: null,
-        finish: () => releaseRun(),
-      });
+      activeCodexSessions.set(key, entry);
     }
 
     if (!providerSessionId && threadId && !sessionCreatedSent) {
@@ -1075,11 +1323,17 @@ async function queryCodex(
       exitReason = reason;
       // The child that held the MCP request is gone; a form still on screen can
       // never be answered now.
-      const key = sessionKey();
       if (key) {
         codexApprovals.cancelSession(key, 'run-ended');
       }
+      if (tracker) {
+        const changes = tracker.settleAll('stopped');
+        if (changes.length > 0) {
+          publishTaskChanges(changes);
+        }
+      }
       releaseRun();
+      finishHold();
     });
 
     // Turns with image attachments send structured input items so Codex reads
@@ -1097,9 +1351,18 @@ async function queryCodex(
       ...(resolvedEffort ? { effort: resolvedEffort } : {}),
     });
     turnId = readNestedId(startedTurn, 'turn');
-    const registered = currentSession();
-    if (registered) {
-      registered.turnId = turnId;
+    if (ownEntry) {
+      ownEntry.turnId = turnId;
+    }
+    activeRunSessionId = sessionIdText || threadId || sessionId || null;
+    if (activeRunSessionId && connection.pid) {
+      recordCodexActiveRun({
+        appSessionId: activeRunSessionId,
+        threadId,
+        turnId,
+        pid: connection.pid,
+        cwd: workingDirectory,
+      });
     }
 
     await runSettled;

@@ -34,6 +34,13 @@ import {
 /** How long a single request may take before the child is killed. */
 const REQUEST_TIMEOUT_MS = 30_000;
 
+/**
+ * Env var injected into every app-server we spawn, recording the CloudCLI
+ * process that owns it. Used by the startup orphan reaper when CloudCLI died
+ * without stopping the child (and useful on Linux where /proc exposes it).
+ */
+export const CODEX_OWNER_PID_ENV = 'CLOUDCLI_CODEX_OWNER_PID';
+
 /** How long the app-server gets to exit on SIGTERM before it is force-killed. */
 const SHUTDOWN_GRACE_MS = 2_000;
 
@@ -141,11 +148,18 @@ function resolveCodexAppServerCommand(
   const tail = [...APP_SERVER_FEATURE_FLAGS, ...extraArgs];
   const override = process.env.CODEX_APP_SERVER_COMMAND?.trim();
   if (override) {
-    return { command: process.execPath, args: [override, 'app-server', ...tail], env: process.env };
+    return {
+      command: process.execPath,
+      args: [override, 'app-server', ...tail],
+      env: { ...process.env, [CODEX_OWNER_PID_ENV]: String(process.pid) },
+    };
   }
   const cli = resolveCodexCli();
   const launcher = codexAppServer.resolveLauncher();
-  const env = cli ? createCodexProcessEnv(cli) : process.env;
+  const env = {
+    ...(cli ? createCodexProcessEnv(cli) : process.env),
+    [CODEX_OWNER_PID_ENV]: String(process.pid),
+  };
   // A Node launcher script (npm install, standalone wrapper, test fixture) runs
   // through this server's Node; a native binary starts on its own.
   if (cli?.command === process.execPath || /\.(?:c|m)?js$/i.test(launcher)) {
@@ -374,6 +388,39 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
 }
 
 /**
+ * Force-stops a process tree by pid (the reaper's counterpart of the
+ * connection's own stop, where there is no ChildProcess handle).
+ *
+ * Used by the startup orphan reaper in `codex-active-runs.ts` to stop an
+ * app-server recorded in the persisted active-run state.
+ */
+export function killCodexProcessTreeByPid(pid: number, signal: NodeJS.Signals = 'SIGKILL'): void {
+  if (process.platform === 'win32') {
+    try {
+      spawnSync('taskkill', ['/pid', String(pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true });
+    } catch {
+      // Fall through to the direct kill below.
+    }
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // Already gone.
+    }
+    return;
+  }
+  try {
+    spawnSync('pkill', ['-KILL', '-P', String(pid)], { stdio: 'ignore' });
+  } catch {
+    // The direct kill below remains the fallback when pkill is unavailable.
+  }
+  try {
+    process.kill(pid, signal);
+  } catch {
+    // Already gone.
+  }
+}
+
+/**
  * Force-stops `child` together with any descendants it started.
  *
  * An npm-installed Codex runs through `bin/codex.js`, a Node launcher that
@@ -440,6 +487,7 @@ export class CodexAppServerConnection {
   private stopping = false;
   private settled = false;
   private stderr = '';
+  private serverUserAgent: string | null = null;
   private readonly pending = new Map<number, PendingRequest>();
   private notificationHandler: ((method: string, params: unknown) => void) | null = null;
   private serverRequestHandler: ((id: number, method: string, params: unknown) => void) | null = null;
@@ -469,6 +517,19 @@ export class CodexAppServerConnection {
   /** Recent stderr, used to explain a connection that died. */
   get stderrTail(): string {
     return this.stderr;
+  }
+
+  /** The Codex build reported by `initialize`, used to key capability probes. */
+  get userAgent(): string | null {
+    return this.serverUserAgent;
+  }
+
+  /** Whether the child is still running and this connection can take requests. */
+  get isAlive(): boolean {
+    return !this.settled
+      && !this.stopping
+      && this.child.exitCode === null
+      && this.child.signalCode === null;
   }
 
   /**
@@ -503,10 +564,11 @@ export class CodexAppServerConnection {
    * the request would only be refused.
    */
   async initialize(): Promise<void> {
-    await this.request('initialize', {
+    const result = await this.request('initialize', {
       clientInfo: { name: 'cloudcli', title: 'CloudCLI', version: '1' },
       capabilities: { experimentalApi: false, requestAttestation: false },
     });
+    this.serverUserAgent = readOptionalString(readObjectRecord(result)?.userAgent) ?? null;
     this.write({ jsonrpc: '2.0', method: 'initialized', params: {} });
   }
 
