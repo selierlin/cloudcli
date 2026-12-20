@@ -73,7 +73,7 @@ import { fileTreeRoutes } from './modules/file-tree/index.js';
 import { worktreesRoutes } from './modules/worktrees/index.js';
 import browserUseMcpRoutes from './modules/browser-use/browser-use-mcp.routes.js';
 import { browserUseService } from './modules/browser-use/browser-use.service.js';
-import { authEventsDb, initializeDatabase, sessionsDb } from './modules/database/index.js';
+import { authEventsDb, closeOrphanReclaim, initializeDatabase, initializeOrphanReclaim, sessionsDb } from './modules/database/index.js';
 import { applyProxyToProcessEnv, networkRoutes } from './modules/network/index.js';
 import { configureWebPush } from './modules/notifications/index.js';
 
@@ -600,6 +600,11 @@ async function startServer() {
             // Reclaim uploads nobody will send (removed before send, abandoned
             // drafts), then keep sweeping old ones.
             await initializeAssetCleanup();
+            // Reclaim rows whose session or project is gone (read watermarks,
+            // composer drafts) and project rows whose directory was deleted.
+            // Runs after the watcher's first synchronization pass, so a project
+            // whose sessions are still being indexed is not read as empty.
+            await initializeOrphanReclaim();
             // Sends anything that came due while the server was not running,
             // then keeps polling.
             initializeScheduledMessageDispatcher(providerRuntimeService);
@@ -616,6 +621,7 @@ async function startServer() {
         await closeSessionsWatcher();
         closeEphemeralCleanup();
         closeAssetCleanup();
+        closeOrphanReclaim();
         closeScheduledMessageDispatcher();
         closeScheduledTaskDispatcher();
         // Clean up plugin processes on shutdown

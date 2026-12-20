@@ -214,6 +214,27 @@ export const projectsDb = {
         `).run(normalizedProjectPath);
     },
 
+    /**
+     * Lists projects that no longer point at a usable directory, for the
+     * startup sweep.
+     *
+     * Deliberately narrow: a project with no sessions is not debris — the user
+     * may have just created it — and a starred one is a deliberate keepsake.
+     * Only a path the caller has confirmed missing qualifies, which is why the
+     * rows are returned for the caller to check rather than deleted here (this
+     * repository does no filesystem work).
+     */
+    listProjectsWithoutSessions(): Array<{ project_id: string; project_path: string }> {
+        return getConnection()
+            .prepare(`
+                SELECT project_id, project_path
+                FROM projects p
+                WHERE p.isStarred = 0
+                  AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.project_path = p.project_path)
+            `)
+            .all() as Array<{ project_id: string; project_path: string }>;
+    },
+
     deleteProjectById(projectId: string): void {
         const db = getConnection();
         db.prepare(`

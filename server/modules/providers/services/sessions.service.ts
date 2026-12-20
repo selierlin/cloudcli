@@ -24,7 +24,7 @@ import type {
   SessionOutlineItem,
   WorkflowAgentActivity,
 } from '@/shared/types.js';
-import { AppError, createNormalizedMessage, sliceTailPage } from '@/shared/utils.js';
+import { AppError, createNormalizedMessage, removeDirectoryBesideTranscript, sliceTailPage } from '@/shared/utils.js';
 
 /**
  * A tool approval a running session is waiting on, trimmed to what the sidebar
@@ -161,39 +161,6 @@ function buildOutlineItems(messages: NormalizedMessage[]): SessionOutlineItem[] 
   }
 
   return items;
-}
-
-/**
- * Removes the directory a provider keeps beside a transcript.
- *
- * WorkBuddy gives every session `<project>/<id>.jsonl` plus a sibling
- * `<project>/<id>/` holding its tool output. Deleting only the transcript
- * strands that directory forever: the row is gone, so nothing in the app can
- * reach it again, and a machine that has used the app for a while collects one
- * per deleted session.
- *
- * Only a `.jsonl` transcript resolves to a directory, so providers that keep a
- * lone file are unaffected. A failure here never fails the delete — the
- * conversation is already unreachable, which makes an undeletable directory
- * debris rather than a reason to keep the row.
- */
-async function removeDirectoryBesideTranscript(transcriptPath: string): Promise<boolean> {
-  if (path.extname(transcriptPath) !== '.jsonl') {
-    return false;
-  }
-
-  const directoryPath = transcriptPath.slice(0, -'.jsonl'.length);
-  try {
-    await fsp.rm(directoryPath, { recursive: true });
-    return true;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') {
-      return false;
-    }
-    console.warn(`[Sessions] Failed to remove the directory beside ${transcriptPath}:`, error);
-    return false;
-  }
 }
 
 /**

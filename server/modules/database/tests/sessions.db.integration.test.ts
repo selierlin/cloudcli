@@ -7,6 +7,7 @@ import test from 'node:test';
 import { closeConnection, getConnection } from '@/modules/database/connection.js';
 import { initializeDatabase } from '@/modules/database/init-db.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
+import { sessionDraftsDb } from '@/modules/database/repositories/session-drafts.db.js';
 import { sessionReadStateDb } from '@/modules/database/repositories/session-read-state.db.js';
 import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
 
@@ -338,6 +339,48 @@ test('deleting every session in a project also drops their read-state rows', asy
     // rows would otherwise linger with no session to belong to.
     assert.deepEqual(
       sessionReadStateDb.getReadState(7).map((row) => row.sessionId),
+      ['project-b-1'],
+    );
+  });
+});
+
+test('deleting a session also drops its composer draft', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createSession('session-doomed', 'claude', '/workspace/demo-project', 'Doomed');
+    sessionsDb.createSession('session-kept', 'claude', '/workspace/demo-project', 'Kept');
+    getConnection()
+      .prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)')
+      .run(7, 'reader', 'x');
+    sessionDraftsDb.saveDraft(7, 'session-doomed', { text: 'half-typed question', queuedMessage: null });
+    sessionDraftsDb.saveDraft(7, 'session-kept', { text: 'still typing', queuedMessage: null });
+
+    sessionsDb.deleteSessionById('session-doomed');
+
+    // `session_drafts` has no FK into `sessions`, so without this reclaim the
+    // row would sit there forever with no composer able to load or clear it.
+    const remaining = sessionDraftsDb.getDrafts(7);
+    assert.deepEqual(remaining.map((draft) => draft.scope), ['session-kept']);
+    assert.equal(remaining[0]?.text, 'still typing');
+  });
+});
+
+test('deleting every session in a project also drops their composer drafts', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createSession('project-a-1', 'claude', '/workspace/a', 'A1');
+    sessionsDb.createSession('project-b-1', 'claude', '/workspace/b', 'B1');
+    getConnection()
+      .prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)')
+      .run(7, 'reader', 'x');
+    sessionDraftsDb.saveDraft(7, 'project-a-1', { text: 'draft in a', queuedMessage: null });
+    sessionDraftsDb.saveDraft(7, 'project-b-1', { text: 'draft in b', queuedMessage: null });
+
+    // The project-wide delete is a separate path from `deleteSessionById`, so
+    // it needs its own coverage: missing it is exactly how the table grew
+    // orphans while single-session deletes looked correct.
+    sessionsDb.deleteSessionsByProjectPath('/workspace/a');
+
+    assert.deepEqual(
+      sessionDraftsDb.getDrafts(7).map((draft) => draft.scope),
       ['project-b-1'],
     );
   });

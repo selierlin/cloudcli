@@ -1548,6 +1548,42 @@ export function sanitizeLeafDirectoryName(inputName: string, label = 'directory 
 // ---------------------------
 //----------------- SESSION SYNCHRONIZER FILESYSTEM HELPERS ------------
 /**
+ * Removes the directory a provider keeps beside a transcript.
+ *
+ * WorkBuddy and Claude give a session `<project>/<id>.jsonl` plus a sibling
+ * `<project>/<id>/` holding its subagent transcripts and tool output. Deleting
+ * only the transcript strands that directory forever: the row is gone, so
+ * nothing in the app can reach it again, and a machine that has used the app
+ * for a while collects one per deleted session.
+ *
+ * Only a `.jsonl` transcript resolves to a directory, so providers that keep a
+ * lone file are unaffected. A failure here never fails the caller — the
+ * conversation is already unreachable, which makes an undeletable directory
+ * debris rather than a reason to keep the row.
+ *
+ * Consumers: the Providers session-delete path and the orphan prune that runs
+ * after a synchronization pass.
+ */
+export async function removeDirectoryBesideTranscript(transcriptPath: string): Promise<boolean> {
+  if (path.extname(transcriptPath) !== '.jsonl') {
+    return false;
+  }
+
+  const directoryPath = transcriptPath.slice(0, -'.jsonl'.length);
+  try {
+    await rm(directoryPath, { recursive: true });
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') {
+      return false;
+    }
+    console.warn(`[Sessions] Failed to remove the directory beside ${transcriptPath}:`, error);
+    return false;
+  }
+}
+
+/**
  * Recursively discovers files that match one extension, with optional incremental filtering.
  *
  * Provider synchronizers call this to find transcript artifacts under provider

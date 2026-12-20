@@ -84,4 +84,21 @@ export const sessionReadStateDb = {
       .prepare('DELETE FROM session_read_state WHERE user_id = ? AND session_id = ?')
       .run(userId, sessionId);
   },
+
+  /**
+   * Drops every watermark whose session no longer exists, and returns the count.
+   *
+   * The delete paths reclaim their own rows (see `reclaimReadStateFor` in
+   * sessions.db.ts), so this is a safety net rather than the primary mechanism:
+   * it covers rows left by a delete path that was added without one. A reused
+   * session id would otherwise inherit a stale watermark and open as read.
+   */
+  pruneOrphanedSessions(): number {
+    return getConnection()
+      .prepare(
+        `DELETE FROM session_read_state
+         WHERE session_id NOT IN (SELECT session_id FROM sessions)`
+      )
+      .run().changes;
+  },
 };

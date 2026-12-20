@@ -304,4 +304,47 @@ export const sessionDraftsDb = {
     db.prepare('DELETE FROM session_drafts WHERE user_id = ? AND draft_scope = ?')
       .run(userId, scope);
   },
+
+  /**
+   * Removes every user's draft for one project-scoped composer, keyed by
+   * `project:<projectId>`.
+   *
+   * A draft typed before a chat is sent has no session to belong to, so it
+   * outlives a session delete by design. Deleting the project is the one thing
+   * that makes it unreachable: the composer for that project can no longer be
+   * opened, so nothing could ever load, send, or clear the text again.
+   *
+   * Scoped by `projectId` rather than by a caller-supplied scope string so the
+   * prefix is built in exactly one place.
+   */
+  deleteProjectDraft(projectId: string): void {
+    const db = getConnection();
+    db.prepare('DELETE FROM session_drafts WHERE draft_scope = ?')
+      .run(`project:${projectId}`);
+  },
+
+  /**
+   * Drops drafts whose owner is gone, and returns the count.
+   *
+   * Two kinds qualify: a session-scoped draft whose session row no longer
+   * exists, and a `project:<id>` draft whose project row no longer exists.
+   * Both are unreachable — no composer can be opened for a session or project
+   * that is not listed, so nothing could ever load, send, or clear the text.
+   *
+   * A session delete reclaims its own drafts (see `reclaimDraftsFor` in
+   * sessions.db.ts) and so does a project delete, so this is a safety net for
+   * paths added later without one. A row holding a queued message is dropped
+   * with the rest: its session is gone, so there is nothing left to send to.
+   */
+  pruneOrphanedDrafts(): number {
+    return getConnection()
+      .prepare(
+        `DELETE FROM session_drafts
+         WHERE (draft_scope NOT LIKE 'project:%'
+                AND draft_scope NOT IN (SELECT session_id FROM sessions))
+            OR (draft_scope LIKE 'project:%'
+                AND substr(draft_scope, 9) NOT IN (SELECT project_id FROM projects))`
+      )
+      .run().changes;
+  },
 };

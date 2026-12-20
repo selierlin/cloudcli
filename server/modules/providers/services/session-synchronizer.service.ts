@@ -4,6 +4,7 @@ import { access } from 'node:fs/promises';
 import { scanStateDb, sessionsDb } from '@/modules/database/index.js';
 import { isDshScratchDirectoryName } from '@/modules/providers/list/dsh/dsh-session-path.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import { removeDirectoryBesideTranscript } from '@/shared/utils.js';
 import type { LLMProvider } from '@/shared/types.js';
 
 type SessionSynchronizeResult = {
@@ -39,6 +40,12 @@ const pathExists = async (target: string): Promise<boolean> => {
  * directory is legitimately gone and the row can never be satisfied. Those rows
  * also cannot be reached by a rescan, because the directory the indexer would
  * have to read no longer exists.
+ *
+ * Dropping the row is not enough on providers that keep a sibling `<id>/`
+ * directory (Claude's subagent transcripts and tool output, WorkBuddy's tool
+ * output): the transcript is already gone, so that folder is unreachable once
+ * the row goes, and it is exactly what accumulates one copy per deleted session.
+ * It is reclaimed in the same pass.
  */
 const pruneOrphanedSessions = async (): Promise<number> => {
   const knownDirectoryExists = new Map<string, boolean>();
@@ -61,6 +68,7 @@ const pruneOrphanedSessions = async (): Promise<number> => {
     }
 
     if (sessionsDb.deleteSessionById(sessionId)) {
+      await removeDirectoryBesideTranscript(jsonlPath);
       pruned += 1;
     }
   }

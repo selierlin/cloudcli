@@ -12,4 +12,7 @@ export { sliceTailPage } from './utils.js';
 
 // Session persistence uses canonical path normalization and fork/history metadata.
 export { normalizeProjectPath } from './utils.js';
+// removeDirectoryBesideTranscript: used by Providers' session delete and orphan
+// prune to reclaim the `<id>/` folder a provider keeps beside a transcript.
+export { removeDirectoryBesideTranscript } from './utils.js';
 export type { SessionForkAncestor } from './types.js';

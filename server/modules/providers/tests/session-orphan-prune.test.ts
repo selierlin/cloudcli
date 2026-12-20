@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -73,6 +74,34 @@ test('synchronizeSessions drops indexed sessions whose transcript file was delet
     assert.equal(result.prunedOrphans, 1);
     assert.equal(sessionsDb.getSessionById('orphan-session'), null);
     assert.ok(sessionsDb.getSessionById('live-session'), 'a session whose transcript still exists must survive');
+  });
+});
+
+test('synchronizeSessions reclaims the directory a pruned transcript kept beside it', async () => {
+  await withIsolatedDatabase(async (workspace) => {
+    const transcriptDirectory = path.join(workspace, 'transcripts');
+    await mkdir(transcriptDirectory, { recursive: true });
+
+    const livePath = path.join(transcriptDirectory, 'live.jsonl');
+    await writeFile(livePath, '{}\n');
+    const liveSidecar = path.join(transcriptDirectory, 'live', 'tool-results');
+    await mkdir(liveSidecar, { recursive: true });
+
+    const deletedPath = path.join(transcriptDirectory, 'deleted.jsonl');
+    const deletedSidecar = path.join(transcriptDirectory, 'deleted', 'tool-results');
+    await mkdir(deletedSidecar, { recursive: true });
+    await writeFile(path.join(deletedSidecar, 'payload.txt'), 'orphaned payload');
+
+    sessionsDb.createSession('live-session', 'claude', PROJECT_PATH, 'Live', undefined, undefined, livePath);
+    sessionsDb.createSession('orphan-session', 'claude', PROJECT_PATH, 'Orphan', undefined, undefined, deletedPath);
+
+    const result = await sessionSynchronizerService.synchronizeSessions();
+
+    assert.equal(result.prunedOrphans, 1);
+    // Dropping the row alone would strand this folder, which is what grew to
+    // tens of megabytes of unreachable tool results.
+    assert.equal(existsSync(path.join(transcriptDirectory, 'deleted')), false);
+    assert.equal(existsSync(liveSidecar), true);
   });
 });
 

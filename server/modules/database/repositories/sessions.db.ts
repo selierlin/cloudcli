@@ -102,15 +102,40 @@ function reclaimReadStateFor(
 }
 
 /**
- * Deletes every session row matched by `whereClause`, keeping both side effects
+ * Reclaims the composer drafts stored under the session ids a `DELETE FROM
+ * sessions` is about to remove.
+ *
+ * `session_drafts` has no foreign key into `sessions` (see schema.ts) and its
+ * primary key leads with `user_id`, so nothing else clears the rows when the
+ * session goes. Without this the table keeps one orphaned draft per deleted
+ * conversation, forever, and nothing in the app can reach them again.
+ *
+ * Only session scopes are matched: a `project:<id>` scope is not a session id,
+ * so it is never touched here. Project deletion clears those separately (see
+ * `deleteProjectDraft` in session-drafts.db.ts).
+ */
+function reclaimDraftsFor(
+  db: ReturnType<typeof getConnection>,
+  whereClause: string,
+  ...params: Array<string | number>
+): void {
+  db.prepare(
+    `DELETE FROM session_drafts
+     WHERE draft_scope IN (SELECT session_id FROM sessions WHERE ${whereClause})`
+  ).run(...params);
+}
+
+/**
+ * Deletes every session row matched by `whereClause`, keeping every side effect
  * of a session delete in one place.
  *
- * `session_read_state` has no foreign key into `sessions`, so its rows are
- * reclaimed explicitly (see `reclaimReadStateFor`). Child sessions filed under
- * a deleted session are released first: `parent_session_id` is deliberately not
- * a foreign key, so nothing else would clear it and a child would otherwise
- * keep pointing at a row that no longer exists. Runs as one transaction so the
- * release, the watermark reclaim, and the delete cannot be seen half-applied.
+ * `session_read_state` and `session_drafts` have no foreign key into `sessions`,
+ * so their rows are reclaimed explicitly (see `reclaimReadStateFor` and
+ * `reclaimDraftsFor`). Child sessions filed under a deleted session are
+ * released first: `parent_session_id` is deliberately not a foreign key, so
+ * nothing else would clear it and a child would otherwise keep pointing at a
+ * row that no longer exists. Runs as one transaction so the release, the
+ * watermark and draft reclaims, and the delete cannot be seen half-applied.
  *
  * Shared by `deleteSessionById` and `deleteSessionByProviderSessionId` so every
  * delete path stays consistent instead of drifting apart.
@@ -127,6 +152,7 @@ function deleteSessionRowsWhere(
        WHERE parent_session_id IN (SELECT session_id FROM sessions WHERE ${whereClause})`
     ).run(...params);
     reclaimReadStateFor(db, whereClause, ...params);
+    reclaimDraftsFor(db, whereClause, ...params);
     return db.prepare(`DELETE FROM sessions WHERE ${whereClause}`).run(...params).changes;
   })();
 }
@@ -1419,8 +1445,11 @@ export const sessionsDb = {
   deleteSessionsByProjectPath(projectPath: string): void {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);
-    reclaimReadStateFor(db, 'project_path = ?', normalizedProjectPath);
-    db.prepare(`DELETE FROM sessions WHERE project_path = ?`).run(normalizedProjectPath);
+    db.transaction(() => {
+      reclaimReadStateFor(db, 'project_path = ?', normalizedProjectPath);
+      reclaimDraftsFor(db, 'project_path = ?', normalizedProjectPath);
+      db.prepare(`DELETE FROM sessions WHERE project_path = ?`).run(normalizedProjectPath);
+    })();
   },
 
   getSessionName(sessionId: string, provider: string): string | null {

@@ -1,5 +1,13 @@
 export { initializeDatabase } from '@/modules/database/init-db.js';
 export { closeConnection, getConnection, getDatabasePath } from '@/modules/database/connection.js';
+// initializeOrphanReclaim/closeOrphanReclaim: used by server/index.ts to reclaim
+// rows whose owner is gone on boot, and to keep re-checking on a slow timer.
+// reclaimOrphanedRows: the single pass, exported for tests.
+export {
+  closeOrphanReclaim,
+  initializeOrphanReclaim,
+  reclaimOrphanedRows,
+} from '@/modules/database/orphan-reclaim.service.js';
 // ephemeralForkRegistry: used by Providers to protect the btw placeholder window
 // (register before forking, settle/abandon after) and by the cleanup job to
 // sweep registrations that never settled.

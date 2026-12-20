@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
-import { projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { projectsDb, sessionDraftsDb, sessionsDb } from '@/modules/database/index.js';
 import { AppError } from '@/shared/utils.js';
 
 function uniqueJsonlPathsFromSessions(
@@ -65,7 +65,7 @@ export async function deleteSessionJsonlFilesForProjectPath(projectPath: string)
 /**
  * - **Soft delete** (`force` false): set `isArchived` on the `projects` row (hide from the active list; DB only).
  * - **Force** (`force` true): for each session row for that `project_path`, delete the file at `jsonl_path`
- *   (when set), then remove session rows and the `projects` row.
+ *   (when set), then remove session rows, the project's unsent composer draft, and the `projects` row.
  */
 export async function deleteOrArchiveProject(projectId: string, force: boolean): Promise<void> {
   const row = projectsDb.getProjectById(projectId);
@@ -83,6 +83,10 @@ export async function deleteOrArchiveProject(projectId: string, force: boolean):
 
   await deleteSessionJsonlFilesForProjectPath(row.project_path);
   sessionsDb.deleteSessionsByProjectPath(row.project_path);
+  // A draft typed before the project's first send is keyed by `project:<id>`,
+  // not by a session id, so the session delete above cannot reach it. Once the
+  // project row is gone the composer that owns it can never be opened again.
+  sessionDraftsDb.deleteProjectDraft(projectId);
   projectsDb.deleteProjectById(projectId);
 }
 
