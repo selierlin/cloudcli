@@ -21,6 +21,27 @@ type ParsedTaskNotification = {
   result: string;
 };
 
+type ParsedAnalysisSummary = {
+  analysis: string;
+  summary: string;
+};
+
+/**
+ * Unwraps the `<analysis>…</analysis><summary>…</summary>` reply some models
+ * emit through an OpenAI-compatible proxy. The analysis is internal reasoning
+ * (the UI draws it as a Reasoning panel); the summary is the visible answer.
+ * Leaving the tags in the assistant row printed the raw XML in the transcript.
+ */
+function parseAnalysisSummary(content: string): ParsedAnalysisSummary | null {
+  const match = /^\s*<analysis>([\s\S]*?)<\/analysis>\s*<summary>([\s\S]*?)<\/summary>\s*$/i.exec(content);
+  if (!match) {
+    return null;
+  }
+  const analysis = match[1].trim();
+  const summary = match[2].trim();
+  return summary ? { analysis, summary } : null;
+}
+
 type ToolResultSource = NormalizedMessage['toolResult'] | NormalizedMessage | null;
 
 function foldLiveQuestionAnswers(toolInput: unknown, result: ToolResultSource): unknown {
@@ -474,6 +495,28 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
             });
           }
         } else {
+          const envelope = parseAnalysisSummary(content);
+          if (envelope) {
+            if (envelope.analysis) {
+              converted.push({
+                type: 'assistant',
+                content: envelope.analysis,
+                timestamp: msg.timestamp,
+                isThinking: true,
+                ...sharedMetadata,
+                ...(stableSegmentId ? { id: `${stableSegmentId}:analysis` } : {}),
+              });
+            }
+            converted.push({
+              type: 'assistant',
+              content: formatUsageLimitText(envelope.summary),
+              timestamp: msg.timestamp,
+              memoryCitations: msg.memoryCitations,
+              ...sharedMetadata,
+              ...(stableSegmentId ? { id: `${stableSegmentId}:summary` } : {}),
+            });
+            break;
+          }
           const text = formatUsageLimitText(content);
           converted.push({
             type: 'assistant',

@@ -403,3 +403,21 @@ test('an updated event finds a call launched before this page loaded through its
   const [row] = normalizedToChatMessages([workflowCall, launchAck, killed]);
   assert.equal(row?.taskStatus?.status, 'stopped');
 });
+
+test('splits an analysis-summary envelope into a reasoning row and the answer', () => {
+  const rows = normalizedToChatMessages([message('wrapped', {
+    content: '<analysis>\nDetailed analysis\n</analysis>\n<summary>\nFinal answer\n</summary>',
+  })]);
+
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0]?.isThinking, true);
+  assert.equal(rows[0]?.content, 'Detailed analysis');
+  assert.equal(rows[1]?.isThinking, undefined);
+  assert.equal(rows[1]?.content, 'Final answer');
+});
+
+test('leaves unmatched analysis tags as ordinary assistant text', () => {
+  const content = 'Use <analysis> only for internal reasoning.';
+  const [row] = normalizedToChatMessages([message('plain', { content })]);
+  assert.equal(row?.content, content);
+});

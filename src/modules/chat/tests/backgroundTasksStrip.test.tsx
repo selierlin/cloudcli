@@ -106,6 +106,35 @@ describe('the background tasks strip', () => {
     expect(screen.getAllByRole('button')[0].textContent).toBe('MonitorWatch camera events');
   });
 
+  it('does not list foreground Bash or Agent calls as background tasks', () => {
+    // The SDK emits task_started/task_notification for a foreground call too,
+    // so the live task status alone must not turn the row into a background chip.
+    const { container } = render(
+      <BackgroundTasksStrip
+        sessionId="session-1"
+        sendMessage={() => {}}
+        onReveal={() => {}}
+        onLoadAll={() => {}}
+        messages={[
+          toolRow({
+            toolName: 'Bash',
+            toolId: 'toolu_bash_foreground',
+            toolInput: JSON.stringify({ command: 'sleep 4', description: 'Wait for build' }),
+            taskStatus: { status: 'running', taskId: 'task-1', taskType: 'local_bash', description: 'Wait for build' },
+          }),
+          toolRow({
+            toolName: 'Agent',
+            toolId: 'toolu_agent_foreground',
+            toolInput: JSON.stringify({ prompt: 'Inspect', run_in_background: false }),
+            taskStatus: { status: 'running', taskId: 'task-2', taskType: 'local_agent', description: 'Inspect' },
+          }),
+        ]}
+      />,
+    );
+
+    expect(container.innerHTML).toBe('');
+  });
+
   it('renders nothing when no task is running', () => {
     const { container } = render(
       <BackgroundTasksStrip
@@ -288,6 +317,7 @@ describe('the background tasks strip', () => {
           toolRow({
             toolName: 'Bash',
             toolId: 'toolu_bash_1',
+            toolInput: JSON.stringify({ command: 'npm test', run_in_background: true }),
             taskStatus: { status: 'running', description: 'npm test' },
             toolResult: { content: '', isError: false, toolUseResult: { backgroundTaskId: 'b5xsbzu5k' } },
           }),

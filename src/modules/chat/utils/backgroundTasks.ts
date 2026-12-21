@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 
 import type { BackgroundTaskStatus, BackgroundTaskSummary, ChatMessage, WorkflowAgentProgress } from '@/shared/types';
+import { parseToolPayload } from '@/modules/chat/utils/messageTransforms';
 
 /**
  * Settles one background task's status from its two sources.
@@ -24,12 +25,37 @@ export function resolveBackgroundTaskStatus(
 }
 
 /**
+ * Whether a tool call actually launched background work.
+ *
+ * Claude's SDK reports `task_status` for a foreground Bash or Agent too (the
+ * CLI tracks every tool invocation as a task while it runs), so a live task
+ * status alone does not mean the call is background work. Bash only is when
+ * its input says so; Agent backgrounds by default unless explicitly disabled.
+ */
+function launchedBackgroundWork(message: ChatMessage): boolean {
+  if (message.toolName === 'Bash' || message.toolName === 'Agent' || message.toolName === 'Task') {
+    const parsed = parseToolPayload(message.toolInput);
+    const input = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as { run_in_background?: unknown }
+      : null;
+    if (message.toolName === 'Bash') {
+      return input?.run_in_background === true;
+    }
+    return input?.run_in_background !== false;
+  }
+  return true;
+}
+
+/**
  * The status of the background task a transcript row launched, for rows that
  * launched one: a workflow (via `workflow`), an agent (via `subagent`) or any
  * call the live stream reported on (via `taskStatus`). Undefined for a row
- * that launched nothing.
+ * that launched nothing or only ran in the foreground.
  */
 export function readBackgroundTaskStatus(message: ChatMessage): BackgroundTaskStatus | undefined {
+  if (!launchedBackgroundWork(message)) {
+    return undefined;
+  }
   return resolveBackgroundTaskStatus(message.workflow?.status ?? message.subagent?.status, message.taskStatus?.status);
 }
 
