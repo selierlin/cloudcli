@@ -77,15 +77,15 @@ export function useTranscriptPathCopy(sessionId: string, providerLabel: string, 
     }
   }, [copy, copyState, load, transcriptPath]);
 
-  const copyLabel = copyState === 'loading'
-    ? t('sessions.loadingSessionFilePath', { provider: providerLabel })
-    : copyState === 'copied'
-      ? t('sessions.sessionFilePathCopied', { provider: providerLabel })
-      : copyState === 'error'
-        ? transcriptPath
-          ? t('sessions.copySessionFilePathFailed', { provider: providerLabel })
-          : t('sessions.sessionFilePathUnavailable', { provider: providerLabel })
-        : t('sessions.copySessionFilePath', { provider: providerLabel });
+  // Keep the label constant while loading (the spinner carries that state) so
+  // the item never changes height and shifts the items below it.
+  const copyLabel = copyState === 'copied'
+    ? t('sessions.sessionFilePathCopied', { provider: providerLabel })
+    : copyState === 'error'
+      ? transcriptPath
+        ? t('sessions.copySessionFilePathFailed', { provider: providerLabel })
+        : t('sessions.sessionFilePathUnavailable', { provider: providerLabel })
+      : t('sessions.copySessionFilePath', { provider: providerLabel });
 
   return {
     copyState,

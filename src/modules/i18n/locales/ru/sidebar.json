@@ -50,7 +50,6 @@
     "archiveOrDeleteSession": "Архивировать или удалить сеанс",
     "providerSession": "Сеанс {{provider}}",
     "copySessionId": "Копировать ID сеанса {{provider}}",
-    "loadingSessionId": "Загрузка ID сеанса {{provider}}…",
     "sessionIdCopied": "ID сеанса {{provider}} скопирован",
     "copySessionIdFailed": "Не удалось скопировать ID сеанса {{provider}}",
     "sessionIdUnavailable": "ID сеанса {{provider}} недоступен",

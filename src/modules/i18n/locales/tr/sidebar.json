@@ -50,7 +50,6 @@
     "archiveOrDeleteSession": "Oturumu arşivle veya sil",
     "providerSession": "{{provider}} oturumu",
     "copySessionId": "{{provider}} oturum kimliğini kopyala",
-    "loadingSessionId": "{{provider}} oturum kimliği yükleniyor…",
     "sessionIdCopied": "{{provider}} oturum kimliği kopyalandı",
     "copySessionIdFailed": "{{provider}} oturum kimliği kopyalanamadı",
     "sessionIdUnavailable": "{{provider}} oturum kimliği kullanılamıyor",

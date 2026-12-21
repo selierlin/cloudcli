@@ -50,7 +50,6 @@
     "archiveOrDeleteSession": "세션 보관 또는 삭제",
     "providerSession": "{{provider}} 세션",
     "copySessionId": "{{provider}} 세션 ID 복사",
-    "loadingSessionId": "{{provider}} 세션 ID 로드 중…",
     "sessionIdCopied": "{{provider}} 세션 ID가 복사되었습니다",
     "copySessionIdFailed": "{{provider}} 세션 ID를 복사할 수 없습니다",
     "sessionIdUnavailable": "{{provider}} 세션 ID를 사용할 수 없습니다",

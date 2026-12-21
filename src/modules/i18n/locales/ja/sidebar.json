@@ -56,7 +56,6 @@
     "archiveOrDeleteSession": "セッションをアーカイブまたは削除",
     "providerSession": "{{provider}} セッション",
     "copySessionId": "{{provider}} セッション ID をコピー",
-    "loadingSessionId": "{{provider}} セッション ID を読み込み中…",
     "sessionIdCopied": "{{provider}} セッション ID をコピーしました",
     "copySessionIdFailed": "{{provider}} セッション ID をコピーできませんでした",
     "sessionIdUnavailable": "{{provider}} セッション ID を利用できません",

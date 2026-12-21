@@ -50,7 +50,6 @@
     "archiveOrDeleteSession": "Sitzung archivieren oder löschen",
     "providerSession": "{{provider}}-Sitzung",
     "copySessionId": "{{provider}}-Sitzungs-ID kopieren",
-    "loadingSessionId": "{{provider}}-Sitzungs-ID wird geladen…",
     "sessionIdCopied": "{{provider}}-Sitzungs-ID kopiert",
     "copySessionIdFailed": "{{provider}}-Sitzungs-ID konnte nicht kopiert werden",
     "sessionIdUnavailable": "{{provider}}-Sitzungs-ID nicht verfügbar",

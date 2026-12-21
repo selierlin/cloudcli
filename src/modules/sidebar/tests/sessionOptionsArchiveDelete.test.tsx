@@ -7,16 +7,21 @@ import { test, vi } from 'vitest';
 
 import SessionOptions from '@/modules/sidebar/SessionOptions';
 
+const apiMock = vi.hoisted(() => ({
+  providerSessionId: vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ data: { sessionId: 'native-session-1' } }),
+  })),
+  sessionTranscriptPath: vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ data: { transcriptPath: '/tmp/transcripts/session-1.jsonl' } }),
+  })),
+}));
+
 vi.mock('@/shared/api', () => ({
   api: {
-    providerSessionId: async () => ({
-      ok: true,
-      json: async () => ({ data: { sessionId: 'native-session-1' } }),
-    }),
-    sessionTranscriptPath: async () => ({
-      ok: true,
-      json: async () => ({ data: { transcriptPath: '/tmp/transcripts/session-1.jsonl' } }),
-    }),
+    providerSessionId: apiMock.providerSessionId,
+    sessionTranscriptPath: apiMock.sessionTranscriptPath,
     providers: {
       capabilities: async () => ({
         json: async () => ({ success: true, data: { providers: [] } }),
@@ -108,4 +113,42 @@ test('the desktop menu offers copying the session file path', async () => {
   } finally {
     Reflect.deleteProperty(navigator, 'clipboard');
   }
+});
+
+test('copy actions keep their labels while loading so the menu height stays fixed', async () => {
+  let resolveSessionId: (response: { ok: boolean; json: () => Promise<{ data: { sessionId: string } }> }) => void = () => {};
+  let resolveTranscriptPath: (response: { ok: boolean; json: () => Promise<{ data: { transcriptPath: string } }> }) => void = () => {};
+  apiMock.providerSessionId.mockImplementationOnce(
+    () => new Promise((resolve) => { resolveSessionId = resolve; }),
+  );
+  apiMock.sessionTranscriptPath.mockImplementationOnce(
+    () => new Promise((resolve) => { resolveTranscriptPath = resolve; }),
+  );
+
+  render(<SessionOptions {...optionsProps()} />);
+  await openMenu();
+
+  // While the requests are in flight the rows show a spinner and the final
+  // labels, so finishing them swaps only the icons.
+  const loadingCopyId = screen.getByRole('menuitem', { name: 'sessions.copySessionId' });
+  const loadingCopyPath = screen.getByRole('menuitem', { name: 'sessions.copySessionFilePath' });
+  assert.equal(loadingCopyId.hasAttribute('disabled'), true);
+  assert.equal(loadingCopyPath.hasAttribute('disabled'), true);
+  assert.equal(screen.queryByRole('menuitem', { name: /loadingSession/ }), null);
+
+  await act(async () => {
+    resolveSessionId({
+      ok: true,
+      json: async () => ({ data: { sessionId: 'native-session-1' } }),
+    });
+    resolveTranscriptPath({
+      ok: true,
+      json: async () => ({ data: { transcriptPath: '/tmp/transcripts/session-1.jsonl' } }),
+    });
+  });
+
+  const loadedCopyId = screen.getByRole('menuitem', { name: 'sessions.copySessionId' });
+  const loadedCopyPath = screen.getByRole('menuitem', { name: 'sessions.copySessionFilePath' });
+  assert.equal(loadedCopyId.hasAttribute('disabled'), false);
+  assert.equal(loadedCopyPath.hasAttribute('disabled'), false);
 });

@@ -86,15 +86,15 @@ export function useCopyProviderSessionId({
 
   const isCopyPending = copyState === 'loading' || copyState === 'copying';
   const CopyStateIcon: LucideIcon = copyState === 'copied' ? Check : Copy;
-  const copyLabel = copyState === 'loading'
-    ? t('sessions.loadingSessionId', { provider: providerLabel })
-    : copyState === 'copied'
-      ? t('sessions.sessionIdCopied', { provider: providerLabel })
-      : copyState === 'error'
-        ? providerSessionId
-          ? t('sessions.copySessionIdFailed', { provider: providerLabel })
-          : t('sessions.sessionIdUnavailable', { provider: providerLabel })
-        : t('sessions.copySessionId', { provider: providerLabel });
+  // Keep the label constant while loading (the spinner carries that state) so
+  // the item never changes height and shifts the items below it.
+  const copyLabel = copyState === 'copied'
+    ? t('sessions.sessionIdCopied', { provider: providerLabel })
+    : copyState === 'error'
+      ? providerSessionId
+        ? t('sessions.copySessionIdFailed', { provider: providerLabel })
+        : t('sessions.sessionIdUnavailable', { provider: providerLabel })
+      : t('sessions.copySessionId', { provider: providerLabel });
 
   return {
     copyState,

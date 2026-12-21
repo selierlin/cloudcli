@@ -50,7 +50,6 @@
     "archiveOrDeleteSession": "Archiver ou supprimer la session",
     "providerSession": "Session {{provider}}",
     "copySessionId": "Copier l'ID de session {{provider}}",
-    "loadingSessionId": "Chargement de l'ID de session {{provider}}…",
     "sessionIdCopied": "ID de session {{provider}} copié",
     "copySessionIdFailed": "Impossible de copier l'ID de session {{provider}}",
     "sessionIdUnavailable": "ID de session {{provider}} indisponible",
