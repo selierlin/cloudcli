@@ -53,7 +53,12 @@ import {
 } from './modules/session-titles/index.js';
 // The shell service resolves the claude settings source per launch so terminal
 // runs match the chat-side relay/auth configuration.
-import { providerSettingsSourceService } from '@/modules/providers/index.js';
+import {
+    providerSettingsSourceService,
+    recoverOrphanedCodexRuns,
+    stopAllClaudeQueries,
+    stopAllCodexAppServerPoolConnections,
+} from '@/modules/providers/index.js';
 import { voiceRoutes } from './modules/voice/index.js';
 import {
     closeScheduledMessageDispatcher,
@@ -606,6 +611,16 @@ async function startServer() {
                 .catch((error) => {
                     console.warn('[WARN] Could not check for leftover OpenCode servers:', getErrorMessage(error));
                 });
+            // Codex app-server children outlive a killed CloudCLI the same way;
+            // reap them and keep their interrupted turns addressable for resume.
+            try {
+                const recovered = recoverOrphanedCodexRuns();
+                if (recovered.reaped > 0) {
+                    console.log(`${terminalTextStyles.info('[INFO]')} Stopped ${recovered.reaped} Codex app-server(s) left running by an earlier CloudCLI process`);
+                }
+            } catch (error) {
+                console.warn('[WARN] Could not recover leftover Codex app-server runs:', getErrorMessage(error));
+            }
 
             // Start watching the projects folder for changes
             await initializeSessionsWatcher();
@@ -650,6 +665,16 @@ async function startServer() {
                 await stopAllPlugins();
             } catch (err) {
                 console.error('[Plugins] Error stopping plugins during shutdown:', getErrorMessage(err));
+            }
+            try {
+                await stopAllCodexAppServerPoolConnections();
+            } catch (err) {
+                console.error('[Codex] Error stopping pooled app-server connections during shutdown:', getErrorMessage(err));
+            }
+            try {
+                await stopAllClaudeQueries();
+            } catch (err) {
+                console.error('[Claude] Error stopping pooled query connections during shutdown:', getErrorMessage(err));
             }
             try {
                 await removeLocalServerMarker();

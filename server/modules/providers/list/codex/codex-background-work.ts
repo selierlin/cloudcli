@@ -170,7 +170,7 @@ export class CodexBackgroundWorkTracker {
           return this.observeCommandItem(method, threadId, params, item);
         }
         if (item.type === 'collabAgentToolCall' || item.type === 'subAgentActivity') {
-          this.observeAgentAnnouncement(method, threadId, item);
+          return this.observeAgentAnnouncement(threadId, item);
         }
         return [];
       }
@@ -349,7 +349,10 @@ export class CodexBackgroundWorkTracker {
     return [{ event: 'started', status: 'running', task }];
   }
 
-  private observeAgentAnnouncement(method: string, threadId: string, item: Record<string, unknown>): void {
+  private observeAgentAnnouncement(
+    threadId: string,
+    item: Record<string, unknown>,
+  ): CodexBackgroundWorkChange[] {
     if (item.type === 'collabAgentToolCall') {
       const receivers = Array.isArray(item.receiverThreadIds) ? item.receiverThreadIds : [];
       const spawner = readOptionalString(item.senderThreadId) ?? threadId;
@@ -357,32 +360,34 @@ export class CodexBackgroundWorkTracker {
       const description = typeof item.prompt === 'string'
         ? clipDescription(item.prompt, spawner === this.primaryThreadId ? 'Codex subagent' : 'Nested Codex subagent')
         : undefined;
+      const changes: CodexBackgroundWorkChange[] = [];
       for (const receiver of receivers) {
         if (typeof receiver !== 'string') {
           continue;
         }
-        this.registerAgentMeta(receiver, {
+        changes.push(...this.registerAgentMeta(receiver, {
           toolUseId,
           description,
           spawnerThreadId: spawner,
-        });
+        }));
       }
-      return;
+      return changes;
     }
-    if (item.type === 'subAgentActivity' && method === 'item/completed') {
+    if (item.type === 'subAgentActivity') {
       // Announcements travel as items; child turn frames own the execution
       // state. The activity still supplies a label/path for a spawn whose
       // collab call was compacted out.
       const agentThreadId = readOptionalString(item.agentThreadId);
       if (!agentThreadId || agentThreadId === this.primaryThreadId) {
-        return;
+        return [];
       }
       const path = readOptionalString(item.agentPath) ?? '';
       const label = path.split('/').filter(Boolean).at(-1);
-      this.registerAgentMeta(agentThreadId, {
+      return this.registerAgentMeta(agentThreadId, {
         description: label ? clipDescription(label, 'Codex subagent') : undefined,
       });
     }
+    return [];
   }
 
   private observeCommandItem(

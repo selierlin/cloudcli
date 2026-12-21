@@ -104,6 +104,9 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  // Drop the warm pooled app-server before the next case swaps its mock
+  // script and log file.
+  await codexRuntime.disposeSession(SESSION_ID);
   delete process.env.CODEX_APP_SERVER_COMMAND;
   delete process.env.CODEX_MOCK_MODE;
   delete process.env.CODEX_MOCK_SCRIPT;

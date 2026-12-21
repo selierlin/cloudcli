@@ -34,6 +34,23 @@
 //   retry          a retryable error, then a normal completion
 //   exit           answer turn/start, then die without completing the turn
 //   hang           answer turn/start, emit one delta, then wait to be killed
+//   delta-suffix   stream "Hello", then report the final message as
+//                  "Hello, world" (the runtime must send only ", world")
+//   delta-truncated-suffix  stream more than the 64KB retained prefix, then
+//                  report the final message carrying the same prefix plus a tail
+//   delta-divergent  stream "Hello", then report an unrelated final message
+//                  (the runtime must fall back to sending the whole row)
+//   background-agent  spawn a child agent turn, then complete the parent turn
+//                  while the child is still active (settled by turn/interrupt)
+//   background-agent-auto  like background-agent, but the child completes on
+//                  its own shortly after the parent turn
+//   background-command  leave a commandExecution with a real child process
+//                  inProgress when the parent turn completes
+//
+// CODEX_MOCK_USER_AGENT overrides the initialize userAgent. By default
+// `thread/backgroundTerminals/terminate` is refused as -32601 (method not
+// found); CODEX_MOCK_SUPPORTS_BACKGROUND_TERMINALS=1 answers it.
+// CODEX_MOCK_BACKGROUND_PID_FILE receives the background command child's pid.
 //
 // Frames the client sends that are not answers to a request of ours (chiefly
 // the `initialized` notification and its replies to our reverse requests) are
@@ -56,6 +73,11 @@ const ELICITATION_REQUEST_ID = 901;
 const APPROVAL_REQUEST_ID = 902;
 const TOOL_APPROVAL_REQUEST_ID = 903;
 const TURN_ID = 'mock-turn-1';
+const CHILD_THREAD_ID = 'mock-child-1';
+const CHILD_TURN_ID = 'mock-child-turn-1';
+const mockUserAgent = process.env.CODEX_MOCK_USER_AGENT || 'codex-mock/1.0';
+const backgroundTerminalsSupported = process.env.CODEX_MOCK_SUPPORTS_BACKGROUND_TERMINALS === '1';
+const backgroundChildren = [];
 // Notifications must name the thread the client is driving, which for a resume
 // is the id the client asked for.
 let activeThreadId = 'mock-thread-1';
@@ -365,6 +387,86 @@ const playRuntimeScript = () => {
       // Never completes: the client has to end this by aborting.
       return;
 
+    case 'delta-suffix':
+      notify('item/started', item({ id: 'item-1', type: 'agentMessage', text: '' }));
+      notify('item/agentMessage/delta', { threadId: activeThreadId, turnId: TURN_ID, itemId: 'item-1', delta: 'Hello' });
+      notify('item/completed', item({ id: 'item-1', type: 'agentMessage', text: 'Hello, world' }));
+      completeTurn();
+      return;
+
+    case 'delta-truncated-suffix': {
+      const prefix = 'a'.repeat(65550);
+      notify('item/started', item({ id: 'item-1', type: 'agentMessage', text: '' }));
+      notify('item/agentMessage/delta', { threadId: activeThreadId, turnId: TURN_ID, itemId: 'item-1', delta: prefix });
+      notify('item/completed', item({ id: 'item-1', type: 'agentMessage', text: `${prefix}THE-END` }));
+      completeTurn();
+      return;
+    }
+
+    case 'delta-divergent':
+      notify('item/started', item({ id: 'item-1', type: 'agentMessage', text: '' }));
+      notify('item/agentMessage/delta', { threadId: activeThreadId, turnId: TURN_ID, itemId: 'item-1', delta: 'Hello' });
+      notify('item/completed', item({ id: 'item-1', type: 'agentMessage', text: 'Different answer' }));
+      completeTurn();
+      return;
+
+    case 'background-agent':
+    case 'background-agent-auto':
+      notify('thread/started', { threadId: activeThreadId });
+      notify('item/started', item({
+        id: 'collab-1',
+        type: 'collabAgentToolCall',
+        tool: 'spawn_agent',
+        status: 'inProgress',
+        senderThreadId: activeThreadId,
+        receiverThreadIds: [CHILD_THREAD_ID],
+        prompt: 'Investigate the failing test',
+      }));
+      notify('item/completed', item({
+        id: 'collab-1',
+        type: 'collabAgentToolCall',
+        tool: 'spawn_agent',
+        status: 'completed',
+        senderThreadId: activeThreadId,
+        receiverThreadIds: [CHILD_THREAD_ID],
+        prompt: 'Investigate the failing test',
+      }));
+      notify('turn/started', {
+        threadId: CHILD_THREAD_ID,
+        turn: { id: CHILD_TURN_ID, status: 'inProgress' },
+      });
+      completeTurn();
+      if (script === 'background-agent-auto') {
+        const timer = setTimeout(() => {
+          notify('turn/completed', {
+            threadId: CHILD_THREAD_ID,
+            turnId: CHILD_TURN_ID,
+            turn: { id: CHILD_TURN_ID, status: 'completed' },
+          });
+        }, 120);
+        timer.unref?.();
+      }
+      return;
+
+    case 'background-command': {
+      const background = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+      backgroundChildren.push(background);
+      const pidFile = process.env.CODEX_MOCK_BACKGROUND_PID_FILE || '';
+      if (pidFile && background.pid) {
+        writeFileSync(pidFile, String(background.pid), 'utf8');
+      }
+      notify('item/started', item({
+        id: 'cmd-bg-1',
+        type: 'commandExecution',
+        command: 'sleep 30',
+        status: 'inProgress',
+        source: 'unifiedExec',
+        processId: background.pid,
+      }));
+      completeTurn();
+      return;
+    }
+
     default:
       completeTurn();
       return;
@@ -380,7 +482,8 @@ const onFrame = (frame) => {
       if (mode === 'hang' && hangMethod === 'initialize') {
         return;
       }
-      respond(frame.id, { userAgent: 'codex-mock/1.0' });
+      logRequest(frame.method, frame.params);
+      respond(frame.id, { userAgent: mockUserAgent });
       return;
     }
     if (frame.id === undefined) {
@@ -399,9 +502,26 @@ const onFrame = (frame) => {
     // child) can cut the rest of this function off: Node's default SIGTERM
     // disposition terminates the process mid-script, and a request that was
     // answered but never logged would read as "the client never asked".
+    if (frame.method === 'thread/backgroundTerminals/terminate' && !backgroundTerminalsSupported) {
+      logRequest(frame.method, frame.params);
+      write({
+        jsonrpc: '2.0',
+        id: frame.id,
+        error: { code: -32601, message: 'Method not found' },
+      });
+      return;
+    }
     logRequest(frame.method, frame.params);
     respond(frame.id, answerMethod(frame.method, frame.params));
     notify('mock/request', { method: frame.method, params: frame.params });
+    if (frame.method === 'turn/interrupt' && frame.params?.threadId === CHILD_THREAD_ID) {
+      const turnId = frame.params?.turnId || CHILD_TURN_ID;
+      notify('turn/completed', {
+        threadId: CHILD_THREAD_ID,
+        turnId,
+        turn: { id: turnId, status: 'interrupted' },
+      });
+    }
     if (mode === 'scripted' && frame.method === 'turn/start') {
       runScriptedTurn();
     }
@@ -445,6 +565,16 @@ const onFrame = (frame) => {
     completeTurn();
   }
 };
+
+process.on('exit', () => {
+  for (const child of backgroundChildren) {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // Already gone.
+    }
+  }
+});
 
 const reader = readline.createInterface({ input: process.stdin });
 reader.on('line', (line) => {

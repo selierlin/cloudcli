@@ -1,5 +1,4 @@
-import { AppError } from '@/shared/utils.js';
-import { readObjectRecord } from '@/shared/utils.js';
+import { AppError, readObjectRecord } from '@/shared/utils.js';
 
 /**
  * Cache for `codex app-server` optional RPC support, keyed by the build the

@@ -17,8 +17,8 @@ import {
  *
  * Lifecycle:
  * - A lease is acquired for one run and is exclusive (`busy`).
- * - Released with `keepAlive` after a clean turn, it idles for 2 minutes and
- *   is stopped if unreused; at most 8 pooled connections are kept, oldest
+ * - Released with `keepAlive` after a clean turn, it idles for 8 hours and
+ *   is stopped if unreused; at most 5 pooled connections are kept, oldest
  *   idle evicted first.
  * - Released without `keepAlive` (abort, failure, dead child) or superseded by
  *   a new run for the same session, the process is stopped and removed.
@@ -27,8 +27,8 @@ import {
  * the server shutdown hook (`stopAllCodexAppServerPoolConnections`), and its
  * focused tests.
  */
-export const CODEX_APP_SERVER_IDLE_TTL_MS = 2 * 60_000;
-export const CODEX_APP_SERVER_MAX_POOLED_CONNECTIONS = 8;
+export const CODEX_APP_SERVER_IDLE_TTL_MS = 8 * 60 * 60_000;
+export const CODEX_APP_SERVER_MAX_POOLED_CONNECTIONS = 5;
 
 type PooledEntry = {
   key: string;

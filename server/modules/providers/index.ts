@@ -22,6 +22,18 @@ export { sessionsService } from './services/sessions.service.js';
 // OpenCode turn servers a killed CloudCLI process left running.
 export { reapOrphanedOpenCodeServers } from './list/opencode/opencode-runtime.provider.js';
 
+// recoverOrphanedCodexRuns: used by the server entrypoint at startup to stop
+// orphaned Codex app-server processes and keep interrupted turns addressable.
+export { recoverOrphanedCodexRuns } from './list/codex/codex-active-runs.js';
+
+// stopAllCodexAppServerPoolConnections: used by the server entrypoint's shutdown
+// hook to stop warm/held Codex app-server connections.
+export { stopAllCodexAppServerPoolConnections } from './list/codex/codex-app-server.pool.js';
+
+// stopAllClaudeQueries: used by the server entrypoint's shutdown hook to close
+// warm/held Claude SDK query connections so no Claude CLI child is left behind.
+export { stopAllClaudeQueries } from './list/claude/claude-runtime.provider.js';
+
 export { initializeSessionsWatcher } from './services/sessions-watcher.service.js';
 export { closeSessionsWatcher } from './services/sessions-watcher.service.js';
 

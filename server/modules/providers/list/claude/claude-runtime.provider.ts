@@ -41,6 +41,10 @@ import {
 } from '@/modules/notifications/index.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
 import {
+  ClaudeQueryPool,
+  type ClaudePooledQuery,
+} from '@/modules/providers/list/claude/claude-query-pool.js';
+import {
   getReportedClaudeContextWindow,
   rememberClaudeContextWindow
 } from '@/modules/providers/services/provider-token-usage.service.js';
@@ -99,31 +103,77 @@ type ClaudeQuery = ReturnType<NonNullable<ProviderRuntimeContext['createQuery']>
 type ClaudeRuntimeWriter = ProviderRuntimeWriter & { updateWebSocket?(rawWs: unknown): void };
 
 type ActiveSession = {
+  connection: LiveClaudeConnection;
   instance: ClaudeQuery;
   startTime: number;
-  status: 'active' | 'aborted';
+  status: 'active' | 'idle' | 'aborted';
   writer: ClaudeRuntimeWriter | null;
-  releaseInput: (() => void) | null;
-  // Set the moment `releaseInput` actually runs (idle ceiling, or the turn
-  // ending with no background work left). A native side question writes
-  // into that same stdin, and the SDK drops a write after it has been
-  // released rather than erroring, so this flag is the only signal
-  // `askSideQuestion` has to fall back to the read-only fork instead.
+  // Set the moment stdin is released (abort, supersede, discard or the idle
+  // ceiling). A native side question writes into that same stdin, and the SDK
+  // drops a write after it has been released rather than erroring, so this
+  // flag is the only signal `askSideQuestion` has to fall back to the
+  // read-only fork instead.
   inputReleased: boolean;
   // Count of `askSideQuestion` native calls currently in flight against
   // this entry's live query. Carried across the mid-run re-registration
   // below (same process, same question), reset only when superseded.
   pendingNativeSideQuestions: number;
-  // Set when a release was requested (turn end, idle ceiling) while the
-  // count above was still positive, so the last question to settle knows
-  // to pick the deferred release back up.
-  releaseDeferred: boolean;
   /**
    * Delivers a user message into the running turn (see steerClaudeSDKSession).
    * Resolves false once the turn has ended and the message can no longer join
    * it; the caller then falls back to an ordinary next turn.
    */
   steerInput: SteerInput | null;
+  /** Forces a parked idle connection with a hung side question to release eventually. */
+  sideQuestionTimer: ReturnType<typeof setTimeout> | null;
+};
+
+type ClaudeTurn = {
+  connection: LiveClaudeConnection;
+  appSessionId: string | null;
+  sessionSummary: string | undefined;
+  writer: ClaudeRuntimeWriter;
+  options: AnyRecord;
+  context: ProviderRuntimeContext;
+  deltaBatcher: ReturnType<typeof createDeltaBatcher>;
+  terminalSent: boolean;
+  turnCompleteSent: boolean;
+  backgroundWorkPending: boolean;
+  sawTaskEventThisTurn: boolean;
+  heldForBackgroundWork: boolean;
+  assistantBudgetSent: boolean;
+  lastSentTokenBudget: TokenBudget | null;
+  mainThreadModel: string | null;
+  steeredMessageIds: Set<string>;
+  pendingSteerIds: Set<string>;
+  steerFollowUpTimer: ReturnType<typeof setTimeout> | null;
+  idleReleaseTimer: ReturnType<typeof setTimeout> | null;
+  steerIntoTurn: SteerInput;
+  streamStats: StreamStats | null;
+  assistantStreamFilter: (message: AnyRecord) => AnyRecord;
+  superseded: boolean;
+  settled: boolean;
+  resolveRun: () => void;
+  runPromise: Promise<void>;
+};
+
+type LiveClaudeConnection = ClaudePooledQuery & {
+  appSessionId: string | null;
+  pooled: boolean;
+  signature: string;
+  query: ClaudeQuery;
+  stream: { push: (message: unknown) => boolean; release: () => void };
+  turn: ClaudeTurn | null;
+  state: 'turn' | 'background' | 'idle' | 'closing';
+  providerSessionId: string | null;
+  sessionCreatedSent: boolean;
+  inputReleased: boolean;
+  reportedContextWindow: number | null;
+  entry: ActiveSession | null;
+  lastSessionSummary: string | undefined;
+  lastUserId: string | number | null;
+  disposed: boolean;
+  close: () => Promise<void>;
 };
 
 /** Per-run counters for `CLAUDE_STREAM_DEBUG=1`; see {@link streamStats}. */
@@ -172,11 +222,6 @@ const backgroundWork = createBackgroundWorkTracker();
 // terminal `complete` (aborted: true) to the client, so the run loop must not
 // emit a second one when its generator winds down.
 const abortedSessionIds = new Set<string>();
-// Query instances interrupted because a newer run took over their session id
-// (see addSession). Their run loops must stay silent on wind-down: the map
-// entry, the abort flag, and all client-facing events belong to the new run.
-const supersededInstances = new WeakSet<ClaudeQuery>();
-
 const TOOL_APPROVAL_TIMEOUT_MS = parseInt(process.env.CLAUDE_TOOL_APPROVAL_TIMEOUT_MS ?? '', 10) || 55000;
 
 // How long background work is allowed to keep running after a turn ends. This drives
@@ -450,146 +495,207 @@ export function mapCliOptionsToSDK(options: AnyRecord = {}) {
   return sdkOptions;
 }
 
-/**
- * Adds a session to the active sessions map
- * @param {string} sessionId - Session identifier
- * @param {Object} queryInstance - SDK query instance
- * @param {Object} writer - WebSocket writer for reconnect support
- * @param {Function} releaseInput - Closes the held stdin stream so the CLI can exit
- * @param {Function} steerInput - Pushes a user message into the running turn
- */
-function addSession(
-  sessionId: string,
-  queryInstance: ClaudeQuery,
-  writer: ClaudeRuntimeWriter | null = null,
-  releaseInput: (() => void) | null = null,
-  steerInput: SteerInput | null = null,
-) {
-  const existing = activeSessions.get(sessionId);
-  // A different live instance under the same key means an earlier run was
-  // superseded without being stopped (e.g. an abort that raced run setup and
-  // found nothing to interrupt). Overwriting it here would strand its
-  // generator forever — this map entry is the only handle for interrupting
-  // it. Stop it directly rather than via abortClaudeSDKSession, whose
-  // session-keyed abortedSessionIds flag would be consumed by the new run
-  // and suppress its terminal `complete`.
-  const superseding = Boolean(
-    existing && existing.status === 'active' && existing.instance && existing.instance !== queryInstance
-  );
-  if (superseding && existing) {
-    supersededInstances.add(existing.instance);
-    Promise.resolve()
-      .then(() => existing.instance.interrupt())
-      .catch((error) => {
-        console.error(`Error interrupting superseded run for session ${sessionId}:`, error?.message || error);
-      });
-    existing.releaseInput?.();
-    // Whatever the superseded process had outstanding dies with it and will
-    // never report, so the new run starts from an empty task set.
-    backgroundWork.clear(sessionId);
-  }
-  const carried = superseding ? null : existing;
-  const sessionEntry: ActiveSession = {
-    instance: queryInstance,
-    startTime: carried?.startTime || Date.now(),
-    status: 'active',
-    writer,
-    // Set the moment `releaseInput` actually runs (idle ceiling, or the turn
-    // ending with no background work left). A native side question writes
-    // into that same stdin, and the SDK drops a write after it has been
-    // released rather than erroring, so this flag is the only signal
-    // `askSideQuestion` has to fall back to the read-only fork instead.
-    inputReleased: false,
-    releaseInput: null,
-    // Count of `askSideQuestion` native calls currently in flight against
-    // this entry's live query. Carried across the mid-run re-registration
-    // below (same process, same question), reset only when superseded.
-    pendingNativeSideQuestions: carried?.pendingNativeSideQuestions || 0,
-    // Set when a release was requested (turn end, idle ceiling) while the
-    // count above was still positive, so the last question to settle knows
-    // to pick the deferred release back up.
-    releaseDeferred: carried?.releaseDeferred || false,
-    // Re-registered mid-run once the provider session id lands; keep the
-    // steer entry point like the closer below.
-    steerInput: steerInput || carried?.steerInput || null,
-  };
-  // Re-registered mid-run once the provider session id lands; keep the closer.
-  const effectiveReleaseInput = releaseInput || carried?.releaseInput || null;
-  sessionEntry.releaseInput = effectiveReleaseInput
-    ? () => {
-      sessionEntry.inputReleased = true;
-      effectiveReleaseInput();
-    }
-    : null;
-  activeSessions.set(sessionId, sessionEntry);
-  // The history reader reports a background agent as running or stopped by
-  // whether this entry exists, and the cached history does not see this map.
-  sessionHistoryCache.invalidate(sessionId);
-}
+/** Process-wide pool of warm Claude query connections, keyed by app session id. */
+const claudeQueryPool = new ClaudeQueryPool<LiveClaudeConnection>();
 
 /**
- * Lets go of the process an earlier run left holding a session open, so the
- * next turn can take the session over.
- *
- * Closing stdin is not enough on its own: the CLI's wind-down waits for the
- * background agents the process still has going — for up to the ceiling it
- * was started with (BG_WAIT_CEILING_MS) — so an abandoned process with an
- * agent outstanding would run next to the process that replaced it for as
- * long as the agent does, both appending to the same session file. Stop the
- * tasks first, while stdin is still open: the SDK drops control requests
- * written after stdin has ended, which is also why the interrupt a later
- * supersede sends to this process cannot do the job.
- *
- * The stops are not awaited — each request is written to the CLI before this
- * returns, and a reply is only missing when the process has already gone.
- * @param {string} sessionId - Session identifier
+ * Clears the timers a turn may have outstanding. Called on every exit path so
+ * a finished turn can never wake up and touch the connection again.
  */
-function releaseHeldSession(sessionId: string) {
-  const held = getSession(sessionId);
-  if (!held) {
+function clearTurnTimers(turn: ClaudeTurn): void {
+  if (turn.steerFollowUpTimer) {
+    clearTimeout(turn.steerFollowUpTimer);
+    turn.steerFollowUpTimer = null;
+  }
+  if (turn.idleReleaseTimer) {
+    clearTimeout(turn.idleReleaseTimer);
+    turn.idleReleaseTimer = null;
+  }
+}
+
+/** Ends the run promise once, dropping anything still buffered for the turn. */
+function settleTurnRun(turn: ClaudeTurn): void {
+  if (turn.settled) {
     return;
   }
-  for (const task of backgroundWork.outstanding(sessionId)) {
-    // A stop that cannot be delivered changes nothing about what happens
-    // next: the process is on its way out either way. Guard the synchronous
-    // call too, so a failing stop can never skip the release below.
-    try {
-      Promise.resolve(held.instance?.stopTask?.(task.taskId)).catch(() => {});
-    } catch {
-      // Same as a rejected stop.
+  turn.settled = true;
+  clearTurnTimers(turn);
+  turn.deltaBatcher.dispose();
+  turn.resolveRun();
+}
+
+/** Closes the connection's stdin and records that no further native writes work. */
+function releaseConnectionInput(connection: LiveClaudeConnection): void {
+  if (connection.inputReleased) {
+    return;
+  }
+  connection.inputReleased = true;
+  if (connection.entry) {
+    connection.entry.inputReleased = true;
+  }
+  connection.stream.release();
+}
+
+/** Removes every activeSessions key that points at this connection. */
+function removeActiveEntriesFor(connection: LiveClaudeConnection): void {
+  for (const [key, entry] of activeSessions) {
+    if (entry.connection === connection) {
+      if (entry.sideQuestionTimer) {
+        clearTimeout(entry.sideQuestionTimer);
+        entry.sideQuestionTimer = null;
+      }
+      activeSessions.delete(key);
     }
   }
-  held.releaseInput?.();
+  connection.entry = null;
+}
+
+/** The app/provider key a connection's active entry is registered under. */
+function connectionSessionKey(connection: LiveClaudeConnection): string | null {
+  return connection.appSessionId || connection.providerSessionId || null;
 }
 
 /**
- * Removes a session from the active sessions map
- * @param {string} sessionId - Session identifier
+ * Makes sure an activeSessions entry exists for the connection and marks it
+ * active for the turn that just attached. When a reused connection already has
+ * an idle entry, the entry's pending side-question state is carried forward.
  */
-function removeSession(sessionId: string) {
+function activateConnectionForTurn(connection: LiveClaudeConnection, turn: ClaudeTurn): void {
+  const key = connectionSessionKey(connection);
+  if (!key) {
+    return;
+  }
+  let entry = activeSessions.get(key);
+  if (!entry || entry.connection !== connection) {
+    if (entry) {
+      // A different connection under the same key is being superseded.
+      if (entry.sideQuestionTimer) {
+        clearTimeout(entry.sideQuestionTimer);
+        entry.sideQuestionTimer = null;
+      }
+      activeSessions.delete(key);
+      entry = undefined;
+    }
+    entry = {
+      connection,
+      instance: connection.query,
+      startTime: Date.now(),
+      status: 'active',
+      writer: turn.writer,
+      inputReleased: connection.inputReleased,
+      pendingNativeSideQuestions: 0,
+      steerInput: turn.steerIntoTurn,
+      sideQuestionTimer: null,
+    };
+  }
+  const continuingActiveEntry = entry.connection === connection && entry.status === 'active';
+  if (entry.sideQuestionTimer) {
+    clearTimeout(entry.sideQuestionTimer);
+    entry.sideQuestionTimer = null;
+  }
+  entry.connection = connection;
+  entry.instance = connection.query;
+  entry.startTime = continuingActiveEntry && entry.startTime > 0 ? entry.startTime : Date.now();
+  entry.status = 'active';
+  entry.writer = turn.writer;
+  entry.inputReleased = connection.inputReleased;
+  entry.steerInput = turn.steerIntoTurn;
+  activeSessions.set(key, entry);
+  connection.entry = entry;
+  connection.lastSessionSummary = turn.sessionSummary;
+  connection.lastUserId = (turn.writer as AnyRecord)?.userId ?? connection.lastUserId ?? null;
+  sessionHistoryCache.invalidate(key);
+}
+
+/**
+ * Wiper for a superseded live connection: the old run must not emit anything
+ * more, and its process is closed by the pool as part of the same acquire.
+ */
+function supersedeLiveConnection(connection: LiveClaudeConnection): void {
+  const oldTurn = connection.turn;
+  connection.state = 'closing';
+  if (oldTurn) {
+    oldTurn.superseded = true;
+    if (connection.turn === oldTurn) {
+      connection.turn = null;
+    }
+    settleTurnRun(oldTurn);
+  }
+}
+
+/**
+ * Closes a connection and drops it from the active maps. Stopping outstanding
+ * background tasks happens before stdin is released: the CLI waits for them
+ * on wind-down, and the SDK drops control requests written after stdin ends.
+ */
+async function discardConnection(connection: LiveClaudeConnection): Promise<void> {
+  if (connection.disposed) {
+    return;
+  }
+  connection.disposed = true;
+  connection.state = 'closing';
+  const key = connectionSessionKey(connection);
+  if (connection.appSessionId) {
+    claudeQueryPool.remove(connection.appSessionId, connection);
+  }
+  if (key) {
+    for (const task of backgroundWork.outstanding(key)) {
+      try {
+        Promise.resolve((connection.query as AnyRecord)?.stopTask?.(task.taskId)).catch(() => {});
+      } catch {
+        // Same as a rejected stop.
+      }
+    }
+    backgroundWork.clear(key);
+    sessionHistoryCache.invalidate(key);
+  }
+  const turn = connection.turn;
+  if (turn) {
+    connection.turn = null;
+    settleTurnRun(turn);
+  }
+  releaseConnectionInput(connection);
+  removeActiveEntriesFor(connection);
+  try {
+    await Promise.resolve((connection.query as unknown as { close?: () => unknown }).close?.()).catch(() => {});
+  } catch {
+    // Best-effort teardown of an SDK query.
+  }
+}
+
+/** Releases the process an earlier run still holds for one session. */
+function releaseHeldSession(sessionId: string): void {
+  const existing = getSession(sessionId);
+  if (existing?.connection) {
+    closeReplacedConnection(existing.connection);
+    return;
+  }
+  const pooled = claudeQueryPool.peek(sessionId);
+  if (pooled) {
+    closeReplacedConnection(pooled.value);
+  }
+}
+
+/** Closes a held/busy connection before a new turn takes its session over. */
+function closeReplacedConnection(connection: LiveClaudeConnection): void {
+  supersedeLiveConnection(connection);
+  // When the connection came from the pool without a turn (a stale idle
+  // entry), there is nothing to stop; the acquire path closes it.
+  const pooled = connection.appSessionId ? claudeQueryPool.peek(connection.appSessionId) : null;
+  if (pooled?.value === connection) {
+    claudeQueryPool.remove(connection.appSessionId!, connection);
+    void discardConnection(connection);
+  }
+}
+
+function removeSession(sessionId: string): void {
   activeSessions.delete(sessionId);
-  // No process, no background work: anything still tracked was killed with it.
   backgroundWork.clear(sessionId);
-  // See addSession: a page cached while the process was up still says
-  // `running` for any agent that never reported back.
   sessionHistoryCache.invalidate(sessionId);
 }
 
-/**
- * Gets a session from the active sessions map
- * @param {string} sessionId - Session identifier
- * @returns {Object|undefined} Session data or undefined
- */
-function getSession(sessionId: string) {
+function getSession(sessionId: string): ActiveSession | undefined {
   return activeSessions.get(sessionId);
-}
-
-/**
- * Gets all active session IDs
- * @returns {Array<string>} Array of active session IDs
- */
-function getAllSessions() {
-  return Array.from(activeSessions.keys());
 }
 
 /**
@@ -1225,13 +1331,613 @@ async function loadMcpConfig(cwd: string | undefined): Promise<AnyRecord | null>
   }
 }
 
+function turnSessionKey(turn: ClaudeTurn): string | null {
+  return turn.appSessionId || turn.connection.providerSessionId || null;
+}
+
+function buildClaudeLaunchSignature(input: {
+  appSessionId: string | null;
+  options: AnyRecord;
+  sdkOptions: AnyRecord;
+  settingsDigest: string | null;
+  forceFresh: boolean;
+}): string {
+  // `resume`/`resumeSessionAt` only matter to the launch that created the
+  // process; a new session's captured id also fills `resume` on later turns,
+  // which must still match the process it came from. Edit/rewind launches
+  // always get a fresh nonce instead of reusing a process that already moved
+  // past the anchor.
+  const stable: AnyRecord = { ...input.sdkOptions };
+  for (const callbackKey of ['env', 'hooks', 'onElicitation', 'canUseTool', 'resume', 'resumeSessionAt']) {
+    delete stable[callbackKey];
+  }
+  const envRecord = (input.sdkOptions.env ?? {}) as AnyRecord;
+  const envDigest = crypto.createHash('sha256')
+    .update(JSON.stringify(Object.entries(envRecord).sort(([a], [b]) => a.localeCompare(b))))
+    .digest('hex');
+  return crypto.createHash('sha256').update(JSON.stringify({
+    appSessionId: input.appSessionId,
+    resumeAnchorId: input.options.resumeAnchorId ?? null,
+    resumeFromScratch: Boolean(input.options.resumeFromScratch),
+    forceFreshNonce: input.forceFresh ? createRequestId() : null,
+    unattended: Boolean(input.options.unattended),
+    settingsDigest: input.settingsDigest,
+    env: envDigest,
+    sdkOptions: stable,
+  })).digest('hex');
+}
+
+async function digestClaudeSettingsFile(settingsFile: unknown): Promise<string | null> {
+  if (typeof settingsFile !== 'string' || !settingsFile.trim()) {
+    return null;
+  }
+  try {
+    const raw = await fs.readFile(settingsFile.trim(), 'utf8');
+    return crypto.createHash('sha256').update(raw).digest('hex');
+  } catch {
+    return 'unreadable';
+  }
+}
+
+function makeTurn(connection: LiveClaudeConnection, input: {
+  appSessionId: string | null;
+  sessionSummary: string | undefined;
+  writer: ClaudeRuntimeWriter;
+  options: AnyRecord;
+  context: ProviderRuntimeContext;
+}): ClaudeTurn {
+  let resolveRun: () => void = () => {};
+  const runPromise = new Promise<void>((resolve) => { resolveRun = resolve; });
+  let turn!: ClaudeTurn;
+  const deltaBatcher = createDeltaBatcher((message) => {
+    if (message.kind === 'complete' || message.kind === 'error') {
+      turn.terminalSent = true;
+    }
+    const key = turnSessionKey(turn);
+    if (
+      message.kind === 'stream_delta'
+      && (turn.terminalSent || (key && abortedSessionIds.has(key)))
+    ) {
+      return;
+    }
+    if (turn.streamStats) {
+      turn.streamStats.framesSent += 1;
+    }
+    turn.writer.send(message);
+  });
+  turn = {
+    connection,
+    appSessionId: input.appSessionId,
+    sessionSummary: input.sessionSummary,
+    writer: input.writer,
+    options: input.options,
+    context: input.context,
+    deltaBatcher,
+    terminalSent: false,
+    turnCompleteSent: false,
+    backgroundWorkPending: false,
+    sawTaskEventThisTurn: false,
+    heldForBackgroundWork: false,
+    assistantBudgetSent: false,
+    lastSentTokenBudget: null,
+    mainThreadModel: null,
+    steeredMessageIds: new Set<string>(),
+    pendingSteerIds: new Set<string>(),
+    steerFollowUpTimer: null,
+    idleReleaseTimer: null,
+    steerIntoTurn: async () => false,
+    streamStats: process.env.CLAUDE_STREAM_DEBUG === '1'
+      ? {
+        sdkTypes: {},
+        kinds: {},
+        textDeltas: 0,
+        thinkingDeltas: 0,
+        subagentDrops: 0,
+        framesSent: 0,
+        maxGapMs: 0,
+        firstDeltaAt: null,
+        lastDeltaAt: null,
+      }
+      : null,
+    superseded: false,
+    settled: false,
+    assistantStreamFilter: createClaudeAssistantStreamFilter(),
+    resolveRun,
+    runPromise,
+  };
+  return turn;
+}
+
+function attachSteerInput(turn: ClaudeTurn): void {
+  turn.steerIntoTurn = async ({ command: steerCommand, images, files, messageId }) => {
+    if (turn.turnCompleteSent) {
+      return false;
+    }
+    const [steerMessage] = await buildPromptMessages(steerCommand, images, files, turn.options.cwd);
+    if (turn.turnCompleteSent || !steerMessage) {
+      return false;
+    }
+    turn.pendingSteerIds.add(messageId);
+    turn.steeredMessageIds.add(messageId);
+    const pushed = turn.connection.stream.push({ ...steerMessage, priority: 'next', uuid: messageId });
+    if (!pushed) {
+      turn.pendingSteerIds.delete(messageId);
+      turn.steeredMessageIds.delete(messageId);
+    }
+    return pushed;
+  };
+}
+
+function scheduleBackgroundCeiling(turn: ClaudeTurn): void {
+  if (turn.idleReleaseTimer) {
+    clearTimeout(turn.idleReleaseTimer);
+    turn.idleReleaseTimer = null;
+  }
+  turn.idleReleaseTimer = setTimeout(() => {
+    turn.idleReleaseTimer = null;
+    const connection = turn.connection;
+    if (connection.turn !== turn || turn.superseded || connection.disposed) {
+      return;
+    }
+    void discardConnection(connection);
+  }, BG_WAIT_CEILING_MS);
+  turn.idleReleaseTimer.unref?.();
+}
+
+function armSideQuestionCeiling(connection: LiveClaudeConnection): void {
+  const entry = connection.entry;
+  if (!entry || entry.pendingNativeSideQuestions <= 0) {
+    return;
+  }
+  if (entry.sideQuestionTimer) {
+    clearTimeout(entry.sideQuestionTimer);
+  }
+  entry.sideQuestionTimer = setTimeout(() => {
+    entry.sideQuestionTimer = null;
+    if (connection.disposed || entry.pendingNativeSideQuestions <= 0) {
+      return;
+    }
+    void discardConnection(connection);
+  }, BG_WAIT_CEILING_MS);
+  entry.sideQuestionTimer.unref?.();
+}
+
+function awaitSteerFollowUp(turn: ClaudeTurn): void {
+  if (turn.steerFollowUpTimer) {
+    clearTimeout(turn.steerFollowUpTimer);
+  }
+  turn.steerFollowUpTimer = setTimeout(() => {
+    turn.steerFollowUpTimer = null;
+    console.warn(`[Claude SDK] Steered message(s) never started a follow-up turn for session ${turnSessionKey(turn)}; ending the run.`);
+    turn.pendingSteerIds.clear();
+    settleTurnResult(turn.connection, turn);
+  }, STEER_FOLLOW_UP_GRACE_MS);
+  turn.steerFollowUpTimer.unref?.();
+}
+
+function finishTurnToIdle(connection: LiveClaudeConnection, turn: ClaudeTurn): void {
+  if (connection.turn !== turn) {
+    settleTurnRun(turn);
+    return;
+  }
+  clearTurnTimers(turn);
+  turn.heldForBackgroundWork = false;
+  if (connection.entry) {
+    connection.entry.status = 'idle';
+    connection.entry.steerInput = null;
+    connection.entry.writer = null;
+    connection.entry.startTime = 0;
+    armSideQuestionCeiling(connection);
+  }
+  connection.turn = null;
+  connection.state = 'idle';
+  settleTurnRun(turn);
+  if (connection.pooled && connection.appSessionId && !connection.disposed) {
+    void claudeQueryPool.park(connection.appSessionId, connection);
+  } else {
+    void discardConnection(connection);
+  }
+}
+
+function settleTurnResult(connection: LiveClaudeConnection, turn: ClaudeTurn): void {
+  const key = turnSessionKey(turn);
+  const abortPending = Boolean(key && abortedSessionIds.has(key));
+  if (abortPending) {
+    if (key) {
+      abortedSessionIds.delete(key);
+    }
+    if (!turn.turnCompleteSent) {
+      turn.turnCompleteSent = true;
+      notifyRunStopped({
+        userId: (turn.writer as AnyRecord)?.userId ?? null,
+        provider: 'claude',
+        sessionId: turn.appSessionId || connection.providerSessionId || null,
+        sessionName: turn.sessionSummary,
+        stopReason: 'aborted',
+      });
+    }
+    turn.terminalSent = true;
+    settleTurnRun(turn);
+    void discardConnection(connection);
+    return;
+  }
+  const stillOutstanding = Boolean(key && backgroundWork.hasOutstanding(key));
+  const sessionIdForMessages = connection.providerSessionId || turn.appSessionId || null;
+  if (!turn.turnCompleteSent) {
+    turn.turnCompleteSent = true;
+    turn.deltaBatcher.send(createCompleteMessage({ provider: 'claude', sessionId: sessionIdForMessages, exitCode: 0 }));
+    notifyRunStopped({
+      userId: (turn.writer as AnyRecord)?.userId ?? null,
+      provider: 'claude',
+      sessionId: turn.appSessionId || connection.providerSessionId || null,
+      sessionName: turn.sessionSummary,
+      stopReason: 'completed',
+    });
+  } else if (turn.heldForBackgroundWork && !stillOutstanding) {
+    notifyBackgroundWorkCompleted({
+      userId: (turn.writer as AnyRecord)?.userId ?? null,
+      provider: 'claude',
+      sessionId: turn.appSessionId || connection.providerSessionId || null,
+      sessionName: turn.sessionSummary,
+    });
+  }
+  turn.terminalSent = true;
+  const holdForTurn = turn.sawTaskEventThisTurn ? stillOutstanding : (turn.backgroundWorkPending || stillOutstanding);
+  turn.backgroundWorkPending = false;
+  turn.sawTaskEventThisTurn = false;
+  if (holdForTurn) {
+    turn.heldForBackgroundWork = true;
+    connection.state = 'background';
+    scheduleBackgroundCeiling(turn);
+  } else {
+    turn.heldForBackgroundWork = false;
+    finishTurnToIdle(connection, turn);
+  }
+}
+
+function handleConnectionMessage(connection: LiveClaudeConnection, rawMessage: AnyRecord): void {
+  const turn = connection.turn;
+  if (!turn || turn.superseded) {
+    return;
+  }
+  const message = rawMessage;
+  if (!KNOWN_CLAUDE_SDK_MESSAGE_TYPES.has(String(message.type))) {
+    reportUnknownProviderEvent('claude', `type:${typeof message.type === 'string' ? message.type : 'missing'}`);
+  }
+
+  if (message.session_id && !connection.providerSessionId) {
+    const newProviderSessionId = String(message.session_id);
+    connection.providerSessionId = newProviderSessionId;
+    activateConnectionForTurn(connection, turn);
+    if (turn.writer.setSessionId && typeof turn.writer.setSessionId === 'function') {
+      turn.writer.setSessionId(newProviderSessionId);
+    }
+  }
+  if (message.session_id && !connection.sessionCreatedSent) {
+    connection.sessionCreatedSent = true;
+    turn.deltaBatcher.send(createNormalizedMessage({
+      kind: 'session_created',
+      newSessionId: connection.providerSessionId,
+      sessionId: connection.providerSessionId,
+      provider: 'claude',
+    }));
+  }
+
+  if (turn.heldForBackgroundWork && message.type === 'stream_event' && message.event?.type === 'message_start') {
+    turn.terminalSent = false;
+  }
+
+  if (turn.streamStats) {
+    const sdkType = typeof message.type === 'string' ? message.type : 'unknown';
+    turn.streamStats.sdkTypes[sdkType] = (turn.streamStats.sdkTypes[sdkType] || 0) + 1;
+    if (sdkType === 'stream_event' && message.event?.type === 'content_block_delta') {
+      const deltaType = message.event.delta?.type;
+      if (deltaType === 'thinking_delta') {
+        turn.streamStats.thinkingDeltas += 1;
+      } else if (deltaType === 'text_delta') {
+        turn.streamStats.textDeltas += 1;
+      }
+      const now = Date.now();
+      if (turn.streamStats.lastDeltaAt === null) {
+        turn.streamStats.firstDeltaAt = now;
+      } else {
+        turn.streamStats.maxGapMs = Math.max(turn.streamStats.maxGapMs, now - turn.streamStats.lastDeltaAt);
+      }
+      turn.streamStats.lastDeltaAt = now;
+    }
+  }
+
+  if (turn.steerFollowUpTimer && message.type === 'system' && message.subtype === 'init') {
+    clearTimeout(turn.steerFollowUpTimer);
+    turn.steerFollowUpTimer = null;
+  }
+
+  if (message.type === 'user' && message.isReplay === true) {
+    const echoedId = typeof message.uuid === 'string' ? message.uuid : '';
+    turn.pendingSteerIds.delete(echoedId);
+    if (turn.steeredMessageIds.has(echoedId)) {
+      if (turn.steerFollowUpTimer && turn.pendingSteerIds.size === 0) {
+        clearTimeout(turn.steerFollowUpTimer);
+        turn.steerFollowUpTimer = null;
+      }
+      for (const steered of turn.context.normalizeMessage(
+        transformMessage(message),
+        connection.providerSessionId || turn.appSessionId || null,
+      )) {
+        delete steered.transcriptAnchorId;
+        turn.deltaBatcher.send(steered);
+      }
+    }
+    return;
+  }
+
+  const transformedMessage = transformMessage(turn.assistantStreamFilter(message));
+  const sid = connection.providerSessionId || turn.appSessionId || null;
+  const normalized = turn.context.normalizeMessage(transformedMessage, sid);
+  for (const msg of normalized) {
+    if (turn.streamStats) {
+      turn.streamStats.kinds[msg.kind] = (turn.streamStats.kinds[msg.kind] || 0) + 1;
+    }
+    if (transformedMessage.parentToolUseId && !msg.parentToolUseId) {
+      msg.parentToolUseId = transformedMessage.parentToolUseId;
+    }
+    if (isSubagentPromptEcho(msg)) {
+      continue;
+    }
+    if (isSubagentPartialEvent(msg)) {
+      if (turn.streamStats) {
+        turn.streamStats.subagentDrops += 1;
+      }
+      continue;
+    }
+    turn.deltaBatcher.send(msg);
+  }
+
+  if (
+    message.type === 'assistant'
+    && !message.parent_tool_use_id
+    && typeof message.message?.model === 'string'
+    && message.message.model !== '<synthetic>'
+  ) {
+    turn.mainThreadModel = message.message.model;
+  }
+
+  const turnContextWindow = readReportedContextWindow(message, turn.mainThreadModel);
+  const contextWindowChanged = Boolean(turnContextWindow) && turnContextWindow !== connection.reportedContextWindow;
+  if (turnContextWindow) {
+    connection.reportedContextWindow = turnContextWindow;
+    rememberClaudeContextWindow(message.session_id || connection.providerSessionId, turnContextWindow);
+    if (contextWindowChanged && turnSessionKey(turn)) {
+      sessionHistoryCache.invalidate(turnSessionKey(turn)!);
+    }
+  }
+
+  let tokenBudgetData = extractTokenBudget(message, connection.reportedContextWindow)
+    || (turn.assistantBudgetSent ? null : extractCumulativeTokenBudget(message, connection.reportedContextWindow));
+  if (
+    !tokenBudgetData
+    && turnContextWindow
+    && turn.lastSentTokenBudget
+    && turn.lastSentTokenBudget.total !== turnContextWindow
+  ) {
+    tokenBudgetData = { ...turn.lastSentTokenBudget, total: turnContextWindow };
+  }
+  if (tokenBudgetData) {
+    if (message.type === 'assistant' && (tokenBudgetData.inputTokens > 0 || tokenBudgetData.outputTokens > 0)) {
+      turn.assistantBudgetSent = true;
+    }
+    turn.lastSentTokenBudget = tokenBudgetData;
+    turn.deltaBatcher.send(createNormalizedMessage({
+      kind: 'status',
+      text: 'token_budget',
+      tokenBudget: tokenBudgetData,
+      sessionId: connection.providerSessionId || turn.appSessionId || null,
+      provider: 'claude',
+    }));
+  }
+
+  if (startsBackgroundWork(message)) {
+    turn.backgroundWorkPending = true;
+  }
+  if (message.type === 'system' && message.subtype === 'task_started') {
+    turn.sawTaskEventThisTurn = true;
+  }
+  const key = turnSessionKey(turn);
+  if (key) {
+    backgroundWork.apply(key, message);
+  }
+
+  if (
+    turn.heldForBackgroundWork
+    && message.type === 'system'
+    && message.subtype === 'task_notification'
+    && message.status === 'stopped'
+    && (!key || !backgroundWork.hasOutstanding(key))
+  ) {
+    turn.heldForBackgroundWork = false;
+    finishTurnToIdle(connection, turn);
+  }
+
+  if (message.type === 'result') {
+    if (turn.streamStats) {
+      turn.deltaBatcher.flush();
+      const deltaSpanMs = turn.streamStats.firstDeltaAt !== null && turn.streamStats.lastDeltaAt !== null
+        ? turn.streamStats.lastDeltaAt - turn.streamStats.firstDeltaAt
+        : 0;
+      console.log('[claude-stream-debug]', JSON.stringify({
+        sessionId: connection.providerSessionId || turn.appSessionId || null,
+        textDeltas: turn.streamStats.textDeltas,
+        thinkingDeltas: turn.streamStats.thinkingDeltas,
+        framesSent: turn.streamStats.framesSent,
+        subagentDrops: turn.streamStats.subagentDrops,
+        maxGapMs: turn.streamStats.maxGapMs,
+        deltaSpanMs,
+        kinds: turn.streamStats.kinds,
+        sdkTypes: turn.streamStats.sdkTypes,
+      }));
+    }
+
+    const abortPending = Boolean(key && abortedSessionIds.has(key));
+    if (turn.pendingSteerIds.size > 0 && !abortPending) {
+      awaitSteerFollowUp(turn);
+    } else {
+      settleTurnResult(connection, turn);
+    }
+  } else if (turn.idleReleaseTimer) {
+    scheduleBackgroundCeiling(turn);
+  }
+}
+
+async function failTurn(connection: LiveClaudeConnection, turn: ClaudeTurn, error: unknown): Promise<void> {
+  console.error('SDK query error:', error);
+  if (turn.superseded) {
+    settleTurnRun(turn);
+    return;
+  }
+  const key = turnSessionKey(turn);
+  const wasAborted = key ? abortedSessionIds.delete(key) : false;
+  if (wasAborted) {
+    if (!turn.turnCompleteSent) {
+      notifyRunStopped({
+        userId: (turn.writer as AnyRecord)?.userId ?? null,
+        provider: 'claude',
+        sessionId: turn.appSessionId || connection.providerSessionId || null,
+        sessionName: turn.sessionSummary,
+        stopReason: 'aborted',
+      });
+    }
+    settleTurnRun(turn);
+    await discardConnection(connection);
+    return;
+  }
+
+  let installed = true;
+  try {
+    installed = await turn.context.isProviderInstalled();
+  } catch {
+    installed = true;
+  }
+  const errorContent = !installed
+    ? 'Claude Code is not installed. Please install it first: https://docs.anthropic.com/en/docs/claude-code'
+    : (error as Error).message;
+
+  turn.deltaBatcher.send(createNormalizedMessage({
+    kind: 'error',
+    content: errorContent,
+    sessionId: connection.providerSessionId || turn.appSessionId || null,
+    provider: 'claude',
+  }));
+  if (!turn.turnCompleteSent) {
+    turn.turnCompleteSent = true;
+    turn.deltaBatcher.send(createCompleteMessage({
+      provider: 'claude',
+      sessionId: connection.providerSessionId || turn.appSessionId || null,
+      exitCode: 1,
+    }));
+  }
+  notifyRunFailed({
+    userId: (turn.writer as AnyRecord)?.userId ?? null,
+    provider: 'claude',
+    sessionId: turn.appSessionId || connection.providerSessionId || null,
+    sessionName: turn.sessionSummary,
+    error,
+  });
+  settleTurnRun(turn);
+  await discardConnection(connection);
+}
+
+async function handleConnectionStreamEnd(connection: LiveClaudeConnection): Promise<void> {
+  if (connection.disposed) {
+    return;
+  }
+  const turn = connection.turn;
+  if (turn) {
+    if (!turn.superseded) {
+      const key = turnSessionKey(turn);
+      const wasAborted = key ? abortedSessionIds.delete(key) : false;
+      if (!turn.turnCompleteSent) {
+        turn.turnCompleteSent = true;
+        if (!wasAborted) {
+          turn.deltaBatcher.send(createCompleteMessage({
+            provider: 'claude',
+            sessionId: connection.providerSessionId || turn.appSessionId || null,
+            exitCode: 0,
+          }));
+        }
+        notifyRunStopped({
+          userId: (turn.writer as AnyRecord)?.userId ?? null,
+          provider: 'claude',
+          sessionId: turn.appSessionId || connection.providerSessionId || null,
+          sessionName: turn.sessionSummary,
+          stopReason: wasAborted ? 'aborted' : 'completed',
+        });
+      }
+    }
+    settleTurnRun(turn);
+    connection.turn = null;
+  }
+  connection.state = 'closing';
+  connection.disposed = true;
+  const key = connectionSessionKey(connection);
+  if (connection.appSessionId) {
+    claudeQueryPool.remove(connection.appSessionId, connection);
+  }
+  if (key) {
+    backgroundWork.clear(key);
+    sessionHistoryCache.invalidate(key);
+  }
+  releaseConnectionInput(connection);
+  removeActiveEntriesFor(connection);
+}
+
+async function handleConnectionPumpError(connection: LiveClaudeConnection, error: unknown): Promise<void> {
+  if (connection.disposed) {
+    return;
+  }
+  const turn = connection.turn;
+  if (turn && !turn.superseded) {
+    await failTurn(connection, turn, error);
+    return;
+  }
+  if (turn) {
+    settleTurnRun(turn);
+    connection.turn = null;
+  }
+  connection.disposed = true;
+  connection.state = 'closing';
+  const key = connectionSessionKey(connection);
+  if (connection.appSessionId) {
+    claudeQueryPool.remove(connection.appSessionId, connection);
+  }
+  if (key) {
+    backgroundWork.clear(key);
+    sessionHistoryCache.invalidate(key);
+  }
+  releaseConnectionInput(connection);
+  removeActiveEntriesFor(connection);
+}
+
+function startConnectionPump(connection: LiveClaudeConnection): void {
+  void (async () => {
+    try {
+      for await (const rawMessage of connection.query as AsyncIterable<AnyRecord>) {
+        handleConnectionMessage(connection, rawMessage);
+      }
+      await handleConnectionStreamEnd(connection);
+    } catch (error) {
+      await handleConnectionPumpError(connection, error);
+    }
+  })();
+}
+
 /**
- * Executes a Claude query using the SDK
- * @param {string} command - User prompt/command
- * @param {Object} options - Query options
- * @param {Object} ws - WebSocket connection
- * @param {Object} context - Provider-scoped model, session, and auth lookups
- * @returns {Promise<void>}
+ * Executes one Claude turn on the session's live query connection.
+ *
+ * The SDK query and its held stdin live across turns (see claude-query-pool);
+ * this function builds the turn, acquires/reuses the connection, pushes the
+ * prompt into its stream, and resolves when this turn (including any steered
+ * follow-up or background hold) has finished. A clean turn leaves the
+ * connection parked idle for the next turn.
  */
 async function queryClaudeSDK(
   command: string,
@@ -1240,213 +1946,40 @@ async function queryClaudeSDK(
   context: ProviderRuntimeContext,
 ): Promise<void> {
   const { sessionId, sessionSummary } = options;
-  // Callers pass the stable app session id; the SDK only understands the
-  // provider-native id recorded on the session row.
-  // An edit of the very first prompt has nothing to resume, so this run starts
-  // a new provider session and has to report its id like a brand-new chat,
-  // even though the session row still names the conversation being replaced.
   const providerSessionId = options.resumeFromScratch
     ? null
     : context.resolveProviderSessionId(sessionId);
-  // Provider-level custom settings file (claude --settings equivalent), read
-  // once per run. Guarded so unit tests can pass a context without it.
   const settingsFile = (typeof context.resolveSettingsFile === 'function')
     ? context.resolveSettingsFile(sessionId)
     : null;
-  // Provider-native id as the SDK reports it (starts as the resume id, or is
-  // captured from the stream for brand-new sessions).
-  let capturedSessionId = providerSessionId;
-  let sessionCreatedSent = false;
-  // Process-map key: the app session id when the caller supplied one, else
-  // the provider-native id once captured (legacy/direct API callers).
-  const sessionKey = () => sessionId || capturedSessionId || null;
+  const appSessionId = typeof sessionId === 'string' && sessionId.trim() ? sessionId : null;
 
-  const emitNotification = (event: unknown) => {
-    notifyUserIfEnabled({
-      userId: ws?.userId || null,
-      event
-    });
-  };
-
-  // Closes the held stdin stream so the CLI can wind down. Replaced once the
-  // stream exists; the finally block calls it no matter how the run ends.
-  let releasePromptStream: () => void = () => {};
-  // Writes one more message to the held stdin stream (steering). Replaced
-  // once the stream exists; refuses until then and after the release.
-  let pushPromptMessage: (message: unknown) => boolean = () => false;
-  // Every message steered into this run, by the uuid it was sent with. The CLI
-  // echoes a message written to its stdin when it reads it, and only these
-  // echoes are shown — the turn's own prompt is already on screen.
-  const steeredMessageIds = new Set<string>();
-  // The steered messages the CLI has not read yet. While any remain, the
-  // turn's `result` does not end the run: the CLI reads them in a follow-up
-  // turn of its own.
-  const pendingSteerIds = new Set<string>();
-  let steerFollowUpTimer: ReturnType<typeof setTimeout> | null = null;
-  let idleReleaseTimer: ReturnType<typeof setTimeout> | null = null;
-  // The client is told the turn is over as soon as `result` lands, even though
-  // the process lingers, so the UI never waits out the idle hold.
-  let turnCompleteSent = false;
-  // Set when a turn starts background work, cleared when the next `result`
-  // arrives — only turns with work still outstanding hold their process open.
-  let backgroundWorkPending = false;
-  // Set when the stream reports a task starting during this turn. Task events
-  // are the exact word on what is still running, so when the turn produced
-  // any, the tracker decides the hold; `startsBackgroundWork` is the fallback
-  // for tools that emit none (Monitor, ScheduleWakeup, CronCreate, TaskCreate)
-  // and for an SDK that does not report tasks at all.
-  let sawTaskEventThisTurn = false;
-  // True while the process is being held open for background work, so a later
-  // `result` can be recognised as that work reporting back.
-  let heldForBackgroundWork = false;
-  // Set once a turn publishes a budget read from an assistant message, so the
-  // turn-ending `result` is only mined for usage when nothing better arrived.
-  let assistantBudgetSent = false;
-  // Opt-in stream diagnostics (`CLAUDE_STREAM_DEBUG=1`). Counts what the SDK
-  // emits and what we forward, per run, so the delta volume can be measured
-  // against the replay-buffer ceiling and the thinking/text split can be seen
-  // without a debugger. Off by default; one summary line per run when on.
-  const streamStats: StreamStats | null = process.env.CLAUDE_STREAM_DEBUG === '1'
-    ? {
-      sdkTypes: {},
-      kinds: {},
-      textDeltas: 0,
-      thinkingDeltas: 0,
-      subagentDrops: 0,
-      framesSent: 0,
-      maxGapMs: 0,
-      firstDeltaAt: null,
-      lastDeltaAt: null
-    }
-    : null;
-
-  // Every outbound frame goes through the batcher so ordering is preserved by
-  // construction: a buffered delta is flushed before any non-delta frame, never
-  // after the `stream_end` / `complete` that would finalize its row.
-  let terminalSent = false;
-  const deltaBatcher = createDeltaBatcher((message) => {
-    if (message.kind === 'complete' || message.kind === 'error') {
-      terminalSent = true;
-    }
-    // A delta that surfaces after this run's terminal event (or after an abort
-    // was flagged) would resurrect the client's finalized placeholder row, so
-    // it is dropped instead of sent.
-    if (
-      message.kind === 'stream_delta'
-      && (terminalSent || (sessionKey() && abortedSessionIds.has(sessionKey())))
-    ) {
-      return;
-    }
-    if (streamStats) {
-      streamStats.framesSent += 1;
-    }
-    ws.send(message);
-  });
-
-  // The window the SDK reported for this session's model (a resumed session
-  // starts from the one its last run reported), the model the main thread's
-  // assistant rows name, and the budget last published — re-sent with the
-  // right total when the turn's `result` is the first to state the window.
-  let reportedContextWindow: number | null = getReportedClaudeContextWindow(providerSessionId) ?? null;
-  let mainThreadModel: string | null = null;
-  let lastSentTokenBudget: TokenBudget | null = null;
-
-  // A new turn supersedes any earlier one still holding this session's process
-  // open, so held runs cannot stack up across a conversation.
-  if (sessionKey()) {
-    releaseHeldSession(sessionKey()!);
-  }
-
-  // Closes the held stdin, going through the activeSessions entry so
-  // `inputReleased` is set accurately for `askSideQuestion`'s own check —
-  // unless a native side question (`askSideQuestion` below) is still
-  // waiting on this same query. The SDK drops a write made after release
-  // instead of erroring, so releasing under a pending question would have
-  // the CLI cancel it ("Side question cancelled") instead of answering it.
-  // `askSideQuestion`'s `finally` calls this again once the count drops back
-  // to zero, picking the deferred release back up.
-  //
-  // The map entry under this session's key may belong to a newer run that
-  // superseded this one (a turn started while this one was still held) — in
-  // that case `addSession` already released this run's stdin directly via
-  // its own closure when it superseded it, and the entry's pending count and
-  // `releaseInput` belong to the new run, not this one. Only read or write
-  // the entry when it is still this run's own (`entry.instance ===
-  // queryInstance`); otherwise fall back to this run's own closer so a late
-  // call here cannot touch the run that replaced it.
-  //
-  // `isIdleCeiling` is true only when this call is the idle timer itself
-  // firing. A normal call (turn end, background work settling) still defers
-  // under a pending native side question and arms the ceiling as a backstop;
-  // the ceiling's own call must not defer again on top of itself — a side
-  // question the CLI never answers would otherwise hold the process (and its
-  // MCP servers) forever, so the ceiling forces the release through instead.
-  const maybeReleasePromptStream = (isIdleCeiling = false) => {
-    const found = sessionKey() ? getSession(sessionKey()!) : undefined;
-    const entry = found && found.instance === queryInstance ? found : null;
-    if (entry && entry.pendingNativeSideQuestions > 0 && !isIdleCeiling) {
-      entry.releaseDeferred = true;
-      // Re-arm (rather than drop) the same idle ceiling that governs every
-      // other hold, so an unanswered question is rechecked instead of being
-      // left to wait on `askSideQuestion`'s own resolution alone.
-      scheduleRelease();
-      return;
-    }
-    if (entry) {
-      entry.releaseDeferred = false;
-      if (entry.releaseInput) {
-        entry.releaseInput();
-      } else {
-        releasePromptStream();
-      }
-    } else {
-      releasePromptStream();
-    }
-  };
-
-  // Arms (or re-arms) the idle countdown that eventually closes stdin.
-  const scheduleRelease = () => {
-    if (idleReleaseTimer) {
-      clearTimeout(idleReleaseTimer);
-      idleReleaseTimer = null;
-    }
-    idleReleaseTimer = setTimeout(() => {
-      idleReleaseTimer = null;
-      maybeReleasePromptStream(true);
-    }, BG_WAIT_CEILING_MS);
-    // Never let the hold keep the server process alive on its own.
-    idleReleaseTimer?.unref?.();
-  };
-
-  // Hoisted above the try so the catch's cleanup can tell whether this run
-  // still owns the activeSessions entry (or was superseded by a newer run).
-  let queryInstance: ClaudeQuery | null = null;
-  const filterAssistantStreamSnapshots = createClaudeAssistantStreamFilter();
-
-  // Delivers a message into this run while its turn is going. Priority `next`
-  // makes the CLI read it at the next tool-call boundary, without stopping the
-  // turn; a turn that ends before one runs it as a follow-up turn instead.
-  // Refused once the turn has been reported complete: the client then sends
-  // it as an ordinary new turn.
-  const steerIntoTurn: SteerInput = async ({ command: steerCommand, images, files, messageId }) => {
-    if (turnCompleteSent) {
+  let connectionForCallbacks: LiveClaudeConnection | null = null;
+  const callbackTurn = () => connectionForCallbacks?.turn ?? null;
+  const callbackSessionId = () =>
+    callbackTurn()?.appSessionId
+    ?? connectionForCallbacks?.appSessionId
+    ?? connectionForCallbacks?.providerSessionId
+    ?? null;
+  const callbackSessionSummary = () =>
+    callbackTurn()?.sessionSummary ?? connectionForCallbacks?.lastSessionSummary;
+  const callbackSend = (message: AnyRecord) => {
+    const turn = callbackTurn();
+    if (!turn) {
       return false;
     }
-    const [steerMessage] = await buildPromptMessages(steerCommand, images, files, options.cwd);
-    // Reading attachments takes a moment; the turn may have ended meanwhile.
-    if (turnCompleteSent || !steerMessage) {
-      return false;
-    }
-    pendingSteerIds.add(messageId);
-    steeredMessageIds.add(messageId);
-    const pushed = pushPromptMessage({ ...steerMessage, priority: 'next', uuid: messageId });
-    if (!pushed) {
-      pendingSteerIds.delete(messageId);
-      steeredMessageIds.delete(messageId);
-    }
-    return pushed;
+    turn.deltaBatcher.send(message as never);
+    return true;
+  };
+  const callbackEmitNotification = (event: unknown) => {
+    const userId = (callbackTurn()?.writer as AnyRecord)?.userId
+      ?? connectionForCallbacks?.lastUserId
+      ?? (ws as AnyRecord)?.userId
+      ?? null;
+    notifyUserIfEnabled({ userId, event });
   };
 
+  let createdTurn: ClaudeTurn | null = null;
   try {
     const resolvedModel = await context.resolveResumeModel(sessionId, options.model);
     let effortModels: ProviderModelsDefinition = CLAUDE_PREDEFINED_MODELS;
@@ -1469,13 +2002,6 @@ async function queryClaudeSDK(
       sdkOptions.mcpServers = withAgentMcpParentSessionId(mcpServers, sessionId);
     }
 
-    // A configured settings file (claude --settings) is loaded for the run.
-    // The SDK accepts either a path string OR an inline object, so:
-    //  - default path: mapCliOptionsToSDK already assigned the path — keep it.
-    //  - ultracode (inline object): merge the file's settings under the object
-    //    so the relay config still applies at ultracode effort.
-    // A missing or unreadable file must never take the run down: skip it with
-    // a warning and fall back to whatever the user gets without configuring one.
     if (typeof settingsFile === 'string' && settingsFile.trim()) {
       const settingsPath = settingsFile.trim();
       let accessible = true;
@@ -1507,49 +2033,40 @@ async function queryClaudeSDK(
       }
     }
 
-    // Makes the CLI echo each message it reads from stdin, at the moment it
-    // reads it. For a steered message that echo is the only word on when — and
-    // whether — Claude actually took it in; the run loop below drops every
-    // other echo, so nothing else changes on screen.
     sdkOptions.extraArgs = { ...(sdkOptions.extraArgs || {}), 'replay-user-messages': null };
 
-    // Every turn uses streaming input so stdin stays open past the turn's
-    // `result`. The message list is reusable, but each query attempt needs its
-    // own stream because an async generator cannot be replayed once consumed.
     const promptMessages = await buildPromptMessages(command, options.images, options.files, options.cwd);
+    const settingsDigest = await digestClaudeSettingsFile(settingsFile);
+    const forceFresh = Boolean(options.resumeAnchorId || options.resumeFromScratch);
+    const signature = buildClaudeLaunchSignature({
+      appSessionId,
+      options,
+      sdkOptions,
+      settingsDigest,
+      forceFresh,
+    });
 
     sdkOptions.hooks = {
       Notification: [{
         matcher: '',
         hooks: [async (input: AnyRecord) => {
           const message = typeof input?.message === 'string' ? input.message : 'Claude requires your attention.';
-          // Notifications are app-facing, so they carry the app session id.
-          emitNotification(notificationEvent({
+          const sid = callbackSessionId();
+          callbackEmitNotification(notificationEvent({
             provider: 'claude',
-            sessionId: sessionId || capturedSessionId || null,
+            sessionId: sid,
             kind: 'action_required',
             code: 'agent.notification',
-            meta: { message, sessionName: sessionSummary },
+            meta: { message, sessionName: callbackSessionSummary() },
             severity: 'warning',
             requiresUserAction: true,
-            dedupeKey: `claude:hook:notification:${sessionId || capturedSessionId || 'none'}:${message}`
+            dedupeKey: `claude:hook:notification:${sid || 'none'}:${message}`
           }));
           return {};
         }]
       }]
     };
 
-    // An MCP server asking the person for input mid-call ("elicitation"). The
-    // CLI declares form and URL elicitation support to every server, and without
-    // this callback the SDK answers each request with `decline` itself — the
-    // server is told a person refused when nobody was shown anything. The
-    // request takes the permission round trip so it reaches every attached tab,
-    // survives a refresh and raises a notification. There is no timeout here:
-    // the server keeps its own, and an abort arrives through the signal.
-    // An unattended run (commit-message generation, and an agent-API run unless
-    // its caller passed `unattended: false`) has nobody to show the form to, so
-    // it leaves the callback unset: the SDK then declines at once, rather than
-    // the run waiting on an answer that cannot come.
     if (!options.unattended) {
       sdkOptions.onElicitation = async (request: ElicitationRequest, elicitationOptions: { signal: AbortSignal }) => {
         const requestId = createRequestId();
@@ -1565,52 +2082,50 @@ async function queryClaudeSDK(
           description: request.description,
         };
         const serverLabel = request.displayName || request.serverName;
-        deltaBatcher.send(createNormalizedMessage({ kind: 'permission_request', requestId, toolName: MCP_ELICITATION_TOOL_NAME, input, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
-        emitNotification(notificationEvent({
+        const sid = callbackSessionId();
+        callbackSend(createNormalizedMessage({
+          kind: 'permission_request',
+          requestId,
+          toolName: MCP_ELICITATION_TOOL_NAME,
+          input,
+          sessionId: sid,
           provider: 'claude',
-          sessionId: sessionId || capturedSessionId || null,
+        }));
+        callbackEmitNotification(notificationEvent({
+          provider: 'claude',
+          sessionId: callbackTurn()?.appSessionId ?? connectionForCallbacks?.appSessionId ?? sid,
           kind: 'action_required',
           code: 'agent.notification',
-          meta: { message: `${serverLabel} asks: ${request.message}`, sessionName: sessionSummary },
+          meta: { message: `${serverLabel} asks: ${request.message}`, sessionName: callbackSessionSummary() },
           severity: 'warning',
           requiresUserAction: true,
-          dedupeKey: `claude:elicitation:${sessionId || capturedSessionId || 'none'}:${requestId}`
+          dedupeKey: `claude:elicitation:${callbackTurn()?.appSessionId ?? connectionForCallbacks?.appSessionId ?? sid ?? 'none'}:${requestId}`
         }));
 
         const decision = await waitForToolApproval(requestId, {
           timeoutMs: 0,
           signal: elicitationOptions?.signal,
           metadata: {
-            _sessionId: sessionId || capturedSessionId || null,
+            _sessionId: sid,
             _toolName: MCP_ELICITATION_TOOL_NAME,
             _input: input,
             _receivedAt: new Date(),
           },
           onCancel: (reason: string) => {
-            deltaBatcher.send(createNormalizedMessage({ kind: 'permission_cancelled', requestId, reason, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+            callbackSend(createNormalizedMessage({ kind: 'permission_cancelled', requestId, reason, sessionId: sid, provider: 'claude' }));
           }
         });
         if (decision && !decision.cancelled) {
-          // Same as canUseTool: retract the answered prompt on every attached tab.
-          deltaBatcher.send(createNormalizedMessage({ kind: 'permission_resolved', requestId, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+          callbackSend(createNormalizedMessage({ kind: 'permission_resolved', requestId, sessionId: sid, provider: 'claude' }));
         }
         return toElicitationResult(decision, request.mode);
       };
     }
 
-    // Caveat: in 'auto' and 'bypassPermissions' modes the SDK resolves approval
-    // at the permission-mode step and skips this callback, so interactive tools
-    // (AskUserQuestion, ExitPlanMode) won't reach the UI — the classifier/bypass
-    // auto-approves them and the model acts on a generated answer. Move these
-    // tools to a PreToolUse hook (runs before the mode check) if we need them
-    // to work in those modes.
     sdkOptions.canUseTool = async (toolName: string, input: unknown, context?: { signal?: AbortSignal }) => {
       const requiresInteraction = TOOLS_REQUIRING_INTERACTION.has(toolName);
+      const sid = callbackSessionId();
 
-      // A scheduled run has no socket and therefore no one to answer. Waiting
-      // on an interactive prompt would hold the run — and its session — open
-      // forever (these tools use an infinite timeout), so the tool is refused
-      // immediately and the model is told why.
       if (requiresInteraction && options.unattended) {
         return {
           behavior: 'deny',
@@ -1638,10 +2153,6 @@ async function queryClaudeSDK(
         }
       }
 
-      // An unattended run has no approval UI. Sending a permission request
-      // would only wait out the default timeout and then deny, stalling the
-      // turn for a person who is not there. Fail at once with a usable next
-      // step so the model can adapt or report the blocker.
       if (options.unattended) {
         return {
           behavior: 'deny',
@@ -1650,31 +2161,36 @@ async function queryClaudeSDK(
       }
 
       const requestId = createRequestId();
-      deltaBatcher.send(createNormalizedMessage({ kind: 'permission_request', requestId, toolName, input, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
-      emitNotification(notificationEvent({
+      callbackSend(createNormalizedMessage({
+        kind: 'permission_request',
+        requestId,
+        toolName,
+        input,
+        sessionId: sid,
         provider: 'claude',
-        sessionId: sessionId || capturedSessionId || null,
+      }));
+      callbackEmitNotification(notificationEvent({
+        provider: 'claude',
+        sessionId: callbackTurn()?.appSessionId ?? connectionForCallbacks?.appSessionId ?? sid,
         kind: 'action_required',
         code: 'permission.required',
-        meta: { toolName, sessionName: sessionSummary },
+        meta: { toolName, sessionName: callbackSessionSummary() },
         severity: 'warning',
         requiresUserAction: true,
-        dedupeKey: `claude:permission:${sessionId || capturedSessionId || 'none'}:${requestId}`
+        dedupeKey: `claude:permission:${callbackTurn()?.appSessionId ?? connectionForCallbacks?.appSessionId ?? sid ?? 'none'}:${requestId}`
       }));
 
       const decision = await waitForToolApproval(requestId, {
         timeoutMs: requiresInteraction ? 0 : undefined,
         signal: context?.signal,
         metadata: {
-          // Keyed by the app session id so `chat.subscribe` can look pending
-          // approvals up directly; provider id only for legacy callers.
-          _sessionId: sessionId || capturedSessionId || null,
+          _sessionId: sid,
           _toolName: toolName,
           _input: input,
           _receivedAt: new Date(),
         },
         onCancel: (reason: string) => {
-          deltaBatcher.send(createNormalizedMessage({ kind: 'permission_cancelled', requestId, reason, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+          callbackSend(createNormalizedMessage({ kind: 'permission_cancelled', requestId, reason, sessionId: sid, provider: 'claude' }));
         }
       });
       if (!decision) {
@@ -1685,12 +2201,7 @@ async function queryClaudeSDK(
         return { behavior: 'deny', message: 'Permission request cancelled' };
       }
 
-      // A client answered. Announce it on the run stream so the replay buffer
-      // and every other attached tab drop the prompt — resolving happens over
-      // the inbound socket only, so without this a mid-run page refresh
-      // replays the `permission_request` with nothing to retract it and the
-      // already-answered prompt resurrects.
-      deltaBatcher.send(createNormalizedMessage({ kind: 'permission_resolved', requestId, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+      callbackSend(createNormalizedMessage({ kind: 'permission_resolved', requestId, sessionId: sid, provider: 'claude' }));
 
       if (decision.allow) {
         if (decision.rememberEntry && typeof decision.rememberEntry === 'string') {
@@ -1707,439 +2218,120 @@ async function queryClaudeSDK(
       return { behavior: 'deny', message: decision.message ?? 'User denied tool use' };
     };
 
-    // The SDK's own `query`, unless the caller supplies one (tests script the
-    // stream to drive the hold logic below without a CLI process).
     const createQuery = context.createQuery ?? query;
-    let heldPrompt = createHeldPromptStream(promptMessages);
-    releasePromptStream = heldPrompt.release;
-    pushPromptMessage = heldPrompt.push;
-    try {
-      queryInstance = createQuery({
-        prompt: heldPrompt.stream as AsyncIterable<SDKUserMessage>,
-        options: sdkOptions
-      });
-    } catch (hookError) {
-      // Older/newer SDK versions may not accept hook shapes yet.
-      // Keep notification behavior operational via runtime events even if hook registration fails.
-      console.warn('Failed to initialize Claude query with hooks, retrying without hooks:', (hookError as Error)?.message || hookError);
-      delete sdkOptions.hooks;
-      // Discard the abandoned stream and build a fresh one for the retry.
-      heldPrompt.release();
-      heldPrompt = createHeldPromptStream(promptMessages);
-      releasePromptStream = heldPrompt.release;
-      pushPromptMessage = heldPrompt.push;
-      queryInstance = createQuery({
-        prompt: heldPrompt.stream as AsyncIterable<SDKUserMessage>,
-        options: sdkOptions
-      });
+    if (appSessionId) {
+      const existing = claudeQueryPool.peek(appSessionId);
+      if (existing?.busy) {
+        releaseHeldSession(appSessionId);
+      }
     }
 
-    // Track the query instance for abort capability
-    if (sessionKey()) {
-      addSession(sessionKey()!, queryInstance, ws, releasePromptStream, steerIntoTurn);
-    }
+    const acquisition = await claudeQueryPool.acquire(appSessionId, signature, () => {
+      const heldPrompt = createHeldPromptStream([]);
+      const connection = {
+        appSessionId,
+        pooled: Boolean(appSessionId),
+        signature,
+        query: null as unknown as ClaudeQuery,
+        stream: heldPrompt,
+        turn: null,
+        state: 'idle' as const,
+        providerSessionId,
+        sessionCreatedSent: Boolean(providerSessionId),
+        inputReleased: false,
+        reportedContextWindow: getReportedClaudeContextWindow(providerSessionId) ?? null,
+        entry: null,
+        lastSessionSummary: sessionSummary,
+        lastUserId: (ws as AnyRecord)?.userId ?? null,
+        disposed: false,
+        canClose: () => !connection.entry || connection.entry.pendingNativeSideQuestions <= 0,
+        close: async () => { await discardConnection(connection); },
+      } as LiveClaudeConnection;
 
-    // Settles a turn whose `result` has arrived: tells the client the turn is
-    // over, then holds the process for background work or lets it go.
-    const settleTurnResult = () => {
-      // The turn is done as far as the client is concerned.
-      const abortPending = sessionKey() ? abortedSessionIds.has(sessionKey()) : false;
-      const stillOutstanding = backgroundWork.hasOutstanding(sessionKey()!);
-      if (!turnCompleteSent && !abortPending) {
-        turnCompleteSent = true;
-        deltaBatcher.send(createCompleteMessage({ provider: 'claude', sessionId: capturedSessionId || sessionId || null, exitCode: 0 }));
-        notifyRunStopped({
-          userId: ws?.userId || null,
-          provider: 'claude',
-          sessionId: sessionId || capturedSessionId || null,
-          sessionName: sessionSummary,
-          stopReason: 'completed'
+      connectionForCallbacks = connection;
+      let queryInstance: ClaudeQuery;
+      try {
+        queryInstance = createQuery({
+          prompt: heldPrompt.stream as AsyncIterable<SDKUserMessage>,
+          options: sdkOptions
         });
-      } else if (heldForBackgroundWork && !abortPending && !stillOutstanding) {
-        // A result after the turn already reported complete means the work we
-        // held the process open for has finished and pushed a follow-up turn
-        // — the last of it, when nothing else is still running.
-        notifyBackgroundWorkCompleted({
-          userId: ws?.userId || null,
-          provider: 'claude',
-          sessionId: sessionId || capturedSessionId || null,
-          sessionName: sessionSummary
-        });
-      }
-      // The turn is over again, so re-close the delta gate: only a held run's
-      // next follow-up `message_start` may re-open it. Applied after the
-      // `complete` above, whose flush must still carry the turn's final deltas,
-      // and unconditionally — an aborted turn sends no `complete` but its gate
-      // must close just the same.
-      terminalSent = true;
-      // Work started during this turn, or work from an earlier turn that
-      // has not settled yet (a follow-up turn reports one task in while
-      // another is still going), is still running. Hold the process open
-      // so it can finish and report back in a follow-up turn; the ceiling
-      // is only a backstop for work that never reports.
-      //
-      // The release when the last task settles is this same branch on the
-      // follow-up turn the CLI pushes for it, not the settling event
-      // itself: closing stdin at that moment would cut the turn that
-      // relays the task's result.
-      //
-      // When the turn reported its tasks, the tracker is the whole truth: an
-      // Agent call without `run_in_background` is scored as background by
-      // `startsBackgroundWork`, but the CLI runs it in the foreground and
-      // it has settled before this `result` — holding for it kept a process
-      // alive for the full ceiling with nothing outstanding.
-      const holdForTurn = sawTaskEventThisTurn ? stillOutstanding : backgroundWorkPending || stillOutstanding;
-      backgroundWorkPending = false;
-      sawTaskEventThisTurn = false;
-      if (holdForTurn) {
-        heldForBackgroundWork = true;
-        scheduleRelease();
-      } else {
-        // Either nothing was backgrounded, or the background work just
-        // reported in — let the CLI exit now, as it always has (unless a
-        // native side question is still in flight; see
-        // `maybeReleasePromptStream`).
-        heldForBackgroundWork = false;
-        maybeReleasePromptStream();
-      }
-    };
-
-    // A turn that ended with steered messages still unread waits for the
-    // follow-up turn the CLI starts for them. It starts at once (its `init`
-    // arrives within milliseconds); the grace timer only covers a CLI that
-    // drops them instead, so the run cannot sit "processing" until the idle
-    // ceiling with nothing coming.
-    const awaitSteerFollowUp = () => {
-      if (steerFollowUpTimer) {
-        clearTimeout(steerFollowUpTimer);
-      }
-      steerFollowUpTimer = setTimeout(() => {
-        steerFollowUpTimer = null;
-        console.warn(`[Claude SDK] Steered message(s) never started a follow-up turn for session ${sessionKey()}; ending the run.`);
-        pendingSteerIds.clear();
-        settleTurnResult();
-      }, STEER_FOLLOW_UP_GRACE_MS);
-      steerFollowUpTimer.unref?.();
-    };
-
-    // Process streaming messages
-    console.log('Starting async generator loop for session:', capturedSessionId || 'NEW');
-    for await (const rawMessage of queryInstance) {
-      const message = rawMessage as AnyRecord;
-      if (!KNOWN_CLAUDE_SDK_MESSAGE_TYPES.has(String(message.type))) {
-        reportUnknownProviderEvent('claude', `type:${typeof message.type === 'string' ? message.type : 'missing'}`);
-      }
-      // Capture session ID from first message
-      if (message.session_id && !capturedSessionId) {
-
-        capturedSessionId = message.session_id;
-        addSession(sessionKey()!, queryInstance, ws, releasePromptStream, steerIntoTurn);
-
-        // Set session ID on writer
-        if (ws.setSessionId && typeof ws.setSessionId === 'function') {
-          ws.setSessionId(capturedSessionId!);
-        }
-
-        // Send session-created event only once for sessions with nothing to resume
-        if (!providerSessionId && !sessionCreatedSent) {
-          sessionCreatedSent = true;
-          deltaBatcher.send(createNormalizedMessage({ kind: 'session_created', newSessionId: capturedSessionId, sessionId: capturedSessionId, provider: 'claude' }));
-        }
-      } else {
-        // session_id already captured
-      }
-
-      // A run held open for background work receives follow-up turns after the
-      // first turn's `complete` already went out. That complete closed the
-      // delta gate (`terminalSent`) so nothing could trail it, but a follow-up
-      // turn streams like any other: `message_start` opens its first assistant
-      // message, so re-open the gate here. Gated on the hold so an unheld run
-      // can never re-open it and leak a delta past its own complete.
-      if (heldForBackgroundWork && message.type === 'stream_event' && message.event?.type === 'message_start') {
-        terminalSent = false;
-      }
-
-      if (streamStats) {
-        const sdkType = typeof message.type === 'string' ? message.type : 'unknown';
-        streamStats.sdkTypes[sdkType] = (streamStats.sdkTypes[sdkType] || 0) + 1;
-        if (sdkType === 'stream_event' && message.event?.type === 'content_block_delta') {
-          const deltaType = message.event.delta?.type;
-          if (deltaType === 'thinking_delta') {
-            streamStats.thinkingDeltas += 1;
-          } else if (deltaType === 'text_delta') {
-            streamStats.textDeltas += 1;
-          }
-          const now = Date.now();
-          if (streamStats.lastDeltaAt === null) {
-            streamStats.firstDeltaAt = now;
-          } else {
-            streamStats.maxGapMs = Math.max(streamStats.maxGapMs, now - streamStats.lastDeltaAt);
-          }
-          streamStats.lastDeltaAt = now;
+      } catch (hookError) {
+        console.warn('Failed to initialize Claude query with hooks, retrying without hooks:', (hookError as Error)?.message || hookError);
+        delete sdkOptions.hooks;
+        heldPrompt.release();
+        const retryPrompt = createHeldPromptStream([]);
+        connection.stream = retryPrompt;
+        try {
+          queryInstance = createQuery({
+            prompt: retryPrompt.stream as AsyncIterable<SDKUserMessage>,
+            options: sdkOptions
+          });
+        } catch (retryError) {
+          retryPrompt.release();
+          throw retryError;
         }
       }
+      connection.query = queryInstance;
+      return connection;
+    });
 
-      // The follow-up turn for unread steered messages has started; its own
-      // `result` ends the run.
-      if (steerFollowUpTimer && message.type === 'system' && message.subtype === 'init') {
-        clearTimeout(steerFollowUpTimer);
-        steerFollowUpTimer = null;
-      }
+    const connection = acquisition.value;
+    connection.pooled = acquisition.pooled;
+    connectionForCallbacks = connection;
+    if (!acquisition.reused) {
+      // A fresh connection starts from the prompt pushed below; a reused
+      // connection already has its pump running.
+      startConnectionPump(connection);
+    }
 
-      // The CLI's echo of a message it read from stdin (see `extraArgs`).
-      if (message.type === 'user' && message.isReplay === true) {
-        const echoedId = typeof message.uuid === 'string' ? message.uuid : '';
-        pendingSteerIds.delete(echoedId);
-        if (steeredMessageIds.has(echoedId)) {
-          if (steerFollowUpTimer && pendingSteerIds.size === 0) {
-            clearTimeout(steerFollowUpTimer);
-            steerFollowUpTimer = null;
-          }
-          // Shown now, where Claude read it, on every tab watching the run.
-          for (const steered of context.normalizeMessage(transformMessage(message), capturedSessionId || sessionId || null)) {
-            // A message read mid-turn is stored as an attachment of the turn,
-            // not a user row of its own, so it is no anchor for editing.
-            delete steered.transcriptAnchorId;
-            deltaBatcher.send(steered);
-          }
-        }
-        continue;
-      }
+    const turn = makeTurn(connection, {
+      appSessionId,
+      sessionSummary,
+      writer: ws,
+      options,
+      context,
+    });
+    createdTurn = turn;
+    connection.turn = turn;
+    connection.state = 'turn';
+    attachSteerInput(turn);
+    activateConnectionForTurn(connection, turn);
 
-      // Transform and normalize message via adapter
-      const transformedMessage = transformMessage(filterAssistantStreamSnapshots(message));
-      const sid = capturedSessionId || sessionId || null;
-
-      // Use adapter to normalize SDK events into NormalizedMessage[]
-      const normalized = context.normalizeMessage(transformedMessage, sid);
-      for (const msg of normalized) {
-        if (streamStats) {
-          streamStats.kinds[msg.kind] = (streamStats.kinds[msg.kind] || 0) + 1;
-        }
-        // Preserve parentToolUseId from SDK wrapper for subagent tool grouping
-        if (transformedMessage.parentToolUseId && !msg.parentToolUseId) {
-          msg.parentToolUseId = transformedMessage.parentToolUseId;
-        }
-        if (isSubagentPromptEcho(msg)) {
-          continue;
-        }
-        // Subagent partial frames must stay out of the main thread (§2.3).
-        if (isSubagentPartialEvent(msg)) {
-          if (streamStats) {
-            streamStats.subagentDrops += 1;
-          }
-          continue;
-        }
-        deltaBatcher.send(msg);
-      }
-
-      if (
-        message.type === 'assistant'
-        && !message.parent_tool_use_id
-        && typeof message.message?.model === 'string'
-        && message.message.model !== '<synthetic>'
-      ) {
-        mainThreadModel = message.message.model;
-      }
-
-      // Only a turn's `result` states the window of the model that served it.
-      const turnContextWindow = readReportedContextWindow(message, mainThreadModel);
-      const contextWindowChanged = Boolean(turnContextWindow) && turnContextWindow !== reportedContextWindow;
-      if (turnContextWindow) {
-        reportedContextWindow = turnContextWindow;
-        rememberClaudeContextWindow(message.session_id || capturedSessionId, turnContextWindow);
-        if (contextWindowChanged && sessionKey()) {
-          // A history page cached before this turn ended carries the old total.
-          sessionHistoryCache.invalidate(sessionKey());
-        }
-      }
-
-      // Extract and send token budget updates from assistant usage payloads,
-      // falling back to the turn's cumulative bill only for SDK builds that
-      // report no per-assistant usage at all.
-      let tokenBudgetData = extractTokenBudget(message, reportedContextWindow)
-        || (assistantBudgetSent ? null : extractCumulativeTokenBudget(message, reportedContextWindow));
-      if (
-        !tokenBudgetData
-        && turnContextWindow
-        && lastSentTokenBudget
-        && lastSentTokenBudget.total !== turnContextWindow
-      ) {
-        // The reading stands; only the window it is measured against was wrong.
-        tokenBudgetData = { ...(lastSentTokenBudget as TokenBudget), total: turnContextWindow };
-      }
-      if (tokenBudgetData) {
-        // Only suppress the turn's cumulative `result` bill when an assistant
-        // message actually carried a non-zero budget. The SDK reports a
-        // zero-valued usage on some assistant frames; treating those as
-        // "budget sent" left the real totals on the trailing `result` unread.
-        if (message.type === 'assistant' && (tokenBudgetData.inputTokens > 0 || tokenBudgetData.outputTokens > 0)) {
-          assistantBudgetSent = true;
-        }
-        lastSentTokenBudget = tokenBudgetData;
-        deltaBatcher.send(createNormalizedMessage({ kind: 'status', text: 'token_budget', tokenBudget: tokenBudgetData, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
-      }
-
-      if (startsBackgroundWork(message)) {
-        backgroundWorkPending = true;
-      }
-      if (message.type === 'system' && message.subtype === 'task_started') {
-        sawTaskEventThisTurn = true;
-      }
-      backgroundWork.apply(sessionKey()!, message);
-
-      // A task the user stopped gets no follow-up turn from the CLI — only its
-      // `stopped` notification — so when that was the last outstanding task
-      // nothing will ever push the `result` the release below waits for, and
-      // the process would sit until the idle ceiling. Release it here. A
-      // completed task is different: the CLI relays its result in a turn of
-      // its own, which closing stdin now would cut short.
-      if (
-        heldForBackgroundWork
-        && message.type === 'system'
-        && message.subtype === 'task_notification'
-        && message.status === 'stopped'
-        && !backgroundWork.hasOutstanding(sessionKey()!)
-      ) {
-        heldForBackgroundWork = false;
-        maybeReleasePromptStream();
-      }
-
-      if (message.type === 'result') {
-        if (streamStats) {
-          // Flush first so framesSent reflects the run's final total.
-          deltaBatcher.flush();
-          const deltaSpanMs = streamStats.firstDeltaAt !== null && streamStats.lastDeltaAt !== null
-            ? streamStats.lastDeltaAt - streamStats.firstDeltaAt
-            : 0;
-          console.log('[claude-stream-debug]', JSON.stringify({
-            sessionId: capturedSessionId || sessionId || null,
-            textDeltas: streamStats.textDeltas,
-            thinkingDeltas: streamStats.thinkingDeltas,
-            framesSent: streamStats.framesSent,
-            subagentDrops: streamStats.subagentDrops,
-            maxGapMs: streamStats.maxGapMs,
-            deltaSpanMs,
-            kinds: streamStats.kinds,
-            sdkTypes: streamStats.sdkTypes
-          }));
-        }
-
-        const abortPending = sessionKey() ? abortedSessionIds.has(sessionKey()) : false;
-        if (pendingSteerIds.size > 0 && !abortPending) {
-          // The turn ended before Claude reached a tool-call boundary, so the
-          // steered messages it never read are still queued in the CLI, which
-          // runs them as a follow-up turn on this same process. The run is not
-          // over for the client yet, and stdin must stay open for that turn.
-          awaitSteerFollowUp();
-        } else {
-          settleTurnResult();
-        }
-      } else if (idleReleaseTimer) {
-        // Background activity after the turn — push the countdown back out.
-        scheduleRelease();
+    for (const promptMessage of promptMessages) {
+      if (!connection.stream.push(promptMessage)) {
+        throw new Error('Claude query input stream was released before the prompt could be sent.');
       }
     }
 
-    // Clean up session on completion — only while this run still owns the map
-    // entry. A superseding run may have replaced it, and deleting here would
-    // strand that run.
-    if (sessionKey() && getSession(sessionKey()!)?.instance === queryInstance) {
-      removeSession(sessionKey()!);
-    }
-
-    // A superseded run winds down silently: the map entry, the abort flag,
-    // and all client-facing events belong to the run that replaced it.
-    const superseded = supersededInstances.has(queryInstance);
-
-    // Send the terminal completion event — skipped for aborted runs, whose
-    // terminal `complete` (aborted: true) was already sent by abort-session, and
-    // for runs that already reported completion when their `result` arrived.
-    const wasAborted = !superseded && sessionKey() ? abortedSessionIds.delete(sessionKey()!) : false;
-    if (!turnCompleteSent && !superseded) {
-      turnCompleteSent = true;
-      if (!wasAborted) {
-        deltaBatcher.send(createCompleteMessage({ provider: 'claude', sessionId: capturedSessionId || sessionId || null, exitCode: 0 }));
-      }
-      notifyRunStopped({
-        userId: ws?.userId || null,
-        provider: 'claude',
-        sessionId: sessionId || capturedSessionId || null,
-        sessionName: sessionSummary,
-        stopReason: wasAborted ? 'aborted' : 'completed'
-      });
-    }
-    // Complete
-
+    await turn.runPromise;
   } catch (error) {
+    if (createdTurn && createdTurn.connection) {
+      await failTurn(createdTurn.connection, createdTurn, error);
+      return;
+    }
     console.error('SDK query error:', error);
-
-    // Clean up session on error — only while this run still owns the map entry
-    // (a superseding run may have replaced it).
-    if (sessionKey() && getSession(sessionKey()!)?.instance === queryInstance) {
-      removeSession(sessionKey()!);
-    }
-
-    if (queryInstance && supersededInstances.has(queryInstance)) {
-      // Interrupted because a newer run took over this session id; that run
-      // owns the abort flag and all further client-facing events.
-      return;
-    }
-
-    const wasAborted = sessionKey() ? abortedSessionIds.delete(sessionKey()!) : false;
-    if (wasAborted) {
-      // The abort already produced the terminal complete; a generator throw
-      // caused by interrupt() is expected noise, not a user-facing error. It
-      // is still a cancelled run, reported the same way as when the stream
-      // ends after the interrupt.
-      if (!turnCompleteSent) {
-        notifyRunStopped({
-          userId: ws?.userId || null,
-          provider: 'claude',
-          sessionId: sessionId || capturedSessionId || null,
-          sessionName: sessionSummary,
-          stopReason: 'aborted'
-        });
-      }
-      return;
-    }
-
-    // Check if Claude CLI is installed for a clearer error message
-    const installed = await context.isProviderInstalled();
+    const installed = await context.isProviderInstalled().catch(() => true);
     const errorContent = !installed
       ? 'Claude Code is not installed. Please install it first: https://docs.anthropic.com/en/docs/claude-code'
       : (error as Error).message;
-
-    // Send error to WebSocket, then the terminal complete. A run that already
-    // reported completion and then failed during its post-turn hold still
-    // surfaces the error, but must not emit a second terminal complete.
-    deltaBatcher.send(createNormalizedMessage({ kind: 'error', content: errorContent, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
-    if (!turnCompleteSent) {
-      deltaBatcher.send(createCompleteMessage({ provider: 'claude', sessionId: capturedSessionId || sessionId || null, exitCode: 1 }));
-    }
-    notifyRunFailed({
-      userId: ws?.userId || null,
+    ws.send(createNormalizedMessage({
+      kind: 'error',
+      content: errorContent,
+      sessionId: providerSessionId || appSessionId || null,
       provider: 'claude',
-      sessionId: sessionId || capturedSessionId || null,
+    }));
+    ws.send(createCompleteMessage({
+      provider: 'claude',
+      sessionId: providerSessionId || appSessionId || null,
+      exitCode: 1,
+    }));
+    notifyRunFailed({
+      userId: (ws as AnyRecord)?.userId ?? null,
+      provider: 'claude',
+      sessionId: appSessionId || providerSessionId || null,
       sessionName: sessionSummary,
-      error
+      error,
     });
-  } finally {
-    // Drop any delta still buffered when the run unwinds. Normal completion
-    // already flushed through the terminal `complete`; anything left belongs
-    // to an aborted or superseded run and must not be sent.
-    deltaBatcher.dispose();
-    // Always close stdin — otherwise an aborted or failed run leaves the CLI
-    // process (and its MCP servers) alive until the server exits.
-    if (idleReleaseTimer) {
-      clearTimeout(idleReleaseTimer);
-      idleReleaseTimer = null;
-    }
-    if (steerFollowUpTimer) {
-      clearTimeout(steerFollowUpTimer);
-      steerFollowUpTimer = null;
-    }
-    releasePromptStream();
   }
 }
 
@@ -2151,11 +2343,12 @@ async function queryClaudeSDK(
 async function abortClaudeSDKSession(sessionId: string) {
   const session = getSession(sessionId);
 
-  if (!session) {
+  if (!session || session.status !== 'active') {
     console.log(`Session ${sessionId} not found`);
     return false;
   }
 
+  const connection = session.connection;
   try {
     console.log(`Aborting SDK session: ${sessionId}`);
 
@@ -2168,12 +2361,17 @@ async function abortClaudeSDKSession(sessionId: string) {
 
     // Release the held stdin stream; without this the CLI stays up for the rest
     // of the post-turn hold even though the user cancelled.
-    session.releaseInput?.();
+    releaseConnectionInput(connection);
 
     // Update session status
     session.status = 'aborted';
 
-    // Clean up session
+    // Clean up session and keep the winding-down query out of the pool so a
+    // new turn starts fresh instead of writing into an interrupted process.
+    if (connection.appSessionId) {
+      claudeQueryPool.remove(connection.appSessionId, connection);
+    }
+    removeActiveEntriesFor(connection);
     removeSession(sessionId);
 
     return true;
@@ -2309,7 +2507,9 @@ function getClaudeSDKSessionStartTime(sessionId: string) {
  * @returns {Array<string>} Array of active session IDs
  */
 function getActiveClaudeSDKSessions() {
-  return getAllSessions();
+  return Array.from(activeSessions.entries())
+    .filter(([, session]) => session.status === 'active')
+    .map(([sessionId]) => sessionId);
 }
 
 /**
@@ -2377,19 +2577,23 @@ async function askSideQuestion(
   // so a `===` between two values of those two types reads as a mistake.
   const instance = session?.instance as NativeSideQuestionCapableInstance | undefined;
 
-  // A session whose stdin was already released (turn ended with no
-  // background work, or the idle ceiling) still has `instance` around, but
-  // a write into its input stream is silently dropped rather than answered.
-  // The fork path below spawns its own process instead, so it is the only
-  // one that can still reach this session's transcript.
+  // A warmed idle process still has its stdin open and answers natively; one
+  // whose stdin was already released (abort, supersede, discard or the idle
+  // ceiling) still has `instance` around, but a write into its input stream
+  // is silently dropped rather than answered. The fork path below spawns its
+  // own process instead, so it is the only one that can still reach this
+  // session's transcript.
   // `session &&` (not just `instance &&`) narrows `session` itself for the
   // rest of this block, since `instance` was read off it through a cast TS
   // cannot trace back.
   if (session && instance && typeof instance.askSideQuestion === 'function' && !session.inputReleased) {
-    // Counted on the session entry so `queryClaudeSDK`'s
-    // `maybeReleasePromptStream` defers a release requested while this is
-    // still above zero, instead of closing stdin under the question.
+    // Counted on the session entry so the pool will not close this warm
+    // process while the question is in flight, and so an unanswered question
+    // is bounded by the idle ceiling.
     session.pendingNativeSideQuestions = (session.pendingNativeSideQuestions || 0) + 1;
+    if (session.status === 'idle') {
+      armSideQuestionCeiling(session.connection);
+    }
     try {
       const result = await instance.askSideQuestion(request.question, { signal: request.signal });
       const response = result?.response;
@@ -2424,15 +2628,11 @@ async function askSideQuestion(
       }
       return { status: 'error', error: errorMessage(error), answer: '' };
     } finally {
-      // Re-fetched: a mid-run re-registration (`addSession`, once the
-      // provider session id lands) carries this count onto a new entry
-      // object for the same instance, so the one to decrement is whichever
-      // is current now — but only when it is still the entry for the
-      // instance this question was asked on. A turn that superseded this
-      // run while the question was in flight replaced the map entry with
-      // the new run's own (a different `instance`, a `pendingNativeSideQuestions`
-      // count that was never incremented for this question), and must not
-      // be decremented or released on this question's account.
+      // Re-fetched: a mid-run re-activation (once the provider session id
+      // lands) updates the same entry object, while a turn that superseded
+      // this run replaced it with the new run's own entry. Only decrement
+      // the entry that still belongs to the instance this question was asked
+      // on, so a superseded question cannot disturb its replacement.
       const entry = getSession(request.appSessionId);
       // Compared through `unknown`, not through the `NativeSideQuestionCapableInstance`
       // cast above: `entry.instance` is `ClaudeQuery` and `instance` is that
@@ -2441,9 +2641,9 @@ async function askSideQuestion(
       // are (or were) the very same object.
       if (entry && (entry.instance as unknown) === (instance as unknown)) {
         entry.pendingNativeSideQuestions = Math.max(0, (entry.pendingNativeSideQuestions || 0) - 1);
-        if (entry.pendingNativeSideQuestions === 0 && entry.releaseDeferred) {
-          entry.releaseDeferred = false;
-          entry.releaseInput?.();
+        if (entry.pendingNativeSideQuestions === 0 && entry.sideQuestionTimer) {
+          clearTimeout(entry.sideQuestionTimer);
+          entry.sideQuestionTimer = null;
         }
       }
     }
@@ -2455,9 +2655,42 @@ async function askSideQuestion(
   });
 }
 
+/**
+ * Closes the live Claude query belonging to an app session (context clear,
+ * session delete). Stops any in-flight turn and drops the pooled connection.
+ */
+async function disposeClaudeSession(sessionId: string): Promise<void> {
+  const connections = new Set<LiveClaudeConnection>();
+  for (const [key, entry] of activeSessions) {
+    if (key === sessionId || entry.connection.appSessionId === sessionId) {
+      connections.add(entry.connection);
+    }
+  }
+  for (const connection of connections) {
+    await discardConnection(connection);
+  }
+  await claudeQueryPool.disposeSession(sessionId);
+}
+
+/**
+ * Stops every live/pooled Claude query. Used by the server entrypoint's
+ * shutdown hook so a normal server stop leaves no Claude CLI children behind.
+ */
+async function stopAllClaudeQueries(): Promise<void> {
+  const connections = new Set<LiveClaudeConnection>();
+  for (const entry of activeSessions.values()) {
+    connections.add(entry.connection);
+  }
+  await claudeQueryPool.stopAll();
+  for (const connection of connections) {
+    await discardConnection(connection);
+  }
+}
+
 export const claudeRuntime = {
   run: queryClaudeSDK,
   abort: abortClaudeSDKSession,
+  disposeSession: disposeClaudeSession,
   permissions: {
     resolve: resolveToolApproval,
     listPending: getPendingApprovalsForSession,
@@ -2472,6 +2705,8 @@ export const claudeRuntime = {
 export {
   queryClaudeSDK,
   abortClaudeSDKSession,
+  disposeClaudeSession,
+  stopAllClaudeQueries,
   steerClaudeSDKSession,
   listClaudeSDKBackgroundWork,
   stopClaudeSDKTask,

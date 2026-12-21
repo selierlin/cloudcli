@@ -7,6 +7,7 @@ import test from 'node:test';
 import { ClaudeSessionsProvider } from '@/modules/providers/list/claude/claude-sessions.provider.js';
 import { CLAUDE_PREDEFINED_MODELS } from '@/modules/providers/list/claude/claude-models.provider.js';
 import {
+  getClaudeSDKSessionStartTime,
   listClaudeSDKBackgroundWork,
   queryClaudeSDK,
   stopClaudeSDKTask,
@@ -139,7 +140,7 @@ const taskNotification = (taskId: string, toolUseId: string, status: string) => 
 });
 const result = () => ({ type: 'result', subtype: 'success', session_id: NATIVE_ID, result: 'launched', duration_ms: 1, num_turns: 1 });
 
-test('stopping the last outstanding task releases the held process', async () => {
+test('stopping the last outstanding task ends the hold and leaves the process warm', async () => {
   await withRun(async ({ script, sent, done }) => {
     script.emit(init());
     script.emit(toolUse('toolu_wf', 'Workflow', { script: 'export const meta = {}' }));
@@ -166,8 +167,8 @@ test('stopping the last outstanding task releases the held process', async () =>
     await settle();
 
     assert.deepEqual(listClaudeSDKBackgroundWork(), []);
-    assert.equal(script.released(), true, 'the process is let go once nothing is outstanding');
-    void done;
+    await done;
+    assert.equal(script.released(), false, 'the process stays warm for the next turn once nothing is outstanding');
   });
 });
 
@@ -235,7 +236,7 @@ test('a task that reported completed keeps the hold for the turn that relays its
 
     script.emit(result());
     await settle();
-    assert.equal(script.released(), true, 'the follow-up turn\'s result ends the hold');
+    assert.equal(script.released(), false, 'the follow-up turn\'s result ends the hold and leaves the process idle');
   });
 });
 
@@ -250,8 +251,9 @@ test('an agent that ran in the foreground and settled before the result does not
     script.emit(taskNotification('a1', 'toolu_agent', 'completed'));
     script.emit(ack('toolu_agent', 'FOUR', { status: 'completed', agentId: 'a1' }));
     script.emit(result());
-    await waitFor(() => script.released());
+    await waitFor(() => getClaudeSDKSessionStartTime(SESSION_ID) === null);
 
+    assert.equal(script.released(), false, 'an idle process is kept warm, not held for background work');
     assert.deepEqual(listClaudeSDKBackgroundWork(), []);
   });
 });
@@ -351,9 +353,10 @@ test('a held process is still let go when stopping its tasks throws', async () =
     await firstRun;
     second.script.emit(init());
     second.script.emit(result());
+    await waitFor(() => sent.filter((message) => message.kind === 'complete').length >= 2);
+    assert.equal(second.script.released(), false, 'the new turn ran to completion and stays warm');
     second.script.end();
     await secondRun;
-    assert.equal(second.script.released(), true, 'the new turn ran to completion');
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

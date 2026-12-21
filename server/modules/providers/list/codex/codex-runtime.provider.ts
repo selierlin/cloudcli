@@ -878,6 +878,7 @@ async function queryCodex(
   let tracker: CodexBackgroundWorkTracker | null = null;
   let ownEntry: ActiveCodexSession | null = null;
   let heldForBackgroundWork = false;
+  let holdTimedOut = false;
   let holdTimer: NodeJS.Timeout | null = null;
   let activeRunSessionId: string | null = null;
   let keepConnectionAlive = false;
@@ -1187,6 +1188,7 @@ async function queryCodex(
     if (activeCodexSessions.get(initialKey!) === previous) {
       activeCodexSessions.delete(initialKey!);
     }
+    clearCodexActiveRun(initialKey!);
   }
 
   try {
@@ -1367,17 +1369,14 @@ async function queryCodex(
 
     await runSettled;
 
-    const aborted = currentSession()?.status === 'aborted';
+    if (ownEntry?.superseded) {
+      return;
+    }
+    const aborted = ownEntry?.status === 'aborted' || currentSession()?.status === 'aborted';
     if (aborted && !terminalMessage) {
       // A user abort is a cancellation, reported the way Claude reports one,
       // not a failure and not silence.
-      notifyRunStopped({
-        userId: ws?.userId || null,
-        provider: 'codex',
-        sessionId: threadId || sessionId || null,
-        sessionName: sessionSummary,
-        stopReason: 'aborted'
-      });
+      notifyCodexRunAborted();
     }
     if (!aborted) {
       const outcomeSessionId = threadId || sessionId || null;
@@ -1441,13 +1440,57 @@ async function queryCodex(
           sessionName: sessionSummary,
           stopReason: 'completed'
         });
+        // A clean turn leaves its app-server warm for the next turn of this
+        // session, unless background work outlives the turn: then the
+        // connection stays leased until the tracker settles, abort or
+        // supersede (or the silence ceiling fires).
+        keepConnectionAlive = Boolean(connection?.isAlive);
+        if (tracker?.hasOutstanding()) {
+          heldForBackgroundWork = true;
+          holdTimer = setTimeout(() => {
+            holdTimer = null;
+            holdTimedOut = true;
+            releaseHold();
+          }, BACKGROUND_HOLD_CEILING_MS);
+          holdTimer.unref?.();
+          await holdSettled;
+          heldForBackgroundWork = false;
+          finishHold();
+          if (ownEntry?.superseded) {
+            return;
+          }
+          if (ownEntry?.status === 'aborted') {
+            if (!terminalMessage) {
+              notifyCodexRunAborted();
+            }
+            keepConnectionAlive = false;
+            return;
+          }
+          if (holdTimedOut) {
+            // The ceiling is a backstop for work that never reports: stop the
+            // connection instead of parking it (the finally settles reported
+            // tasks as stopped).
+            keepConnectionAlive = false;
+            return;
+          }
+          notifyBackgroundWorkCompleted({
+            userId,
+            provider: 'codex',
+            sessionId: outcomeSessionId,
+            sessionName: sessionSummary,
+          });
+          keepConnectionAlive = Boolean(connection?.isAlive);
+        }
       }
     } else if (!terminalMessage) {
       notifyCodexRunAborted();
     }
 
   } catch (error) {
-    const session = currentSession();
+    if (ownEntry?.superseded) {
+      return;
+    }
+    const session = ownEntry ?? currentSession();
     const runError = error instanceof Error ? error : new Error(String(error));
     const wasAborted =
       session?.status === 'aborted' ||
@@ -1485,14 +1528,32 @@ async function queryCodex(
     }
 
   } finally {
-    deltaBatcher.dispose();
-    if (connection) {
-      await connection.stop();
+    finishHold();
+    if (tracker) {
+      const leftover = tracker.settleAll('stopped');
+      if (leftover.length > 0) {
+        publishTaskChanges(leftover);
+      }
     }
-    // Update session status
-    const session = currentSession();
-    if (session) {
-      session.status = session.status === 'aborted' ? 'aborted' : 'completed';
+    deltaBatcher.dispose();
+    const ownWasAborted = ownEntry?.status === 'aborted';
+    if (ownEntry && !ownEntry.superseded) {
+      ownEntry.status = ownWasAborted ? 'aborted' : 'completed';
+    }
+    const key = sessionKey();
+    if (ownEntry && key && activeCodexSessions.get(key) === ownEntry) {
+      activeCodexSessions.delete(key);
+    }
+    if (activeRunSessionId && !ownEntry?.superseded) {
+      clearCodexActiveRun(activeRunSessionId);
+    }
+    if (lease) {
+      const keep = keepConnectionAlive && !ownWasAborted && !ownEntry?.superseded && Boolean(connection?.isAlive);
+      await lease.release({ keepAlive: keep }).catch((error) => {
+        console.warn('[Codex] Failed to release app-server connection:', error);
+      });
+    } else if (connection) {
+      await connection.stop().catch(() => undefined);
     }
   }
 }
@@ -1516,9 +1577,16 @@ async function abortCodexSession(sessionId: string): Promise<boolean> {
   }
 
   session.status = 'aborted';
+  // Wake a held run (turn completed, background work still tracked) so its
+  // loop can end instead of waiting for the tracker to settle on its own.
+  session.releaseHold();
   // Answer any form this run left open as cancelled before the process that
   // holds the MCP request is killed, so the prompt is retracted from the UI.
   codexApprovals.cancelSession(sessionId, 'aborted');
+  const stopped = session.tracker.settleAll('stopped');
+  if (stopped.length > 0) {
+    session.publishTaskChanges(stopped);
+  }
   try {
     if (session.threadId && session.turnId) {
       await session.connection
@@ -1539,6 +1607,210 @@ async function abortCodexSession(sessionId: string): Promise<boolean> {
   session.finish();
 
   return true;
+}
+
+function isCodexBackgroundPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** Lists the background work every live Codex run still tracks. */
+function listCodexBackgroundWork(): Array<{ sessionId: string; tasks: BackgroundTaskSummary[] }> {
+  const result: Array<{ sessionId: string; tasks: BackgroundTaskSummary[] }> = [];
+  for (const [sessionId, session] of activeCodexSessions) {
+    if (session.status === 'aborted' || session.superseded) {
+      continue;
+    }
+    const tasks = session.tracker.tasks();
+    if (tasks.length > 0) {
+      result.push({ sessionId, tasks });
+    }
+  }
+  return result;
+}
+
+// A repeated ✕ joins the stop already under way instead of sending a second
+// interrupt/terminate.
+const pendingCodexTaskStops = new Map<string, Promise<boolean>>();
+
+function stopCodexBackgroundTask(
+  sessionId: string,
+  taskId: string,
+  confirmMs = BACKGROUND_TASK_STOP_CONFIRM_MS,
+): Promise<boolean> {
+  const key = `${sessionId}\u0000${taskId}`;
+  const pending = pendingCodexTaskStops.get(key);
+  if (pending) {
+    return pending;
+  }
+  const stop = runCodexBackgroundTaskStop(sessionId, taskId, confirmMs)
+    .finally(() => pendingCodexTaskStops.delete(key));
+  pendingCodexTaskStops.set(key, stop);
+  return stop;
+}
+
+/**
+ * Stops one tracked background agent or command.
+ *
+ * Agents are interrupted with `turn/interrupt` on their child thread and
+ * count as stopped only once their child turn settles and leaves the tracker.
+ * Background commands use `thread/backgroundTerminals/terminate` when the
+ * running app-server advertises it (through the capability cache, so a build
+ * without it falls back after one refused call), otherwise the tracked
+ * `processId` is signalled SIGTERM, then SIGKILL. A task that left the tracker
+ * (or whose process is proven gone) is reported stopped; anything else throws
+ * so the user hears the stop failed.
+ */
+async function runCodexBackgroundTaskStop(
+  sessionId: string,
+  taskId: string,
+  confirmMs: number,
+): Promise<boolean> {
+  const session = activeCodexSessions.get(sessionId);
+  const target = session?.tracker.getStopTarget(taskId);
+  if (!session || !target) {
+    return false;
+  }
+  const connection = session.connection;
+  const settleLocally = (status: 'stopped'): boolean => {
+    const change = session.tracker.settleTask(taskId, status);
+    if (change) {
+      session.publishTaskChanges([change]);
+    }
+    return true;
+  };
+  const deadline = Date.now() + confirmMs;
+
+  if (target.kind === 'agent') {
+    if (!target.threadId) {
+      throw new Error(`Codex did not expose the thread for background task "${taskId}".`);
+    }
+    try {
+      await connection.request(
+        'turn/interrupt',
+        {
+          threadId: target.threadId,
+          ...(target.turnId ? { turnId: target.turnId } : {}),
+        },
+        TURN_INTERRUPT_TIMEOUT_MS,
+      );
+    } catch (error) {
+      if (!connection.isAlive) {
+        return settleLocally('stopped');
+      }
+      throw error;
+    }
+    while (session.tracker.has(taskId)) {
+      if (!connection.isAlive) {
+        return settleLocally('stopped');
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Codex acknowledged the stop, but background task "${taskId}" is still running.`);
+      }
+      await sleep(50);
+    }
+    return true;
+  }
+
+  const method = 'thread/backgroundTerminals/terminate';
+  let terminatedByRpc = false;
+  if (target.processId && codexCapabilityCache.shouldProbe(connection.userAgent, method)) {
+    try {
+      await connection.request(
+        method,
+        { threadId: target.threadId, processId: target.processId },
+        BACKGROUND_TERMINAL_RPC_TIMEOUT_MS,
+      );
+      codexCapabilityCache.rememberSupported(connection.userAgent, method);
+      terminatedByRpc = true;
+    } catch (error) {
+      if (isCodexUnsupportedMethodError(error)) {
+        codexCapabilityCache.rememberUnsupported(connection.userAgent, method);
+      } else if (!connection.isAlive) {
+        return settleLocally('stopped');
+      } else {
+        throw error;
+      }
+    }
+  }
+  if (terminatedByRpc) {
+    while (session.tracker.has(taskId)) {
+      if (!connection.isAlive) {
+        return settleLocally('stopped');
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Codex acknowledged the stop, but background task "${taskId}" is still running.`);
+      }
+      await sleep(50);
+    }
+    return true;
+  }
+
+  const pid = target.processId ? Number(target.processId) : NaN;
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new Error(`Codex did not expose a stop mechanism for background task "${taskId}".`);
+  }
+  const signalPid = (signal: NodeJS.Signals): void => {
+    try {
+      process.kill(pid, signal);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+        throw error;
+      }
+    }
+  };
+  const waitForStop = async (until: number): Promise<boolean> => {
+    while (session.tracker.has(taskId)) {
+      if (!connection.isAlive || !isCodexBackgroundPidAlive(pid)) {
+        return settleLocally('stopped');
+      }
+      if (Date.now() >= until) {
+        return false;
+      }
+      await sleep(50);
+    }
+    return true;
+  };
+
+  signalPid('SIGTERM');
+  const termDeadline = Math.min(deadline, Date.now() + Math.max(200, Math.floor(confirmMs / 2)));
+  if (await waitForStop(termDeadline)) {
+    return true;
+  }
+  signalPid('SIGKILL');
+  if (await waitForStop(deadline)) {
+    return true;
+  }
+  throw new Error(`Codex background task "${taskId}" is still running after stop.`);
+}
+
+/** Ends one session's run, background work and pooled connection. */
+async function disposeCodexSession(sessionId: string): Promise<void> {
+  const session = activeCodexSessions.get(sessionId);
+  if (session) {
+    session.superseded = true;
+    session.status = 'completed';
+    const stopped = session.tracker.settleAll('stopped');
+    if (stopped.length > 0) {
+      session.publishTaskChanges(stopped);
+    }
+    session.finish();
+    session.releaseHold();
+    codexApprovals.cancelSession(sessionId, 'run-ended');
+    if (activeCodexSessions.get(sessionId) === session) {
+      activeCodexSessions.delete(sessionId);
+    }
+    await session.connection.stop().catch(() => undefined);
+    clearCodexActiveRun(sessionId);
+  }
+  await codexAppServerPool.disposeSession(sessionId);
 }
 
 /**
@@ -1581,6 +1853,9 @@ async function askCodexSideQuestion(
 export const codexRuntime = {
   run: queryCodex,
   abort: abortCodexSession,
+  listBackgroundWork: listCodexBackgroundWork,
+  stopBackgroundTask: stopCodexBackgroundTask,
+  disposeSession: disposeCodexSession,
   permissions: {
     resolve: codexApprovals.resolve,
     listPending: codexApprovals.listPending,

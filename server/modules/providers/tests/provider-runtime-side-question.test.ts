@@ -366,11 +366,12 @@ test('claudeRuntime.askSideQuestion forks with the live tasks of that app sessio
       type: 'system', subtype: 'task_notification', session_id: NATIVE_ID, task_id: 'wf1', tool_use_id: 'toolu_wf', status: 'stopped', summary: 'stopped', output_file: '',
     });
     assert.equal(await stopping, true);
-    await waitFor(() => held.script.released());
-    held.script.end();
     await done;
+    assert.equal(held.script.released(), false, 'the stopped hold leaves the process warm');
+    held.script.end();
   } finally {
     // A failed assertion above must not leave the held run alive.
+    await claudeRuntime.disposeSession(SESSION_ID).catch(() => {});
     held.script.end();
     await rm(cwd, { recursive: true, force: true });
   }

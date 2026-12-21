@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import test, { afterEach, beforeEach } from 'node:test';
 
 import { codexRuntime, extractCodexTokenBudget } from '@/modules/providers/list/codex/codex-runtime.provider.js';
+import { codexCapabilityCache } from '@/modules/providers/list/codex/codex-capability-cache.js';
 import { CodexSessionsProvider } from '@/modules/providers/list/codex/codex-sessions.provider.js';
 import { AGENT_MCP_ORCHESTRATION_INSTRUCTIONS } from '@/shared/index.js';
 import type { NormalizedMessage, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/types.js';
@@ -126,12 +127,19 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  // The pool keeps a clean session's app-server warm for its next turn; this
+  // suite changes the mock's script between cases, so drop it before the
+  // temp log/home it was started with disappears.
+  await codexRuntime.disposeSession('app-session');
   delete process.env.CODEX_APP_SERVER_COMMAND;
   delete process.env.CODEX_MOCK_MODE;
   delete process.env.CODEX_MOCK_SCRIPT;
   delete process.env.CODEX_MOCK_LOG;
   delete process.env.CODEX_HOME;
   delete process.env.CODEX_MOCK_FAIL_ONCE;
+  delete process.env.CODEX_MOCK_USER_AGENT;
+  delete process.env.CODEX_MOCK_SUPPORTS_BACKGROUND_TERMINALS;
+  delete process.env.CODEX_MOCK_BACKGROUND_PID_FILE;
   if (process.env.CODEX_MOCK_FAIL_ONCE_FILE) {
     rmSync(process.env.CODEX_MOCK_FAIL_ONCE_FILE, { force: true });
     delete process.env.CODEX_MOCK_FAIL_ONCE_FILE;
@@ -351,6 +359,8 @@ test('an image-only turn still carries an instruction', async () => {
   await run(harness, { images: [{ path: imagePath, mimeType: 'image/png' }] });
 
   // An empty prompt with attachments exercises the image-only fallback branch.
+  // A fresh app-server picks up this harness's own mock log.
+  await codexRuntime.disposeSession('app-session');
   const emptyPrompt = await createHarness();
   await codexRuntime.run('', {
     sessionId: 'app-session',
@@ -409,4 +419,184 @@ test('a final thread/start failure is not replayed and surfaces as an error', as
   assert.equal(byKind(harness.messages, 'error').length, 1);
   assert.equal(textOf(byKind(harness.messages, 'error')[0]), 'invalid params');
   assert.equal((byKind(harness.messages, 'complete')[0] as { exitCode?: number }).exitCode, 1);
+});
+
+
+test('a clean turn keeps its app-server warm for the next turn of the same session', async () => {
+  const harness = await createHarness();
+  await run(harness);
+  await run(harness);
+
+  const requests = harness.requests();
+  assert.equal(requests.filter((request) => request.method === 'initialize').length, 1);
+  assert.equal(requests.filter((request) => request.method === 'turn/start').length, 2);
+  const replies = byKind(harness.messages, 'stream_delta')
+    .filter((message) => message.streamChannel === 'text')
+    .map(textOf);
+  assert.deepEqual(replies, ['Hello, world', 'Hello, world']);
+});
+
+test('a final message longer than the streamed text sends only its suffix', async () => {
+  process.env.CODEX_MOCK_SCRIPT = 'delta-suffix';
+  const harness = await createHarness();
+  await run(harness);
+
+  const deltas = byKind(harness.messages, 'stream_delta').filter((message) => message.streamChannel === 'text');
+  assert.equal(deltas.map(textOf).join(''), 'Hello, world');
+  // The completed message is not re-sent as a whole text row.
+  assert.equal(byKind(harness.messages, 'text').filter((message) => message.role === 'assistant').length, 0);
+  assert.equal(byKind(harness.messages, 'stream_end').length, 1);
+});
+
+test('a final message beyond the bounded streamed prefix still sends its missing tail', async () => {
+  process.env.CODEX_MOCK_SCRIPT = 'delta-truncated-suffix';
+  const harness = await createHarness();
+  await run(harness);
+
+  const text = byKind(harness.messages, 'stream_delta')
+    .filter((message) => message.streamChannel === 'text')
+    .map(textOf)
+    .join('');
+  assert.equal(text.length, 65550 + 'THE-END'.length);
+  assert.equal(text.endsWith('THE-END'), true);
+  assert.equal(byKind(harness.messages, 'text').filter((message) => message.role === 'assistant').length, 0);
+  assert.equal(byKind(harness.messages, 'stream_end').length, 1);
+});
+
+test('a final message that disagrees with the streamed text is sent as its own row', async () => {
+  process.env.CODEX_MOCK_SCRIPT = 'delta-divergent';
+  const harness = await createHarness();
+  await run(harness);
+
+  assert.equal(byKind(harness.messages, 'stream_delta').filter((message) => message.streamChannel === 'text').map(textOf).join(''), 'Hello');
+  const assistantRows = byKind(harness.messages, 'text').filter((message) => message.role === 'assistant');
+  assert.equal(assistantRows.length, 1);
+  assert.equal(textOf(assistantRows[0]), 'Different answer');
+});
+
+test('a completed turn holds its connection while a background agent runs, and stop interrupts the child', async () => {
+  process.env.CODEX_MOCK_SCRIPT = 'background-agent';
+  const harness = await createHarness();
+  const pending = run(harness);
+
+  const started = await waitFor(() => byKind(harness.messages, 'task_status').find((message) => message.event === 'started'));
+  assert.equal((started as { taskId?: string }).taskId, 'codex-agent:mock-child-1');
+  assert.equal((started as { toolUseId?: string }).toolUseId, 'collab-1');
+  assert.equal((started as { taskType?: string }).taskType, 'local_agent');
+  assert.equal((started as { description?: string }).description, 'Investigate the failing test');
+  await waitFor(() => byKind(harness.messages, 'complete')[0]);
+  assert.equal((byKind(harness.messages, 'complete')[0] as { exitCode?: number }).exitCode, 0);
+
+  const live = codexRuntime.listBackgroundWork().find((entry) => entry.sessionId === 'app-session');
+  assert.equal(live?.tasks[0].taskId, 'codex-agent:mock-child-1');
+
+  assert.equal(await codexRuntime.stopBackgroundTask('app-session', 'codex-agent:mock-child-1'), true);
+  await pending;
+
+  const interrupt = harness.requests().find((request) => request.method === 'turn/interrupt');
+  assert.equal(interrupt?.params.threadId, 'mock-child-1');
+  const notifications = byKind(harness.messages, 'task_status')
+    .filter((message) => (message as { taskId?: string }).taskId === 'codex-agent:mock-child-1');
+  assert.deepEqual(notifications.map((message) => (message as { status?: string }).status), ['running', 'stopped']);
+  assert.deepEqual(codexRuntime.listBackgroundWork(), []);
+});
+
+test('a background agent that finishes on its own releases the held run', async () => {
+  process.env.CODEX_MOCK_SCRIPT = 'background-agent-auto';
+  const harness = await createHarness();
+  await run(harness);
+
+  const statuses = byKind(harness.messages, 'task_status')
+    .filter((message) => (message as { taskId?: string }).taskId === 'codex-agent:mock-child-1')
+    .map((message) => (message as { status?: string }).status);
+  assert.deepEqual(statuses, ['running', 'completed']);
+  assert.equal((byKind(harness.messages, 'complete')[0] as { exitCode?: number }).exitCode, 0);
+  assert.deepEqual(codexRuntime.listBackgroundWork(), []);
+});
+
+test('a background command falls back to its processId when terminate is unsupported and caches that refusal', async () => {
+  process.env.CODEX_MOCK_SCRIPT = 'background-command';
+  process.env.CODEX_MOCK_USER_AGENT = 'codex-mock-bg/1.0';
+  const harness = await createHarness();
+  const pidFile = path.join(tempDir!, 'background.pid');
+  process.env.CODEX_MOCK_BACKGROUND_PID_FILE = pidFile;
+  const pending = run(harness);
+
+  const started = await waitFor(() => byKind(harness.messages, 'task_status').find((message) => message.event === 'started'));
+  assert.equal((started as { taskId?: string }).taskId, 'codex-primary-command:cmd-bg-1');
+  assert.equal((started as { taskType?: string }).taskType, 'local_bash');
+  const pid = await waitFor(() => {
+    try {
+      const value = Number(readFileSync(pidFile, 'utf8'));
+      return Number.isInteger(value) && value > 0 ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  });
+  await waitFor(() => byKind(harness.messages, 'complete')[0]);
+
+  assert.equal(await codexRuntime.stopBackgroundTask('app-session', 'codex-primary-command:cmd-bg-1'), true);
+  await pending;
+
+  const terminateCalls = harness.requests().filter((request) => request.method === 'thread/backgroundTerminals/terminate');
+  assert.equal(terminateCalls.length, 1);
+  assert.equal(terminateCalls[0].params.processId, String(pid));
+  const method = 'thread/backgroundTerminals/terminate';
+  assert.equal(codexCapabilityCache.shouldProbe('codex-mock-bg/1.0', method), false);
+  await waitFor(() => {
+    try {
+      process.kill(pid, 0);
+      return undefined;
+    } catch {
+      return true;
+    }
+  }, 3_000);
+  const notifications = byKind(harness.messages, 'task_status')
+    .filter((message) => (message as { taskId?: string }).taskId === 'codex-primary-command:cmd-bg-1')
+    .map((message) => (message as { status?: string }).status);
+  assert.deepEqual(notifications, ['running', 'stopped']);
+});
+
+test('a new turn supersedes and stops the previous held background work', async () => {
+  process.env.CODEX_MOCK_SCRIPT = 'background-agent';
+  const harness = await createHarness();
+  const first = run(harness);
+  await waitFor(() => byKind(harness.messages, 'complete')[0]);
+  await waitFor(() => (codexRuntime.listBackgroundWork().some((entry) => entry.sessionId === 'app-session') ? true : undefined));
+
+  const second = run(harness);
+  await first;
+
+  const stopped = harness.messages.find((message) =>
+    message.kind === 'task_status'
+    && (message as { taskId?: string }).taskId === 'codex-agent:mock-child-1'
+    && (message as { status?: string }).status === 'stopped');
+  assert.ok(stopped, 'the superseded run reports its background task stopped');
+  // The replacement turn started on a fresh process and holds its own child.
+  await waitFor(() => (harness.messages.filter((message) =>
+    message.kind === 'task_status'
+    && (message as { event?: string }).event === 'started'
+    && (message as { taskId?: string }).taskId === 'codex-agent:mock-child-1').length >= 2 ? true : undefined));
+
+  assert.equal(await codexRuntime.abort('app-session'), true);
+  await second;
+  await waitFor(() => (codexRuntime.listBackgroundWork().length === 0 ? true : undefined));
+});
+
+test('disposeSession stops a held background run and settles its task', async () => {
+  process.env.CODEX_MOCK_SCRIPT = 'background-agent';
+  const harness = await createHarness();
+  const pending = run(harness);
+  await waitFor(() => byKind(harness.messages, 'complete')[0]);
+  await waitFor(() => (codexRuntime.listBackgroundWork().some((entry) => entry.sessionId === 'app-session') ? true : undefined));
+
+  await codexRuntime.disposeSession('app-session');
+  await pending;
+
+  const stopped = harness.messages.find((message) =>
+    message.kind === 'task_status'
+    && (message as { taskId?: string }).taskId === 'codex-agent:mock-child-1'
+    && (message as { status?: string }).status === 'stopped');
+  assert.ok(stopped);
+  assert.deepEqual(codexRuntime.listBackgroundWork(), []);
 });

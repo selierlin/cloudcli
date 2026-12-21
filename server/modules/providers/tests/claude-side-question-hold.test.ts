@@ -231,7 +231,7 @@ async function ask(
   return { outcome, deltas };
 }
 
-test('a turn that ends while a native side question is pending keeps the input open until the answer arrives, then releases it', { concurrency: false }, async () => {
+test('a turn that ends while a native side question is pending keeps the input open past its answer', { concurrency: false }, async () => {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'claude-side-question-hold-'));
   let resolveNative!: (value: unknown) => void;
   const { native, called: nativeCalled } = trackCalls(
@@ -265,11 +265,13 @@ test('a turn that ends while a native side question is pending keeps the input o
     assert.deepEqual(deltas, [NATIVE_ANSWER]);
     assert.equal(fork.calls(), 0, 'the native call answered; the fork never started');
 
-    await waitFor(() => script.released());
+    await settle();
+    assert.equal(script.released(), false, 'the answered question leaves the process warm for the next turn');
 
     script.end();
     await done;
   } finally {
+    await claudeRuntime.disposeSession(SESSION_ID).catch(() => {});
     await rm(cwd, { recursive: true, force: true });
   }
 });
@@ -315,6 +317,7 @@ test('a CLI cancellation the side question\'s own signal did not cause (a new tu
     second.script.end();
     await secondRun;
   } finally {
+    await claudeRuntime.disposeSession(SESSION_ID).catch(() => {});
     await rm(cwd, { recursive: true, force: true });
   }
 });
@@ -343,6 +346,7 @@ test('a dismissed question (its own signal aborted) is not retried', { concurren
     script.end();
     await done;
   } finally {
+    await claudeRuntime.disposeSession(SESSION_ID).catch(() => {});
     await rm(cwd, { recursive: true, force: true });
   }
 });
@@ -389,11 +393,12 @@ test('a superseded run\'s late task-stopped notification does not release the ru
     await firstRun;
     second.script.emit(init());
     await emitAndFlush(second.script, result());
-    await waitFor(() => second.script.released());
-    assert.equal(second.script.released(), true, 'the new run still releases normally once its own turn ends');
+    await settle();
+    assert.equal(second.script.released(), false, 'a superseded run\'s stale notification leaves the new run untouched and warm');
     second.script.end();
     await secondRun;
   } finally {
+    await claudeRuntime.disposeSession(SESSION_ID).catch(() => {});
     await rm(cwd, { recursive: true, force: true });
   }
 });
@@ -462,13 +467,15 @@ test('a native side question answered on a superseded run does not touch the pen
     resolveSecondNative({ response: NATIVE_ANSWER, synthetic: false });
     const { outcome: secondOutcome } = await secondAsked;
     assert.deepEqual(secondOutcome, { status: 'done', answer: NATIVE_ANSWER });
-    await waitFor(() => second.script.released());
+    await settle();
+    assert.equal(second.script.released(), false, 'the second run stays warm after its pending question resolves');
 
     first.script.end();
     await firstRun;
     second.script.end();
     await secondRun;
   } finally {
+    await claudeRuntime.disposeSession(SESSION_ID).catch(() => {});
     await rm(cwd, { recursive: true, force: true });
   }
 });
@@ -524,6 +531,7 @@ test('a native side question the CLI never answers still releases once the idle 
     script.end();
     await done;
   } finally {
+    await claudeRuntime.disposeSession(SESSION_ID).catch(() => {});
     await rm(cwd, { recursive: true, force: true });
   }
 });
