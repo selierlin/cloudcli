@@ -162,6 +162,33 @@ test('a replacement echo retires when the kept boundary row is not loaded', () =
   assert.deepEqual(removeOptimisticUserEchoes(window, [echo]), []);
 });
 
+test('a steered echo on the live stream retires once the transcript holds it', () => {
+  // Providers echo a steered message under the app's message id, while their
+  // transcript gives that row its own id (Pi writes `pi-<entryId>`). Matching by
+  // id alone never retires it, so the steered text rendered twice.
+  const serverRow = (id: string, content: string, timestamp: string) => ({
+    id,
+    kind: 'text',
+    role: 'user',
+    provider: 'pi',
+    sessionId: 's1',
+    content,
+    timestamp,
+  }) as NormalizedMessage;
+
+  const echo = serverRow('11111111-2222-3333-4444-555555555555', 'STEER-CHECK-55', '2026-11-25T02:42:10.179Z');
+  const window = [
+    serverRow('pi-entry-1', 'run the command', '2026-11-25T02:41:50.000Z'),
+    serverRow('pi-entry-2', 'STEER-CHECK-55', '2026-11-25T02:42:10.764Z'),
+  ];
+
+  assert.deepEqual(removeOptimisticUserEchoes(window, [echo]), []);
+
+  // Before the transcript has written it, the echo stays so the turn is not
+  // rendered without the message the agent read.
+  assert.deepEqual(removeOptimisticUserEchoes([window[0]], [echo]), [echo]);
+});
+
 /** Runs with Settings → Diagnostics on, collecting the duplicate-user-row reports. */
 const collectDuplicateUserRowReports = (run: () => void): unknown[] => {
   setDiagnosticsEnabled(true);

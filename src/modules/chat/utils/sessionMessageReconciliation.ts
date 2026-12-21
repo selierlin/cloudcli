@@ -381,8 +381,16 @@ function findServerEchoForLocalUser(
 }
 
 /**
- * Removes local optimistic user rows once a corresponding persisted turn is
- * available. Matches are one-to-one so repeated sends cannot claim one row.
+ * Removes a user row from the live stream once the transcript holds its copy.
+ * Matches are one-to-one so repeated sends cannot claim one row.
+ *
+ * Two kinds of row are candidates. A `local_` row is the composer's optimistic
+ * echo of the turn it is about to send. Any other live user row is a steered
+ * message the agent read mid-turn: providers echo it under the app's message id,
+ * which is not the id their transcript later gives that row (Pi writes
+ * `pi-<entryId>`), so the persisted copy can never be matched by id and would
+ * render a second time. The turn's own prompt is never echoed on the live
+ * stream, so a user row here is always one of these two.
  */
 export function removeOptimisticUserEchoes(
   serverMessages: NormalizedMessage[],
@@ -391,13 +399,14 @@ export function removeOptimisticUserEchoes(
   const claimedServerIds = new Set<string>();
 
   return realtimeMessages.filter((message) => {
-    if (!message.id.startsWith('local_')) {
+    const optimistic = message.id.startsWith('local_');
+    if (!optimistic && (message.kind !== 'text' || message.role !== 'user')) {
       return true;
     }
 
     const serverEcho = findServerEchoForLocalUser(message, serverMessages, claimedServerIds);
     if (!serverEcho) {
-      if (serverMessages.length > 0) {
+      if (optimistic && serverMessages.length > 0) {
         const lastId = serverMessages[serverMessages.length - 1]?.id ?? '';
         recordOnce(`${message.id}|${serverMessages.length}|${lastId}`, describeUserEchoMiss(
           message,

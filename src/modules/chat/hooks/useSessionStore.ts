@@ -554,18 +554,18 @@ function pruneRealtimeSupersededByServer(
     const isThinkingRow = message.kind === 'thinking'
       || (message.kind === 'stream_delta' && message.streamChannel === 'thinking');
     if (isThinkingRow) {
-      return !isThinkingEchoedInSameTurnOnServer(message, serverMessages, realtimeMessages);
+      return !isThinkingEchoedInSameTurnOnServer(message, serverMessages, reconciledRealtimeMessages);
     }
 
     if (message.kind === 'stream_delta' || message.id === `__streaming_${message.sessionId}`) {
-      if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, realtimeMessages)) {
+      if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, reconciledRealtimeMessages)) {
         return false;
       }
       return true;
     }
 
     if (message.kind === 'text' && message.role === 'assistant') {
-      if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, realtimeMessages)) {
+      if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, reconciledRealtimeMessages)) {
         return false;
       }
       return true;
