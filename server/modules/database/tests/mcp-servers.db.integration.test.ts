@@ -102,6 +102,9 @@ test('mcp catalog repository round-trips entries with raw secrets and toggles on
     assert.equal(created.name, 'filesystem');
     assert.equal(created.transport, 'stdio');
     assert.deepEqual(created.enabled, allDisabled);
+    // SQLite CURRENT_TIMESTAMP is UTC without a zone; the API returns ISO instants.
+    assert.match(created.createdAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.match(created.updatedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     // The catalog stores the raw value; redaction is a response-boundary concern.
     assert.equal(created.config.env?.API_KEY, 'super-secret');
 

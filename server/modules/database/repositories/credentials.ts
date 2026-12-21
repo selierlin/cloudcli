@@ -8,10 +8,19 @@
 
 import { getConnection } from '@/modules/database/connection.js';
 import { decryptSecret, encryptSecret } from '@/shared/secrets.js';
+import { normalizeContentTimestamp } from '@/shared/utils.js';
 import type {
   CreateCredentialResult,
   CredentialPublicRow,
 } from '@/shared/types.js';
+
+/** SQLite `CURRENT_TIMESTAMP` is UTC without a zone suffix; expose ISO instants instead. */
+function normalizeCredentialRow<T extends { created_at: string }>(row: T): T {
+  return {
+    ...row,
+    created_at: normalizeContentTimestamp(row.created_at) ?? row.created_at,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Queries
@@ -50,18 +59,18 @@ export const credentialsDb = {
     const db = getConnection();
 
     if (credentialType) {
-      return db
+      return (db
         .prepare(
           'SELECT id, credential_name, credential_type, description, created_at, is_active FROM user_credentials WHERE user_id = ? AND credential_type = ? ORDER BY created_at DESC'
         )
-        .all(userId, credentialType) as CredentialPublicRow[];
+        .all(userId, credentialType) as CredentialPublicRow[]).map(normalizeCredentialRow);
     }
 
-    return db
+    return (db
       .prepare(
         'SELECT id, credential_name, credential_type, description, created_at, is_active FROM user_credentials WHERE user_id = ? ORDER BY created_at DESC'
       )
-      .all(userId) as CredentialPublicRow[];
+      .all(userId) as CredentialPublicRow[]).map(normalizeCredentialRow);
   },
 
   /**

@@ -7,7 +7,7 @@
  */
 
 import { getConnection } from '@/modules/database/connection.js';
-import { AppError } from '@/shared/utils.js';
+import { AppError, normalizeContentTimestamp } from '@/shared/utils.js';
 
 export type AuthDeviceRow = {
   id: string;
@@ -21,6 +21,16 @@ export type AuthDeviceRow = {
   last_seen_at: string;
   revoked_at: string | null;
 };
+
+/** SQLite `CURRENT_TIMESTAMP` columns are UTC without a zone suffix; expose ISO instants. */
+function normalizeDeviceRow(row: AuthDeviceRow): AuthDeviceRow {
+  return {
+    ...row,
+    created_at: normalizeContentTimestamp(row.created_at) ?? row.created_at,
+    last_seen_at: normalizeContentTimestamp(row.last_seen_at) ?? row.last_seen_at,
+    revoked_at: normalizeContentTimestamp(row.revoked_at),
+  };
+}
 
 export type UpsertAuthDeviceInput = {
   id: string;
@@ -69,23 +79,25 @@ export const authDevicesDb = {
       });
     }
 
-    return db.prepare('SELECT * FROM auth_devices WHERE id = ?').get(input.id) as AuthDeviceRow;
+    const row = db.prepare('SELECT * FROM auth_devices WHERE id = ?').get(input.id) as AuthDeviceRow;
+    return normalizeDeviceRow(row);
   },
 
   /** Returns an active device owned by the user, or undefined when it is missing or revoked. */
   getActive(userId: number, deviceId: string): AuthDeviceRow | undefined {
     const db = getConnection();
-    return db.prepare(
+    const row = db.prepare(
       'SELECT * FROM auth_devices WHERE id = ? AND user_id = ? AND revoked_at IS NULL'
     ).get(deviceId, userId) as AuthDeviceRow | undefined;
+    return row ? normalizeDeviceRow(row) : undefined;
   },
 
   /** Active devices, most recently seen first. */
   list(userId: number): AuthDeviceRow[] {
     const db = getConnection();
-    return db.prepare(
+    return (db.prepare(
       'SELECT * FROM auth_devices WHERE user_id = ? AND revoked_at IS NULL ORDER BY last_seen_at DESC'
-    ).all(userId) as AuthDeviceRow[];
+    ).all(userId) as AuthDeviceRow[]).map(normalizeDeviceRow);
   },
 
   /** Marks one device revoked; returns false when it was missing or already revoked. */

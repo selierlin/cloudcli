@@ -128,12 +128,13 @@ function openTab(): FakeConnection {
 test('a message due in the past is sent on the next pass, not skipped', async () => {
   await withIsolatedDatabase(async (userId) => {
     // The server was down when this came due.
-    scheduledMessagesService.schedule({
+    const scheduled = scheduledMessagesService.schedule({
       userId,
       sessionId: SESSION_ID,
       content: 'run the nightly checks',
       scheduledFor: new Date(Date.now() - 60_000).toISOString(),
     });
+    assert.match(scheduled.createdAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 
     const runs: RunCall[] = [];
     const sent = await dispatchDueScheduledMessages(createRuntime(runs));

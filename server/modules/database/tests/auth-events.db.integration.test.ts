@@ -59,6 +59,8 @@ test('record stores each event kind and keeps login_failure user_id null', async
     const success = events.find((event) => event.event_type === 'login_success');
     // The failed attempt keeps the attempted username but never a resolved user id.
     assert.equal(failure?.user_id, null);
+    // Timestamps leave the repository as ISO instants, not raw SQLite UTC strings.
+    assert.match(failure?.created_at ?? '', /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     assert.equal(failure?.username, 'ghost');
     assert.equal(success?.user_id, 7);
   });

@@ -46,6 +46,9 @@ test('a new endpoint starts enabled when the caller has no opinion', async () =>
     });
 
     assert.equal(endpoint.enabled, 1);
+    assert.match(endpoint.created_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.match(endpoint.last_seen_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.match(endpoint.updated_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
   });
 });
 

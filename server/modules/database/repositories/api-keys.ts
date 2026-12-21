@@ -9,6 +9,7 @@ import crypto from 'crypto';
 
 import { getConnection } from '@/modules/database/connection.js';
 import { decryptSecret, encryptSecret } from '@/shared/secrets.js';
+import { normalizeContentTimestamp } from '@/shared/utils.js';
 
 type ApiKeyRow = {
   id: number;
@@ -73,7 +74,12 @@ export const apiKeysDb = {
       )
       .all(userId) as ApiKeyRow[];
 
-    return rows.map((row) => ({ ...row, api_key: decryptSecret(row.api_key) }));
+    return rows.map((row) => ({
+      ...row,
+      api_key: decryptSecret(row.api_key),
+      created_at: normalizeContentTimestamp(row.created_at) ?? row.created_at,
+      last_used: normalizeContentTimestamp(row.last_used),
+    }));
   },
 
   /**

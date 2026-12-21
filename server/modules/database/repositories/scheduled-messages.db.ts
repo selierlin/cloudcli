@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { getConnection } from '@/modules/database/connection.js';
+import { normalizeContentTimestamp } from '@/shared/utils.js';
 
 export type ScheduledMessageStatus = 'pending' | 'sent' | 'failed' | 'cancelled';
 
@@ -19,6 +20,16 @@ export type ScheduledMessageRow = {
 
 const COLUMNS =
   'id, user_id, session_id, content, options, scheduled_for, status, failure_reason, created_at, updated_at';
+
+/** SQLite `CURRENT_TIMESTAMP` columns are UTC without a zone suffix; expose ISO instants. */
+function normalizeMessageRow(row: ScheduledMessageRow): ScheduledMessageRow {
+  return {
+    ...row,
+    scheduled_for: normalizeContentTimestamp(row.scheduled_for) ?? row.scheduled_for,
+    created_at: normalizeContentTimestamp(row.created_at) ?? row.created_at,
+    updated_at: normalizeContentTimestamp(row.updated_at) ?? row.updated_at,
+  };
+}
 
 export const scheduledMessagesDb = {
   create(input: {
@@ -43,28 +54,30 @@ export const scheduledMessagesDb = {
       input.scheduledFor.toISOString(),
     );
 
-    return db.prepare(`SELECT ${COLUMNS} FROM scheduled_messages WHERE id = ?`).get(id) as ScheduledMessageRow;
+    return normalizeMessageRow(
+      db.prepare(`SELECT ${COLUMNS} FROM scheduled_messages WHERE id = ?`).get(id) as ScheduledMessageRow,
+    );
   },
 
   /** Everything still to come or recently resolved, newest schedule first. */
   listForSession(userId: number, sessionId: string): ScheduledMessageRow[] {
-    return getConnection()
+    return (getConnection()
       .prepare(
         `SELECT ${COLUMNS} FROM scheduled_messages
          WHERE user_id = ? AND session_id = ?
          ORDER BY scheduled_for ASC, created_at ASC, rowid ASC`
       )
-      .all(userId, sessionId) as ScheduledMessageRow[];
+      .all(userId, sessionId) as ScheduledMessageRow[]).map(normalizeMessageRow);
   },
 
   listPendingForUser(userId: number): ScheduledMessageRow[] {
-    return getConnection()
+    return (getConnection()
       .prepare(
         `SELECT ${COLUMNS} FROM scheduled_messages
          WHERE user_id = ? AND status = 'pending'
          ORDER BY scheduled_for ASC`
       )
-      .all(userId) as ScheduledMessageRow[];
+      .all(userId) as ScheduledMessageRow[]).map(normalizeMessageRow);
   },
 
   /**
@@ -103,7 +116,7 @@ export const scheduledMessagesDb = {
         ).run(row.id);
       }
 
-      return claimed;
+      return claimed.map(normalizeMessageRow);
     })();
   },
 
@@ -123,7 +136,7 @@ export const scheduledMessagesDb = {
       db.prepare(
         `UPDATE scheduled_messages SET status = 'sent', updated_at = CURRENT_TIMESTAMP WHERE id = ?`
       ).run(row.id);
-      return row;
+      return normalizeMessageRow(row);
     })();
   },
 

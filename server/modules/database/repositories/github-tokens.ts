@@ -7,6 +7,7 @@
 
 import { getConnection } from '@/modules/database/connection.js';
 import { credentialsDb } from '@/modules/database/repositories/credentials.js';
+import { normalizeContentTimestamp } from '@/shared/utils.js';
 import type {
   CredentialPublicRow,
   CreateCredentialResult,
@@ -74,6 +75,7 @@ export const githubTokensDb = {
 
     return {
       ...row,
+      created_at: normalizeContentTimestamp(row.created_at) ?? row.created_at,
       github_token: row.credential_value,
     };
   },

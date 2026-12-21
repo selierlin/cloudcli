@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { getConnection } from '@/modules/database/connection.js';
+import { normalizeContentTimestamp } from '@/shared/utils.js';
 
 /** The repeat rules the UI offers; `schedule_spec` is validated per kind in the service. */
 export type ScheduledTaskScheduleKind = 'once' | 'interval' | 'daily' | 'weekly';
@@ -49,11 +50,36 @@ const TASK_COLUMNS =
 const RUN_COLUMNS =
   'id, task_id, user_id, trigger, status, session_id, error, skipped_reason, scheduled_for, started_at, finished_at';
 
+/**
+ * SQLite `CURRENT_TIMESTAMP` columns are UTC without a zone suffix, which the
+ * browser would parse as local time. Every row read back goes through these
+ * normalizers so API timestamps are canonical ISO instants with `Z`.
+ */
+function normalizeTaskRow(row: ScheduledTaskRow): ScheduledTaskRow {
+  return {
+    ...row,
+    next_run_at: normalizeContentTimestamp(row.next_run_at) ?? row.next_run_at,
+    last_run_at: normalizeContentTimestamp(row.last_run_at),
+    created_at: normalizeContentTimestamp(row.created_at) ?? row.created_at,
+    updated_at: normalizeContentTimestamp(row.updated_at) ?? row.updated_at,
+  };
+}
+
+function normalizeRunRow(row: ScheduledTaskRunRow): ScheduledTaskRunRow {
+  return {
+    ...row,
+    scheduled_for: normalizeContentTimestamp(row.scheduled_for),
+    started_at: normalizeContentTimestamp(row.started_at) ?? row.started_at,
+    finished_at: normalizeContentTimestamp(row.finished_at),
+  };
+}
+
 /** Reads one task after a write, so every mutation returns the persisted shape. */
 function readTask(userId: number, id: string): ScheduledTaskRow | null {
-  return (getConnection()
+  const row = getConnection()
     .prepare(`SELECT ${TASK_COLUMNS} FROM scheduled_tasks WHERE id = ? AND user_id = ?`)
-    .get(id, userId) as ScheduledTaskRow | undefined) ?? null;
+    .get(id, userId) as ScheduledTaskRow | undefined;
+  return row ? normalizeTaskRow(row) : null;
 }
 
 /**
@@ -103,17 +129,19 @@ export const scheduledTasksDb = {
       input.nextRunAt.toISOString(),
     );
 
-    return db.prepare(`SELECT ${TASK_COLUMNS} FROM scheduled_tasks WHERE id = ?`).get(id) as ScheduledTaskRow;
+    return normalizeTaskRow(
+      db.prepare(`SELECT ${TASK_COLUMNS} FROM scheduled_tasks WHERE id = ?`).get(id) as ScheduledTaskRow,
+    );
   },
 
   listTasksForUser(userId: number): ScheduledTaskRow[] {
-    return getConnection()
+    return (getConnection()
       .prepare(
         `SELECT ${TASK_COLUMNS} FROM scheduled_tasks
          WHERE user_id = ?
          ORDER BY enabled DESC, next_run_at ASC`,
       )
-      .all(userId) as ScheduledTaskRow[];
+      .all(userId) as ScheduledTaskRow[]).map(normalizeTaskRow);
   },
 
   getTask(userId: number, id: string): ScheduledTaskRow | undefined {
@@ -212,13 +240,13 @@ export const scheduledTasksDb = {
     const nowIso = now.toISOString();
 
     return db.transaction(() => {
-      const due = db
+      const due = (db
         .prepare(
           `SELECT ${TASK_COLUMNS} FROM scheduled_tasks
            WHERE enabled = 1 AND next_run_at <= ?
            ORDER BY next_run_at ASC`,
         )
-        .all(nowIso) as ScheduledTaskRow[];
+        .all(nowIso) as ScheduledTaskRow[]).map(normalizeTaskRow);
 
       const claimed: ScheduledTaskRow[] = [];
       for (const task of due) {
@@ -264,9 +292,11 @@ export const scheduledTasksDb = {
       input.scheduledFor ? input.scheduledFor.toISOString() : null,
     );
 
-    return db
-      .prepare(`SELECT ${RUN_COLUMNS} FROM scheduled_task_runs WHERE id = ?`)
-      .get(id) as ScheduledTaskRunRow;
+    return normalizeRunRow(
+      db
+        .prepare(`SELECT ${RUN_COLUMNS} FROM scheduled_task_runs WHERE id = ?`)
+        .get(id) as ScheduledTaskRunRow,
+    );
   },
 
   finishRun(
@@ -295,7 +325,7 @@ export const scheduledTasksDb = {
 
   /** Newest first, limited because a task running every 15 minutes fills history quickly. */
   listRuns(taskId: string, limit: number): ScheduledTaskRunRow[] {
-    return getConnection()
+    return (getConnection()
       .prepare(
         `SELECT ${RUN_COLUMNS} FROM scheduled_task_runs
          WHERE task_id = ?
@@ -304,7 +334,7 @@ export const scheduledTasksDb = {
          ORDER BY started_at DESC, rowid DESC
          LIMIT ?`,
       )
-      .all(taskId, limit) as ScheduledTaskRunRow[];
+      .all(taskId, limit) as ScheduledTaskRunRow[]).map(normalizeRunRow);
   },
 
   hasRunningRun(taskId: string): boolean {

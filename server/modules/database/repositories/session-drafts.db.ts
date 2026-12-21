@@ -1,6 +1,6 @@
 import { getConnection } from '@/modules/database/connection.js';
 import type { QueuedChatMessage } from '@/shared/types.js';
-import { readQueuedChatMessage } from '@/shared/utils.js';
+import { normalizeContentTimestamp, readQueuedChatMessage } from '@/shared/utils.js';
 
 /**
  * One chat scope's unsent state: the text still in the composer, plus the
@@ -100,7 +100,7 @@ function toRecord(row: DraftRow): SessionDraftRecord {
     scope: row.draft_scope,
     text: row.draft_text,
     queuedMessage: parseQueuedMessage(row.queued_message),
-    updatedAt: row.updated_at,
+    updatedAt: normalizeContentTimestamp(row.updated_at) ?? row.updated_at,
   };
 }
 

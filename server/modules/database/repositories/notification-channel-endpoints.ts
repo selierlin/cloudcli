@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 
 import { getConnection } from '@/modules/database/connection.js';
 import { decryptSecret, encryptSecret } from '@/shared/secrets.js';
+import { normalizeContentTimestamp } from '@/shared/utils.js';
 
 /**
  * A notification endpoint as callers see it: `endpoint_id` and `metadata_json`
@@ -67,6 +68,9 @@ function toEndpointRecord(row: NotificationChannelEndpointRow): NotificationChan
     ...row,
     endpoint_id: decryptSecret(row.endpoint_id),
     metadata_json: row.metadata_json ? decryptSecret(row.metadata_json) : null,
+    last_seen_at: normalizeContentTimestamp(row.last_seen_at) ?? row.last_seen_at,
+    created_at: normalizeContentTimestamp(row.created_at) ?? row.created_at,
+    updated_at: normalizeContentTimestamp(row.updated_at) ?? row.updated_at,
   };
 }
 

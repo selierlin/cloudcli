@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 
 import { getConnection } from '@/modules/database/connection.js';
 import { decryptSecret, encryptSecret } from '@/shared/secrets.js';
+import { normalizeContentTimestamp } from '@/shared/utils.js';
 import type { LLMProvider, McpCatalogConfig, McpCatalogEntry, McpTransport } from '@/shared/types.js';
 
 type McpServerRow = {
@@ -96,8 +97,8 @@ const toMcpCatalogEntry = (row: McpServerRow): McpCatalogEntry => ({
   transport: row.transport,
   config: parseServerConfig(decryptSecret(row.server_config)),
   enabled: toEnabledMap(row),
-  createdAt: row.created_at,
-  updatedAt: row.updated_at,
+  createdAt: normalizeContentTimestamp(row.created_at) ?? row.created_at,
+  updatedAt: normalizeContentTimestamp(row.updated_at) ?? row.updated_at,
 });
 
 const readMcpServerRow = (id: string): McpServerRow | null => {

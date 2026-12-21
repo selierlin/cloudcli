@@ -12,6 +12,7 @@
  */
 
 import { getConnection } from '@/modules/database/connection.js';
+import { normalizeContentTimestamp } from '@/shared/utils.js';
 
 /** The audited auth events; used by Auth/Agent (writes) and Settings (reads) through this module's barrel. */
 export type AuthEventType = 'login_success' | 'login_failure' | 'logout' | 'register' | 'agent_auth_failure';
@@ -194,9 +195,12 @@ export function createAuthEventsDb(maxFailureRows: number = MAX_FAILURE_ROWS) {
 
       // ORDER BY id DESC breaks ties within the same second so paging never
       // duplicates or skips rows when the planner picks the event-type index.
-      const events = db.prepare(
+      const events = (db.prepare(
         `SELECT * FROM auth_events ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
-      ).all(...filters, params.limit, params.offset) as AuthEventRow[];
+      ).all(...filters, params.limit, params.offset) as AuthEventRow[]).map((row) => ({
+        ...row,
+        created_at: normalizeContentTimestamp(row.created_at) ?? row.created_at,
+      }));
 
       return { events, total };
     },

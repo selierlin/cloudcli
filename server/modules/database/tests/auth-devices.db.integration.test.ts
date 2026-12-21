@@ -47,6 +47,9 @@ test('upsert records the first IP, lists active devices newest first and exposes
     const stored = authDevicesDb.getActive(USER_ID, 'laptop-1');
     assert.equal(stored?.ip_first, '203.0.113.10');
     assert.equal(stored?.revoked_at, null);
+    // SQLite CURRENT_TIMESTAMP is UTC without a zone; the API returns ISO instants.
+    assert.match(stored?.created_at ?? '', /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.match(stored?.last_seen_at ?? '', /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 
     // Both rows land in the same second here, so ordering is "newest first" at
     // best-effort; what matters is that both active rows are listed.

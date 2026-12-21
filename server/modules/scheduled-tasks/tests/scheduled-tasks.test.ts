@@ -289,6 +289,27 @@ test('run-now starts immediately and is rejected while the task is busy', async 
   });
 });
 
+test('run and task timestamps are returned as ISO UTC instants', async () => {
+  await withIsolatedDatabase(async (userId, projectPath) => {
+    const before = Date.now();
+    const taskId = createOnceTask(userId, projectPath, new Date(before + 60 * 60_000));
+    const task = scheduledTasksService.get(userId, taskId);
+    assert.match(task.createdAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+
+    // SQLite CURRENT_TIMESTAMP stores UTC without a zone suffix; a raw string
+    // would be parsed by the browser as local time and shown 8h off.
+    const started = runScheduledTaskNow(userId, taskId, createRuntime([]));
+    assert.match(started.startedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.ok(Math.abs(new Date(started.startedAt).getTime() - before) < 5_000);
+
+    await waitForRunToSettle(taskId);
+    const [run] = scheduledTasksService.listRuns(userId, taskId);
+    assert.match(run.startedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.ok(run.finishedAt);
+    assert.match(run.finishedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  });
+});
+
 test('tasks are scoped to their owner', async () => {
   await withIsolatedDatabase(async (userId, projectPath) => {
     const taskId = createOnceTask(userId, projectPath, new Date(Date.now() + 60 * 60_000));

@@ -12,12 +12,13 @@ import type { AuthEventType } from '@/shared/types';
 const EVENT_TYPES: AuthEventType[] = ['login_success', 'login_failure', 'logout', 'register', 'agent_auth_failure'];
 
 /**
- * Formats a UTC `created_at` (SQLite `CURRENT_TIMESTAMP`, `YYYY-MM-DD HH:MM:SS`)
- * in the viewer's local time. The stored value is UTC, so rendering it raw
- * would shift every row by the local offset.
+ * Formats a UTC timestamp in the viewer's local time. Accepts both ISO instants
+ * (`...Z`) and legacy SQLite `CURRENT_TIMESTAMP` strings (`YYYY-MM-DD HH:MM:SS`,
+ * UTC); a raw string would otherwise be parsed as local time.
  */
 const formatLocalTime = (utc: string): string => {
-  const parsed = new Date(`${utc.replace(' ', 'T')}Z`);
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(utc);
+  const parsed = new Date(hasZone ? utc : `${utc.replace(' ', 'T')}Z`);
   return Number.isNaN(parsed.getTime()) ? utc : parsed.toLocaleString();
 };
 

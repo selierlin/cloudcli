@@ -1424,7 +1424,7 @@ export type McpCatalogEntry = {
    * own layers, and the answer changes whenever the user edits them.
    */
   externallyManaged?: McpProvider[];
-  /** SQLite CURRENT_TIMESTAMP strings (`YYYY-MM-DD HH:MM:SS`, UTC). */
+  /** ISO UTC instants. */
   createdAt: string;
   updatedAt: string;
 };
@@ -1855,7 +1855,7 @@ export type GithubCredentialItem = {
 /** The kinds of login/session and agent-auth events the audit trail records; mirrors the server's `auth_events.event_type`. */
 export type AuthEventType = 'login_success' | 'login_failure' | 'logout' | 'register' | 'agent_auth_failure';
 
-/** One login-audit row as the server returns it, in snake_case; `user_id` is null for failed logins and `created_at` is UTC (format it locally for display). */
+/** One login-audit row as the server returns it, in snake_case; `user_id` is null for failed logins and `created_at` is an ISO UTC instant (format it locally for display). */
 export type AuthEventRow = {
   id: number;
   event_type: AuthEventType;
