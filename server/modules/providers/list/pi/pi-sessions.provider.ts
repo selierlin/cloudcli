@@ -2,6 +2,7 @@ import { existsSync, promises as fsp } from 'node:fs';
 import path from 'node:path';
 
 import { sessionsDb } from '@/modules/database/index.js';
+import { parseFilesInputTag } from '@/shared/image-attachments.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import type {
   AnyRecord,
@@ -229,11 +230,13 @@ function buildPiAgentMessages(
 
   if (role === 'user') {
     if (typeof content === 'string') {
-      if (content.trim()) {
+      const parsedFiles = parseFilesInputTag(content);
+      if (parsedFiles.text.trim() || parsedFiles.attachments.length > 0) {
         messages.push(createNormalizedMessage({
           kind: 'text',
           role: 'user',
-          content: content.trim(),
+          content: parsedFiles.text.trim(),
+          files: parsedFiles.attachments.length > 0 ? parsedFiles.attachments : undefined,
           id: baseId,
           sessionId,
           provider: 'pi',
@@ -250,12 +253,16 @@ function buildPiAgentMessages(
           images.push({ data: dataUrlFromPiImage(block) });
         }
       }
-      if (textParts.length > 0 || images.length > 0) {
+      // RPC mode sends non-image attachments as a `<files_input>` block inside
+      // the text, so it has to come back out of the rendered prompt.
+      const parsedFiles = parseFilesInputTag(textParts.join('\n'));
+      if (parsedFiles.text.trim() || parsedFiles.attachments.length > 0 || images.length > 0) {
         messages.push(createNormalizedMessage({
           kind: 'text',
           role: 'user',
-          content: textParts.join('\n'),
+          content: parsedFiles.text.trim(),
           images: images.length > 0 ? images : undefined,
+          files: parsedFiles.attachments.length > 0 ? parsedFiles.attachments : undefined,
           id: baseId,
           sessionId,
           provider: 'pi',

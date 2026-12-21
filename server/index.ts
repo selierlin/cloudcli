@@ -58,6 +58,7 @@ import {
     recoverOrphanedCodexRuns,
     stopAllClaudeQueries,
     stopAllCodexAppServerPoolConnections,
+    stopAllPiRpcConnections,
 } from '@/modules/providers/index.js';
 import { voiceRoutes } from './modules/voice/index.js';
 import {
@@ -675,6 +676,11 @@ async function startServer() {
                 await stopAllClaudeQueries();
             } catch (err) {
                 console.error('[Claude] Error stopping pooled query connections during shutdown:', getErrorMessage(err));
+            }
+            try {
+                await stopAllPiRpcConnections();
+            } catch (err) {
+                console.error('[Pi] Error stopping pooled rpc connections during shutdown:', getErrorMessage(err));
             }
             try {
                 await removeLocalServerMarker();

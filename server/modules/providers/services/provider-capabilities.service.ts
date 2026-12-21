@@ -230,11 +230,13 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
     // Pi runs tools autonomously with no approval gate. Its only real safety
     // lever is the built-in tool allowlist, so the picker offers the honest
-    // pair: default (autonomous) and read-only (`--tools read,grep,find,ls`).
+    // pair: default (autonomous) and read-only (`--tools read,grep,find,ls
+    // --no-mcp`).
     permissionModes: ['default', 'readonly'],
     defaultPermissionMode: 'default',
-    // Attachments ride Pi's native `@file` positional arguments (real file
-    // input, not path references), and usage is summarized from transcripts.
+    // Attachments ride the RPC prompt's native `images` blocks, and other files
+    // a `<files_input>` reference block, since RPC mode rejects `@file`. Usage
+    // is summarized from transcripts.
     supportsImages: true,
     supportsFiles: true,
     supportsAbort: true,
@@ -252,7 +254,9 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     // fresh id, which the next `--session` run picks up. See PiForkProvider.
     supportsSessionForking: true,
     supportsSideQuestions: false,
-    supportsSteering: false,
+    // RPC mode keeps stdin open during a turn, so a message can be queued into
+    // it as a `steer` and read by the model at its next tool boundary.
+    supportsSteering: true,
     supportsContextClearing: false,
   },
   zcode: {

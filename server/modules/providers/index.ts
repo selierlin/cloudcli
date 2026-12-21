@@ -34,6 +34,10 @@ export { stopAllCodexAppServerPoolConnections } from './list/codex/codex-app-ser
 // warm/held Claude SDK query connections so no Claude CLI child is left behind.
 export { stopAllClaudeQueries } from './list/claude/claude-runtime.provider.js';
 
+// stopAllPiRpcConnections: used by the server entrypoint's shutdown hook to stop
+// warm/held `pi --mode rpc` processes so no Pi CLI child is left behind.
+export { stopAllPiRpcConnections } from './list/pi/pi-runtime.provider.js';
+
 export { initializeSessionsWatcher } from './services/sessions-watcher.service.js';
 export { closeSessionsWatcher } from './services/sessions-watcher.service.js';
 

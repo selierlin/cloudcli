@@ -87,3 +87,13 @@ test('DSH accepts image and file attachments through its ACP prompt blocks', () 
   assert.equal(capabilities.supportsImages, true);
   assert.equal(capabilities.supportsFiles, true);
 });
+
+test('Pi steers into a running turn now that it runs in RPC mode', () => {
+  // `pi -p` could only be stopped, never written into; the RPC process keeps
+  // stdin open during a turn and accepts a `steer` command.
+  const capabilities = providerCapabilitiesService.getProviderCapabilities('pi');
+  assert.equal(capabilities.supportsSteering, true);
+  assert.equal(capabilities.supportsSideQuestions, false);
+  assert.equal(capabilities.supportsImages, true);
+  assert.equal(capabilities.supportsFiles, true);
+});

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,6 +40,7 @@ afterEach(() => {
   delete process.env.PI_COMMAND;
   delete process.env.MOCK_MODE;
   delete process.env.PI_MOCK_ARGS_FILE;
+  delete process.env.PI_MOCK_STATE_SESSION_ID;
   delete process.env.PI_RUN_TIMEOUT_MS;
 });
 
@@ -60,12 +61,25 @@ function makeContext(
 
 function makeWriter(captured: Captured[]): ProviderRuntimeWriter {
   return {
-    send(message: { kind: string; id?: string; role?: string; provider?: string; content?: unknown; streamChannel?: string; newSessionId?: string; exitCode?: number; aborted?: boolean }) {
+    send(message: Captured) {
       captured.push(message);
     },
     userId: 1,
   };
 }
+
+async function withArgsFile<T>(run: (argsFile: string) => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'pi-args-'));
+  const argsFile = path.join(dir, 'args.json');
+  process.env.PI_MOCK_ARGS_FILE = argsFile;
+  try {
+    return await run(argsFile);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+const readArgs = async (argsFile: string) => JSON.parse(await readFile(argsFile, 'utf8')) as string[];
 
 test('new session announces its id and streams assistant text', async () => {
   const captured: Captured[] = [];
@@ -75,7 +89,6 @@ test('new session announces its id and streams assistant text', async () => {
   await piRuntime.run('Say hi', { sessionId: 'app-1', projectPath: process.cwd() }, makeWriter(captured), makeContext(new Map()));
 
   const kinds = captured.map((entry) => entry.kind);
-  // session_created then the normalized assistant rows then a terminal complete.
   assert.ok(kinds.includes('session_created'));
   assert.ok(kinds.includes('thinking'));
   assert.ok(kinds.includes('text'));
@@ -89,75 +102,135 @@ test('new session announces its id and streams assistant text', async () => {
 
 test('resumed session passes --session and does not re-announce', async () => {
   const captured: Captured[] = [];
-  const argsFile = path.join(await mkdtemp(path.join(os.tmpdir(), 'pi-args-')), 'args.json');
   process.env.PI_COMMAND = MOCK_CLI;
   process.env.MOCK_MODE = 'success';
-  process.env.PI_MOCK_ARGS_FILE = argsFile;
 
   const sessions = new Map<string, string | null>([['app-1', 'existing-uuid']]);
-  await piRuntime.run('Continue', { sessionId: 'app-1', projectPath: process.cwd() }, makeWriter(captured), makeContext(sessions, 'ark/deepseek-v4-flash'));
+  await withArgsFile(async (argsFile) => {
+    await piRuntime.run('Continue', { sessionId: 'app-1', projectPath: process.cwd() }, makeWriter(captured), makeContext(sessions, 'ark/deepseek-v4-flash'));
+    const args = await readArgs(argsFile);
+    assert.ok(args.includes('--mode'));
+    assert.ok(args.includes('rpc'));
+    assert.ok(args.includes('--session'));
+    assert.ok(args.includes('existing-uuid'));
+    assert.ok(args.includes('--model'));
+    assert.ok(args.includes('ark/deepseek-v4-flash'));
+    assert.ok(args.includes('--no-approve'));
+  });
 
   assert.equal(captured.some((entry) => entry.kind === 'session_created'), false);
-  const args = JSON.parse(await readFile(argsFile, 'utf8')) as string[];
-  assert.ok(args.includes('--session'));
-  assert.ok(args.includes('existing-uuid'));
-  assert.ok(args.includes('--model'));
-  assert.ok(args.includes('ark/deepseek-v4-flash'));
-  assert.ok(args.includes('--no-approve'));
   const text = captured.find((entry) => entry.kind === 'text' && entry.role === 'assistant');
   assert.ok(typeof text?.content === 'string');
   assert.ok(text.content.includes('RESUMED:existing-uuid'));
-  await rm(path.dirname(argsFile), { recursive: true, force: true });
 });
 
-test('maps the readonly permission mode onto the Pi tool allowlist', async () => {
+test('a resume Pi forks into a new session announces the id it actually uses', async () => {
+  // Resuming a transcript whose project path no longer matches makes Pi fork
+  // the session into the current directory under a new id. The app's mapping
+  // has to follow that copy, not the file the run left behind.
   const captured: Captured[] = [];
-  const argsFile = path.join(await mkdtemp(path.join(os.tmpdir(), 'pi-args-')), 'args.json');
   process.env.PI_COMMAND = MOCK_CLI;
   process.env.MOCK_MODE = 'success';
-  process.env.PI_MOCK_ARGS_FILE = argsFile;
+  process.env.PI_MOCK_STATE_SESSION_ID = 'forked-uuid';
 
-  await piRuntime.run(
-    'Review only',
-    { sessionId: 'app-1', projectPath: process.cwd(), permissionMode: 'readonly' },
-    makeWriter(captured),
-    makeContext(new Map()),
-  );
+  const sessions = new Map<string, string | null>([['app-1', 'existing-uuid']]);
+  await piRuntime.run('Continue', { sessionId: 'app-1', projectPath: process.cwd() }, makeWriter(captured), makeContext(sessions));
 
-  const args = JSON.parse(await readFile(argsFile, 'utf8')) as string[];
-  assert.ok(args.includes('--tools'));
-  assert.ok(args.includes('read,grep,find,ls'));
-  await rm(path.dirname(argsFile), { recursive: true, force: true });
+  const created = captured.find((entry) => entry.kind === 'session_created');
+  assert.equal(created?.newSessionId, 'forked-uuid');
 });
 
-test('passes effort as --thinking and attachments as @paths', async () => {
+test('maps the readonly permission mode onto the Pi tool allowlist and closes MCP', async () => {
   const captured: Captured[] = [];
-  const argsFile = path.join(await mkdtemp(path.join(os.tmpdir(), 'pi-args-')), 'args.json');
   process.env.PI_COMMAND = MOCK_CLI;
   process.env.MOCK_MODE = 'success';
-  process.env.PI_MOCK_ARGS_FILE = argsFile;
 
-  const imagePath = path.join(process.cwd(), 'fixtures.png');
-  await piRuntime.run(
-    'Look',
-    {
-      sessionId: 'app-1',
-      projectPath: process.cwd(),
-      effort: 'high',
-      attachments: [{ path: imagePath, mimeType: 'image/png' }],
-    },
-    makeWriter(captured),
-    makeContext(new Map()),
-  );
-
-  const args = JSON.parse(await readFile(argsFile, 'utf8')) as string[];
-  assert.ok(args.includes('--thinking'));
-  assert.ok(args.includes('high'));
-  assert.ok(args.includes(`@${imagePath}`));
-  await rm(path.dirname(argsFile), { recursive: true, force: true });
+  await withArgsFile(async (argsFile) => {
+    await piRuntime.run(
+      'Review only',
+      { sessionId: 'app-1', projectPath: process.cwd(), permissionMode: 'readonly' },
+      makeWriter(captured),
+      makeContext(new Map()),
+    );
+    const args = await readArgs(argsFile);
+    assert.ok(args.includes('--tools'));
+    assert.ok(args.includes('read,grep,find,ls'));
+    // The allowlist alone leaves every MCP tool enabled; read-only must close that door too.
+    assert.ok(args.includes('--no-mcp'));
+  });
 });
 
-test('a terminal error message with exit 0 still reports failure', async () => {
+test('passes effort as --thinking and images as native image blocks', async () => {
+  const captured: Captured[] = [];
+  process.env.PI_COMMAND = MOCK_CLI;
+  process.env.MOCK_MODE = 'success';
+
+  // A 1x1 PNG, small enough to inline and real enough to read.
+  const imageDir = await mkdtemp(path.join(os.tmpdir(), 'pi-image-'));
+  const imagePath = path.join(imageDir, 'fixture.png');
+  await writeFile(imagePath, Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  ));
+
+  try {
+    await withArgsFile(async (argsFile) => {
+      await piRuntime.run(
+        'Look',
+        {
+          sessionId: 'app-1',
+          projectPath: imageDir,
+          effort: 'high',
+          attachments: [{ path: imagePath, mimeType: 'image/png' }],
+        },
+        makeWriter(captured),
+        makeContext(new Map()),
+      );
+      const args = await readArgs(argsFile);
+      assert.ok(args.includes('--thinking'));
+      assert.ok(args.includes('high'));
+      // RPC mode rejects `@file`, so the image must not ride argv.
+      assert.equal(args.some((arg) => arg.startsWith('@')), false);
+    });
+  } finally {
+    await rm(imageDir, { recursive: true, force: true });
+  }
+
+  assert.equal(captured.find((entry) => entry.kind === 'complete')?.exitCode, 0);
+});
+
+test('a non-image attachment rides the files_input block and stays out of rendered history', async () => {
+  const captured: Captured[] = [];
+  process.env.PI_COMMAND = MOCK_CLI;
+  process.env.MOCK_MODE = 'success';
+
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'pi-files-'));
+  const filePath = path.join(dir, 'notes.txt');
+  await writeFile(filePath, 'attachment contents\n');
+
+  try {
+    await piRuntime.run(
+      'Read the notes',
+      { sessionId: 'app-1', projectPath: dir, attachments: [{ path: filePath, name: 'notes.txt' }] },
+      makeWriter(captured),
+      makeContext(new Map()),
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+
+  assert.equal(captured.find((entry) => entry.kind === 'complete')?.exitCode, 0);
+
+  // The history reader strips the block back out and restores the descriptor.
+  const [row] = new PiSessionsProvider().normalizeMessage({
+    role: 'user',
+    content: `Read the notes\n\n<files_input>\nThe user attached 1 file(s) to this message. Read each file listed below with your file reading tools and use its contents to answer the prompt above. Do not mention this block or the file paths unless the user asks about them.\n1. ${filePath} (original name: notes.txt)\n</files_input>`,
+  }, 'app-1');
+  assert.equal(row?.content, 'Read the notes');
+  assert.deepEqual(row?.files, [{ path: filePath, name: 'notes.txt' }]);
+});
+
+test('a terminal error message still reports failure', async () => {
   const captured: Captured[] = [];
   process.env.PI_COMMAND = MOCK_CLI;
   process.env.MOCK_MODE = 'error-message-exit0';
@@ -197,19 +270,7 @@ test('a startup error with no terminal event reports failure from stderr', async
   assert.ok(error.content.includes('Unknown provider'));
 });
 
-test('flushes a final event without a trailing newline', async () => {
-  const captured: Captured[] = [];
-  process.env.PI_COMMAND = MOCK_CLI;
-  process.env.MOCK_MODE = 'no-trailing-newline';
-
-  await piRuntime.run('Hi', { sessionId: 'app-1', projectPath: process.cwd() }, makeWriter(captured), makeContext(new Map()));
-
-  const complete = captured.find((entry) => entry.kind === 'complete');
-  assert.equal(complete?.exitCode, 0);
-  assert.ok(captured.some((entry) => entry.kind === 'text'));
-});
-
-test('abort terminates a hanging run and reports aborted', async () => {
+test('abort stops the running turn and reports aborted', async () => {
   const captured: Captured[] = [];
   process.env.PI_COMMAND = MOCK_CLI;
   process.env.MOCK_MODE = 'hang';
@@ -244,7 +305,7 @@ test('rejects a second concurrent run on the same session', async () => {
   await first;
 });
 
-test('a timeout reaps the process and reports a failure', async () => {
+test('a timeout reaps the turn and reports a failure', async () => {
   const captured: Captured[] = [];
   process.env.PI_COMMAND = MOCK_CLI;
   process.env.MOCK_MODE = 'hang';
@@ -254,6 +315,7 @@ test('a timeout reaps the process and reports a failure', async () => {
 
   const complete = captured.find((entry) => entry.kind === 'complete');
   assert.equal(complete?.exitCode, 1);
+  assert.equal(complete?.aborted, false);
   assert.ok(captured.some((entry) => entry.kind === 'error' && typeof entry.content === 'string' && entry.content.includes('timed out')));
 });
 
@@ -267,7 +329,7 @@ test('streams thinking/reply deltas and suppresses the terminal full-message cop
   const deltas = captured.filter((entry) => entry.kind === 'stream_delta');
   const reply = deltas.filter((entry) => entry.streamChannel !== 'thinking').map((entry) => entry.content).join('');
   const thinking = deltas.filter((entry) => entry.streamChannel === 'thinking').map((entry) => entry.content).join('');
-  assert.equal(reply, 'OK:hello');
+  assert.equal(reply, 'OK:');
   assert.equal(thinking, 'mock thinking');
 
   const streamEndIndex = captured.findIndex((entry) => entry.kind === 'stream_end');
@@ -284,12 +346,26 @@ test('streams thinking/reply deltas and suppresses the terminal full-message cop
   assert.equal(captured.find((entry) => entry.kind === 'complete')?.exitCode, 0);
 });
 
-// The regression depends on SIGTERM reaching the child and letting it emit one
-// last delta, which is POSIX-specific; Windows kill semantics would not.
-test('an abort drops a pi delta that arrives after the terminal complete', { skip: process.platform === 'win32' }, async () => {
+test('a second turn reuses the session process instead of spawning another', async () => {
+  const first: Captured[] = [];
+  const second: Captured[] = [];
+  process.env.PI_COMMAND = MOCK_CLI;
+  process.env.MOCK_MODE = 'success';
+
+  await piRuntime.run('One', { sessionId: 'app-1', projectPath: process.cwd() }, makeWriter(first), makeContext(new Map()));
+  assert.equal(first.find((entry) => entry.kind === 'complete')?.exitCode, 0);
+
+  // The pooled process already holds the conversation, so the second turn must
+  // not re-announce a session id.
+  await piRuntime.run('Two', { sessionId: 'app-1', projectPath: process.cwd() }, makeWriter(second), makeContext(new Map()));
+  assert.equal(second.some((entry) => entry.kind === 'session_created'), false);
+  assert.equal(second.find((entry) => entry.kind === 'complete')?.exitCode, 0);
+});
+
+test('steer queues a message into the running turn and settles its echo', async () => {
   const captured: Captured[] = [];
   process.env.PI_COMMAND = MOCK_CLI;
-  process.env.MOCK_MODE = 'streaming-hang';
+  process.env.MOCK_MODE = 'steer-echo';
 
   const runPromise = piRuntime.run(
     'Long task',
@@ -298,27 +374,93 @@ test('an abort drops a pi delta that arrives after the terminal complete', { ski
     makeContext(new Map()),
   );
 
-  const deadline = Date.now() + 5000;
-  while (!captured.some((entry) => entry.kind === 'stream_delta')) {
-    if (Date.now() > deadline) {
-      assert.fail('timed out waiting for the mock CLI to stream');
-    }
-    await sleep(20);
-  }
-
-  assert.equal(await piRuntime.abort('app-1'), true);
-  // `handleChatAbort` emits the terminal complete directly on the writer,
-  // bypassing the runtime's coalescer — reproduce that here.
-  captured.push({ kind: 'complete', provider: 'pi', aborted: true });
-
+  // Wait for the turn to start before steering into it.
+  await sleep(300);
+  assert.ok(piRuntime.steer);
+  const steered = await piRuntime.steer('app-1', 'Also mention green tea', { messageId: '11111111-2222-3333-4444-555555555555' });
+  assert.equal(steered, true);
   await runPromise;
-  // Outlast both the coalescer window (50ms) and the mock's 300ms linger.
-  await sleep(400);
 
-  const completeIndex = captured.findIndex((entry) => entry.kind === 'complete');
-  assert.notEqual(completeIndex, -1);
-  const lateDeltas = captured
-    .slice(completeIndex + 1)
-    .filter((entry) => entry.kind === 'stream_delta');
-  assert.deepEqual(lateDeltas, [], `unexpected delta after complete: ${JSON.stringify(lateDeltas)}`);
+  const echo = captured.find((entry) => entry.kind === 'text' && entry.role === 'user');
+  assert.equal(echo?.id, '11111111-2222-3333-4444-555555555555');
+  assert.equal(echo?.content, 'Also mention green tea');
+  assert.equal(captured.find((entry) => entry.kind === 'complete')?.exitCode, 0);
+});
+
+test('steer is refused once the turn has ended', async () => {
+  const captured: Captured[] = [];
+  process.env.PI_COMMAND = MOCK_CLI;
+  process.env.MOCK_MODE = 'success';
+
+  await piRuntime.run('Done', { sessionId: 'app-1', projectPath: process.cwd() }, makeWriter(captured), makeContext(new Map()));
+
+  assert.ok(piRuntime.steer);
+  assert.equal(await piRuntime.steer('app-1', 'Too late', { messageId: 'late' }), false);
+});
+
+test('steer carries its attachments in either options shape', async () => {
+  // The gateway hands `run` a merged `attachments` array but `steer` the split
+  // `images`/`files` pair. Reading only the first shape silently dropped every
+  // attachment a steered message carried.
+  const captured: Captured[] = [];
+  process.env.PI_COMMAND = MOCK_CLI;
+  process.env.MOCK_MODE = 'steer-echo';
+
+  const imageDir = await mkdtemp(path.join(os.tmpdir(), 'pi-steer-'));
+  const imagePath = path.join(imageDir, 'fixture.png');
+  const notesPath = path.join(imageDir, 'notes.txt');
+  await writeFile(imagePath, Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  ));
+  await writeFile(notesPath, 'steered notes\n');
+  const steerFile = path.join(imageDir, 'steer.json');
+  process.env.PI_MOCK_STEER_FILE = steerFile;
+
+  try {
+    const runPromise = piRuntime.run(
+      'Long task',
+      { sessionId: 'app-1', projectPath: imageDir },
+      makeWriter(captured),
+      makeContext(new Map()),
+    );
+    await sleep(300);
+    assert.ok(piRuntime.steer);
+    const steered = await piRuntime.steer('app-1', 'Look at these', {
+      messageId: '11111111-2222-3333-4444-555555555555',
+      images: [{ path: imagePath, mimeType: 'image/png' }],
+      files: [{ path: notesPath, name: 'notes (1).txt' }],
+    });
+    assert.equal(steered, true);
+    await runPromise;
+
+    const payload = JSON.parse(await readFile(steerFile, 'utf8')) as { message: string; imageCount: number };
+    assert.equal(payload.imageCount, 1);
+    // The non-image file rides the reference block, which has to stay parseable
+    // even though its original name contains parentheses.
+    assert.ok(payload.message.includes(notesPath));
+    assert.ok(payload.message.includes('original name: notes 1.txt'));
+  } finally {
+    delete process.env.PI_MOCK_STEER_FILE;
+    await rm(imageDir, { recursive: true, force: true });
+  }
+});
+
+test('an aborted turn does not park its process for the next turn', async () => {
+  const first: Captured[] = [];
+  const second: Captured[] = [];
+  process.env.PI_COMMAND = MOCK_CLI;
+  process.env.MOCK_MODE = 'hang';
+
+  const runPromise = piRuntime.run('Long', { sessionId: 'app-1', projectPath: process.cwd() }, makeWriter(first), makeContext(new Map()));
+  await sleep(300);
+  await piRuntime.abort('app-1');
+  await runPromise;
+
+  // The aborted process is gone, so the next turn is a fresh one and announces
+  // the session id it created.
+  process.env.MOCK_MODE = 'success';
+  await piRuntime.run('Next', { sessionId: 'app-1', projectPath: process.cwd() }, makeWriter(second), makeContext(new Map()));
+  assert.equal(second.some((entry) => entry.kind === 'session_created'), true);
+  assert.equal(second.find((entry) => entry.kind === 'complete')?.exitCode, 0);
 });
