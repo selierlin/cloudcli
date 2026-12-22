@@ -131,6 +131,53 @@ test("the upsert path leaves an archived row alone for a transcript older than i
   });
 });
 
+test("a newer file mtime does not resurrect an archived session whose content is unchanged", async () => {
+  await withIsolatedDatabase(() => {
+    const createdAt = "2026-07-18T09:00:00.000Z";
+    const contentAt = "2026-07-18T10:00:00.000Z";
+    const jsonlPath = "/transcripts/session-pooled.jsonl";
+
+    sessionsDb.createSession("session-pooled", "claude", "/workspace/demo-project", "A Name", createdAt, contentAt, jsonlPath, "provider_title", contentAt);
+    sessionsDb.updateSessionIsArchived("session-pooled", true);
+
+    // A pooled provider CLI rewrites its transcript's metadata when the
+    // process exits, so a restart bumps the mtime of every transcript that was
+    // open. The conversation itself did not move: the content timestamp is
+    // unchanged, which is what must decide whether the row comes back.
+    sessionsDb.createSession("session-pooled", "claude", "/workspace/demo-project", "A Name", createdAt, "2026-07-18T12:00:00.000Z", jsonlPath, "provider_title", contentAt);
+
+    assert.equal(sessionsDb.getSessionById("session-pooled")?.isArchived, 1);
+    assert.equal(sessionsDb.getArchivedSessions().length, 1);
+    assert.equal(sessionsDb.getAllSessions().length, 0);
+
+    // A real new message still brings the session back.
+    sessionsDb.createSession("session-pooled", "claude", "/workspace/demo-project", "A Name", createdAt, "2026-07-18T13:00:00.000Z", jsonlPath, "provider_title", "2026-07-18T13:00:00.000Z");
+
+    assert.equal(sessionsDb.getSessionById("session-pooled")?.isArchived, 0);
+  });
+});
+
+test("a metadata-only rescan does not resurrect an archived row created by the app", async () => {
+  await withIsolatedDatabase(() => {
+    const contentAt = "2026-07-18T10:00:00.000Z";
+
+    // An app-created row has no provider id, so its first index takes the
+    // ON CONFLICT branch. It must follow the same content-level rule as the
+    // UPDATE branch: a rescan that reports no new content leaves it archived.
+    sessionsDb.createAppSession("session-app-archived", "claude", "/workspace/demo-project");
+    sessionsDb.createSession("session-app-archived", "claude", "/workspace/demo-project", "Indexed Name", "2026-07-18T09:00:00.000Z", contentAt, "/transcripts/session-app-archived.jsonl", "provider_title", contentAt);
+    sessionsDb.updateSessionIsArchived("session-app-archived", true);
+
+    sessionsDb.createSession("session-app-archived", "claude", "/workspace/demo-project", "Indexed Name", "2026-07-18T09:00:00.000Z", "2026-07-18T12:00:00.000Z", "/transcripts/session-app-archived.jsonl", "provider_title", contentAt);
+
+    assert.equal(sessionsDb.getSessionById("session-app-archived")?.isArchived, 1);
+
+    sessionsDb.createSession("session-app-archived", "claude", "/workspace/demo-project", "Indexed Name", "2026-07-18T09:00:00.000Z", "2026-07-18T13:00:00.000Z", "/transcripts/session-app-archived.jsonl", "provider_title", "2026-07-18T13:00:00.000Z");
+
+    assert.equal(sessionsDb.getSessionById("session-app-archived")?.isArchived, 0);
+  });
+});
+
 
 test('repository reads normalize SQLite UTC timestamps to ISO strings', async () => {
   await withIsolatedDatabase(() => {

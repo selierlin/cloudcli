@@ -286,10 +286,27 @@ export const sessionsDb = {
 
     if (existing) {
       // Archived rows must not be resurrected by a plain rescan (which omits
-      // timestamps), but a caller reporting genuinely newer activity — an
-      // explicit updatedAt newer than the stored one — reactivates the row.
-      // The ON CONFLICT branch below keeps its own, opposite "omitted
-      // timestamp counts as activity" rule for app-created legacy rows.
+      // timestamps), but a caller reporting genuinely newer activity
+      // reactivates the row. "Activity" means the conversation moved on, so a
+      // provider-supplied content timestamp is the only precise evidence; the
+      // file mtime is not. A pooled provider CLI rewrites its transcript's
+      // metadata when the process exits, so an idle session's mtime advances
+      // with no new message — which used to un-archive every session that was
+      // running when the server restarted.
+      //
+      // A row with no recorded content timestamp (written before the column
+      // existed) has nothing precise to compare against, so it falls back to
+      // the best timestamp the caller supplied. Once a rescan fills the column
+      // in, the precise rule takes over for good. The ON CONFLICT branch below
+      // keeps its own, opposite "omitted timestamp counts as activity" rule for
+      // app-created legacy rows.
+      const reactivationCondition = `
+             (content_updated_at IS NOT NULL
+               AND ? IS NOT NULL
+               AND julianday(?) > julianday(content_updated_at))
+             OR (content_updated_at IS NULL
+               AND ? IS NOT NULL
+               AND julianday(?) > julianday(updated_at))`;
       const activityTimestamp = contentUpdatedAtValue ?? updatedAtValue;
       const updateResult = db.prepare(
         `UPDATE sessions SET
@@ -298,7 +315,7 @@ export const sessionsDb = {
            project_path = ?,
            jsonl_path = ?,
            content_updated_at = COALESCE(?, content_updated_at),
-           isArchived = CASE WHEN ? IS NOT NULL AND julianday(?) > julianday(updated_at) THEN 0 ELSE isArchived END,
+           isArchived = CASE WHEN ${reactivationCondition} THEN 0 ELSE isArchived END,
            custom_name = CASE
              WHEN custom_name IS NOT NULL
                AND name_source IN ('manual_rename', 'claude_custom_title', 'fork', 'legacy_unknown')
@@ -318,22 +335,26 @@ export const sessionsDb = {
              ELSE COALESCE(?, name_source)
            END
          WHERE session_id = ?
-           AND (isArchived = 0 OR (? IS NOT NULL AND julianday(?) > julianday(updated_at)))`
+           AND (isArchived = 0 OR ${reactivationCondition})`
       ).run(
         provider,
         updatedAtValue,
         normalizedProjectPath,
         jsonlPath ?? null,
         contentUpdatedAtValue,
-        updatedAtValue,
-        updatedAtValue,
+        contentUpdatedAtValue,
+        contentUpdatedAtValue,
+        activityTimestamp,
+        activityTimestamp,
         nameSource,
         customName ?? null,
         nameSource,
         nameSource,
         existing.session_id,
-        updatedAtValue,
-        updatedAtValue
+        contentUpdatedAtValue,
+        contentUpdatedAtValue,
+        activityTimestamp,
+        activityTimestamp
       );
 
       // Only a row the statement actually touched counts as activity: an
@@ -385,7 +406,16 @@ export const sessionsDb = {
          project_path = excluded.project_path,
          jsonl_path = excluded.jsonl_path,
          content_updated_at = COALESCE(excluded.content_updated_at, sessions.content_updated_at),
-         isArchived = CASE WHEN ? IS NULL OR julianday(excluded.updated_at) > julianday(sessions.updated_at) THEN 0 ELSE sessions.isArchived END,
+         isArchived = CASE
+           WHEN sessions.content_updated_at IS NOT NULL
+             AND excluded.content_updated_at IS NOT NULL
+             AND julianday(excluded.content_updated_at) > julianday(sessions.content_updated_at)
+             THEN 0
+           WHEN sessions.content_updated_at IS NULL
+             AND (? IS NULL OR julianday(excluded.updated_at) > julianday(sessions.updated_at))
+             THEN 0
+           ELSE sessions.isArchived
+         END,
          custom_name = CASE
            WHEN sessions.custom_name IS NOT NULL
              AND sessions.name_source IN ('manual_rename', 'claude_custom_title', 'fork', 'legacy_unknown')
