@@ -25,6 +25,9 @@ export default {
       fontFamily: {
         sans: ['"Encode Sans"', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', '"Helvetica Neue"', 'Arial', 'sans-serif'],
         serif: ['Merriweather', 'Georgia', 'Cambria', '"Times New Roman"', 'serif'],
+        // Chat messages share the font family chosen in Settings → Appearance
+        // → Fonts (--ui-font-family) with the composer.
+        chat: ['var(--ui-font-family, ui-serif)', 'Georgia', 'Cambria', '"Times New Roman"', 'serif'],
       },
       colors: {
         border: "hsl(var(--border))",

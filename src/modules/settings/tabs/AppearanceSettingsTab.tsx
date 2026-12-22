@@ -19,6 +19,7 @@ import SettingsSection from '@/modules/settings/SettingsSection';
 import ThemeSelector from '@/modules/settings/ThemeSelector';
 import TokenPreviewSection from '@/modules/settings/TokenPreviewSection';
 import UserThemesSection from '@/modules/settings/UserThemesSection';
+import ChatFontSettingsRow from '@/modules/settings/tabs/ChatFontSettingsRow';
 
 /**
  * One width for every select in this tab, so the controls read as a column: wide
@@ -218,11 +219,14 @@ export default function AppearanceSettingsTab({
             >
               {FONT_FAMILY_OPTIONS.map((option) => (
                 <option key={option.id} value={option.id}>
-                  {t(`appearanceSettings.fontSettings.fontFamilyOptions.${option.id}`)}
+                  {t(`appearanceSettings.fontSettings.fontFamilyOptions.${option.id}`, {
+                    defaultValue: option.id === 'custom' ? 'Custom' : option.id,
+                  })}
                 </option>
               ))}
             </Select>
           </SettingsRow>
+          {fontSettings.fontFamily === 'custom' && <ChatFontSettingsRow />}
 
           <SettingsRow
             label={t('appearanceSettings.fontSettings.codeFontSize.label')}

@@ -31,6 +31,7 @@ function createSessionRow(overrides: Record<string, unknown> = {}) {
     jsonl_path: null,
     custom_name: null,
     name_source: 'legacy_unknown' as const,
+    name_is_provisional: 0,
     model: null,
     effort: null,
     isPinned: 0,

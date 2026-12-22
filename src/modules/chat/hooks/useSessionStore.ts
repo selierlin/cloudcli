@@ -23,6 +23,7 @@ import type {
 import { resolveSessionStoreMode } from '@/shared/utils';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
 import { removeOptimisticUserEchoes, reportDuplicateServerIds, reportDuplicateUserRows, upsertRealtimeMessages } from '@/modules/chat/utils/sessionMessageReconciliation';
+import { serverNowIso } from '@/shared/serverClock';
 import {
   findLatestPageOverlapLength,
   hasReachedCachedTailTimeBoundary,
@@ -1547,7 +1548,7 @@ export function useSessionStore(
         sessionId,
         // Each row freezes its own first timestamp. Existing rows stay in
         // place; new rows append in batch order even when timestamps match.
-        timestamp: idx >= 0 ? next[idx].timestamp : new Date().toISOString(),
+        timestamp: idx >= 0 ? next[idx].timestamp : serverNowIso(),
         provider: msgProvider,
         kind: 'stream_delta',
         streamChannel: update.channel,

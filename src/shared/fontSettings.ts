@@ -1,5 +1,6 @@
 import type { FontFamilyId, FontSettingsState, CodeFontFamilyId, TerminalFontFamilyId } from '@/shared/types';
 import { readUserPreference, writeUserPreference } from '@/shared/userSettings';
+import { readChatFontFamily } from '@/shared/chatFont';
 import {
   CODE_FONT_FAMILY_OPTIONS,
   FONT_FAMILY_OPTIONS,
@@ -24,11 +25,14 @@ export function readFontSettings(): FontSettingsState {
   const fontFamily = get('fontFamily');
   const codeFontFamily = get('codeFontFamily');
   const terminalFontFamily = get('terminalFontFamily');
+  const hasCustomChatFont = readChatFontFamily().trim().length > 0;
 
   return {
     uiFontSize: get('uiFontSize') ?? DEFAULT_FONT_SETTINGS.uiFontSize,
     terminalFontSize: get('terminalFontSize') ?? DEFAULT_FONT_SETTINGS.terminalFontSize,
-    fontFamily: FONT_FAMILY_OPTIONS.some(({ id }) => id === fontFamily) ? fontFamily as FontFamilyId : DEFAULT_FONT_SETTINGS.fontFamily,
+    fontFamily: FONT_FAMILY_OPTIONS.some(({ id }) => id === fontFamily)
+      ? fontFamily as FontFamilyId
+      : (hasCustomChatFont ? 'custom' : DEFAULT_FONT_SETTINGS.fontFamily),
     codeFontSize: get('codeFontSize') ?? DEFAULT_FONT_SETTINGS.codeFontSize,
     codeFontFamily: CODE_FONT_FAMILY_OPTIONS.some(({ id }) => id === codeFontFamily) ? codeFontFamily as CodeFontFamilyId : DEFAULT_FONT_SETTINGS.codeFontFamily,
     terminalFontFamily: TERMINAL_FONT_FAMILY_OPTIONS.some(({ id }) => id === terminalFontFamily) ? terminalFontFamily as TerminalFontFamilyId : DEFAULT_FONT_SETTINGS.terminalFontFamily,

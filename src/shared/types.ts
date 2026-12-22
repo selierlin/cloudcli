@@ -1789,7 +1789,8 @@ export type FontFamilyId =
   | 'kaiti'
   | 'rounded'
   | 'jetbrains-mono'
-  | 'monospace';
+  | 'monospace'
+  | 'custom';
 
 /** Available monospace-face choices for rendered code blocks. */
 export type CodeFontFamilyId =

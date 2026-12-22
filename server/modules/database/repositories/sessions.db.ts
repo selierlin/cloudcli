@@ -13,6 +13,8 @@ type SessionRow = {
   custom_name: string | null;
   /** Where `custom_name` came from; used to decide automatic title upgrades. */
   name_source: SessionNameSource | null;
+  /** 1 while `custom_name` is still the placeholder made from the first message. */
+  name_is_provisional: number;
   /** Model this session runs with; NULL until the app records one for it. */
   model: string | null;
   /** Reasoning effort this session runs with; NULL until the app records one. */
@@ -44,7 +46,7 @@ type RecentSessionsPage = {
 };
 
 const SESSION_ROW_COLUMNS =
-  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, name_source, model, effort, isPinned, permission_mode, forked_from_session_id, parent_session_id, isArchived, is_ephemeral, created_at, updated_at, content_updated_at';
+  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, name_source, name_is_provisional, model, effort, isPinned, permission_mode, forked_from_session_id, parent_session_id, isArchived, is_ephemeral, created_at, updated_at, content_updated_at';
 
 /**
  * Canonical ISO shape for every timestamp read out of the DB.
@@ -481,24 +483,39 @@ export const sessionsDb = {
    * `session_id` is the stable app-facing id, while `provider_session_id`
    * stays NULL until the provider runtime announces its own id and
    * `assignProviderSessionId` records the mapping. `customName` is derived
-   * from the first visible CloudCLI message by the sessions service.
+   * from the first visible CloudCLI message by the sessions service, which
+   * passes `nameIsProvisional` so the provider's own title may replace it.
    */
   createAppSession(
     sessionId: string,
     provider: string,
     projectPath: string,
     customName?: string,
-    nameSource: SessionNameSource = 'initial_message',
+    nameSourceOrProvisional?: SessionNameSource | boolean,
   ): string {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPathForProvider(provider, projectPath);
+    const nameSource: SessionNameSource = typeof nameSourceOrProvisional === 'string'
+      ? nameSourceOrProvisional
+      : 'initial_message';
+    const nameIsProvisional = typeof nameSourceOrProvisional === 'boolean'
+      ? nameSourceOrProvisional
+      : typeof nameSourceOrProvisional === 'string'
+        && (nameSourceOrProvisional === 'initial_message' || nameSourceOrProvisional === 'first_user_prompt');
 
     projectsDb.createProjectPath(normalizedProjectPath);
 
     db.prepare(
-      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, name_source, project_path, jsonl_path, isArchived, created_at, updated_at)
-       VALUES (?, ?, NULL, ?, ?, ?, NULL, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
-    ).run(sessionId, provider, customName ?? null, nameSource, normalizedProjectPath);
+      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, name_source, name_is_provisional, project_path, jsonl_path, isArchived, created_at, updated_at)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, NULL, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+    ).run(
+      sessionId,
+      provider,
+      customName ?? null,
+      nameSource,
+      nameIsProvisional ? 1 : 0,
+      normalizedProjectPath,
+    );
 
     return sessionId;
   },
@@ -1192,9 +1209,36 @@ export const sessionsDb = {
     db.prepare(
       `UPDATE sessions
        SET custom_name = ?,
-           name_source = ?
+           name_source = ?,
+           name_is_provisional = 0
        WHERE session_id = ?`
     ).run(customName, nameSource, sessionId);
+  },
+
+  /**
+   * Replaces a placeholder name with the title the provider gave the session.
+   *
+   * Only a row whose name is still provisional changes, and only once, so a
+   * name the user typed is never overwritten. The session must still belong
+   * to `providerSessionId`: the title is read from that transcript, and the
+   * chat may have been cleared while it was being read. Returns whether the
+   * name changed.
+   * Used by the Claude session synchronizer.
+   */
+  adoptProviderSessionTitle(
+    sessionId: string,
+    providerSessionId: string,
+    title: string,
+    nameSource: SessionNameSource = 'provider_title',
+  ): boolean {
+    const db = getConnection();
+    const result = db.prepare(
+      `UPDATE sessions
+       SET custom_name = ?, name_source = ?, name_is_provisional = 0
+       WHERE session_id = ? AND provider_session_id = ? AND name_is_provisional = 1`
+    ).run(title, nameSource, sessionId, providerSessionId);
+
+    return result.changes > 0;
   },
 
   getSessionById(sessionId: string): SessionRow | null {

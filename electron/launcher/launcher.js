@@ -15,6 +15,9 @@ window.__MOCK_STATE__ = {
     { id: 'env-data', name: 'data-pipeline', subdomain: 'data-pipeline', access_url: 'https://data-pipeline.cloudcli.ai', status: 'stopped', region: 'fra1', agent: 'Cursor' },
     { id: 'env-ml', name: 'ml-trainer', subdomain: 'ml-trainer', access_url: 'https://ml-trainer.cloudcli.ai', status: 'paused', region: 'iad1', agent: 'OpenCode' },
   ],
+  servers: [
+    { id: 'srv-home', name: '192.168.1.20:3001', url: 'http://192.168.1.20:3001' },
+  ],
 };
 
 (function cloudCliLauncher() {
@@ -132,6 +135,7 @@ window.__MOCK_STATE__ = {
     phone: '<rect x="7" y="2" width="10" height="20" rx="2"/><line x1="11" y1="18" x2="13" y2="18"/>',
     x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
     logOut: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+    server: '<rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/>',
   };
   var FILLED = { play: true };
 
@@ -183,7 +187,9 @@ window.__MOCK_STATE__ = {
   }
 
   function errMsg(error) {
-    return error && error.message ? error.message : String(error);
+    var message = error && error.message ? error.message : String(error);
+    // ipcRenderer.invoke wraps main-process errors as "Error invoking remote method '<channel>': Error: <message>".
+    return message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
   }
 
   function resolveTheme(state) {
@@ -202,6 +208,8 @@ window.__MOCK_STATE__ = {
     accountLabel: accountLabel,
     localUrl: localUrl,
     envCount: envCount,
+    errMsg: errMsg,
+    bridge: bridge,
     version: VERSION,
     logoUrl: LOGO_URL,
     platform: 'win',
@@ -590,10 +598,18 @@ window.__MOCK_STATE__ = {
     var titlebar = (CC._reg.titlebar || CC.titlebar)(state);
     var statusbar = (CC._reg.statusbar || CC.statusbar)(state);
     var body = CC._reg.renderBody ? CC._reg.renderBody(state) : '';
+    var focused = document.activeElement;
+    var focusedId = focused && focused.id && app.contains(focused) ? focused.id : null;
+    var selection = focusedId && typeof focused.selectionStart === 'number' ? [focused.selectionStart, focused.selectionEnd] : null;
     if (CC.modalMode) {
       app.innerHTML = '';
     } else {
       app.innerHTML = titlebar + '<div class="cc-body ' + (CC._reg.bodyClass || '') + '">' + body + '</div>' + statusbar;
+    }
+    var refocus = focusedId ? document.getElementById(focusedId) : null;
+    if (refocus) {
+      refocus.focus();
+      if (selection && refocus.setSelectionRange) refocus.setSelectionRange(selection[0], selection[1]);
     }
     if (CC._reg.afterRender) CC._reg.afterRender(state);
   };
@@ -716,6 +732,7 @@ window.__MOCK_STATE__ = {
 
 (function sidebarApp() {
   var CC = window.CC;
+  var bridge = CC.bridge;
 
   function navItem(id, iconName, label, meta, selected) {
     return '<button class="sb-item' + (selected === id ? ' active' : '') + '" data-cc-nav="' + id + '">' +

@@ -682,6 +682,8 @@ export const sessionsService = {
 
     const sessionId = randomUUID();
     const sessionName = buildCloudCliSessionName(initialMessage);
+    // The first words of a prompt are a placeholder: the provider's own title
+    // replaces them once it exists (see adoptProviderSessionTitle).
     sessionsDb.createAppSession(
       sessionId,
       provider,

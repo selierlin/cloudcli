@@ -98,6 +98,7 @@ export const FONT_FAMILY_OPTIONS: Array<{ id: FontFamilyId; label: string }> = [
   { id: 'system', label: 'system' }, { id: 'serif', label: 'serif' }, { id: 'sans', label: 'sans' },
   { id: 'songti', label: 'songti' }, { id: 'kaiti', label: 'kaiti' }, { id: 'rounded', label: 'rounded' },
   { id: 'jetbrains-mono', label: 'jetbrains-mono' }, { id: 'monospace', label: 'monospace' },
+  { id: 'custom', label: 'custom' },
 ];
 export const CODE_FONT_FAMILY_OPTIONS: Array<{ id: CodeFontFamilyId; label: string }> = [
   { id: 'system', label: 'system' }, { id: 'jetbrains-mono', label: 'jetbrains-mono' },
@@ -118,7 +119,7 @@ export const TERMINAL_FONT_FAMILY_OPTIONS: Array<{ id: TerminalFontFamilyId; lab
 
 /** CSS stacks matching every selectable chat font family. */
 export const FONT_FAMILY_CSS: Record<FontFamilyId, string> = {
-  system: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif', serif: 'ui-serif, Georgia, Cambria, "Times New Roman", Times, serif', sans: '"Heiti SC", "SimHei", "Microsoft YaHei", ui-sans-serif, sans-serif', songti: '"Songti SC", "SimSun", serif', kaiti: '"Kaiti SC", "STKaiti", "KaiTi", serif', rounded: 'ui-rounded, "Yuanti SC", "PingFang SC", sans-serif', 'jetbrains-mono': '"JetBrains Mono", "JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font", "JetBrainsMono NFM", "JetBrainsMono NF", ui-monospace, "SF Mono", Menlo, Consolas, monospace', monospace: 'ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace',
+  system: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif', serif: 'ui-serif, Georgia, Cambria, "Times New Roman", Times, serif', sans: '"Heiti SC", "SimHei", "Microsoft YaHei", ui-sans-serif, sans-serif', songti: '"Songti SC", "SimSun", serif', kaiti: '"Kaiti SC", "STKaiti", "KaiTi", serif', rounded: 'ui-rounded, "Yuanti SC", "PingFang SC", sans-serif', 'jetbrains-mono': '"JetBrains Mono", "JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font", "JetBrainsMono NFM", "JetBrainsMono NF", ui-monospace, "SF Mono", Menlo, Consolas, monospace', monospace: 'ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace', custom: 'ui-serif, Georgia, Cambria, "Times New Roman", Times, serif',
 };
 export const CODE_FONT_FAMILY_CSS: Record<CodeFontFamilyId, string> = {
   system: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", "CloudCLI Nerd Symbols", monospace', 'jetbrains-mono': '"JetBrains Mono", "JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font", "JetBrainsMono NFM", "JetBrainsMono NF", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "CloudCLI Nerd Symbols", monospace', 'fira-code': '"Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "CloudCLI Nerd Symbols", monospace', 'cascadia-code': '"Cascadia Code", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "CloudCLI Nerd Symbols", monospace', 'source-code-pro': '"Source Code Pro", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "CloudCLI Nerd Symbols", monospace', hack: 'Hack, "Hack Nerd Font Mono", "Hack Nerd Font", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "CloudCLI Nerd Symbols", monospace', 'ibm-plex-mono': '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "CloudCLI Nerd Symbols", monospace',

@@ -214,7 +214,8 @@ export default function ModelLibraryPanel({
       setError(t('modelLibrary.enterBothError'));
       return;
     }
-    if (/\s/.test(normalizedId)) {
+    // Same rule as the server: some gateways name models with spaces.
+    if (/[^\S ]/.test(normalizedId)) {
       setError(t('modelLibrary.noSpacesError'));
       return;
     }

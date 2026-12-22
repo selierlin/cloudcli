@@ -32,7 +32,7 @@ class FakeConnection {
   }
 }
 
-async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promise<void> {
+async function withIsolatedDatabase(runTest: (workspacePath: string) => void | Promise<void>): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
   const tempDirectory = await mkdtemp(path.join(tmpdir(), 'chat-websocket-'));
   const databasePath = path.join(tempDirectory, 'auth.db');
@@ -42,7 +42,7 @@ async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promis
   await initializeDatabase();
 
   try {
-    await runTest();
+    await runTest(tempDirectory);
   } finally {
     chatRunRegistry.clearAll();
     closeConnection();
@@ -56,8 +56,8 @@ async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promis
 }
 
 test('chat WebSocket forwards a WorkBuddy task snapshot and terminal event', async () => {
-  await withIsolatedDatabase(async () => {
-    sessionsDb.createAppSession('app-websocket-workbuddy', 'workbuddy', '/workspace/demo');
+  await withIsolatedDatabase(async (workspacePath) => {
+    sessionsDb.createAppSession('app-websocket-workbuddy', 'workbuddy', workspacePath);
     const connection = new FakeConnection();
 
     const runtime = {
@@ -178,8 +178,8 @@ test('ChatSessionWriter removes top-level transport credentials but preserves to
 });
 
 test('chat WebSocket preserves WorkBuddy tool and task failure states', async () => {
-  await withIsolatedDatabase(async () => {
-    sessionsDb.createAppSession('app-websocket-workbuddy-failure', 'workbuddy', '/workspace/demo');
+  await withIsolatedDatabase(async (workspacePath) => {
+    sessionsDb.createAppSession('app-websocket-workbuddy-failure', 'workbuddy', workspacePath);
     const connection = new FakeConnection();
 
     const runtime = {
@@ -279,8 +279,8 @@ test('chat WebSocket preserves WorkBuddy tool and task failure states', async ()
 });
 
 test('chat WebSocket converts an active WorkBuddy abort into one stopped terminal event', async () => {
-  await withIsolatedDatabase(async () => {
-    sessionsDb.createAppSession('app-websocket-workbuddy-abort', 'workbuddy', '/workspace/demo');
+  await withIsolatedDatabase(async (workspacePath) => {
+    sessionsDb.createAppSession('app-websocket-workbuddy-abort', 'workbuddy', workspacePath);
     const connection = new FakeConnection();
     let releaseRun: (() => void) | null = null;
     const runBlocked = new Promise<void>((resolve) => {

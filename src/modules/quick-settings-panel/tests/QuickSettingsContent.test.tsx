@@ -6,6 +6,7 @@ import { beforeEach, test, vi } from 'vitest';
 
 import QuickSettingsContent from '@/modules/quick-settings-panel/QuickSettingsContent';
 import { BUILTIN_THEMES, SESSION_STORE_MODE_STORAGE_KEY } from '@/shared/constants';
+import { readChatFontFamily } from '@/shared/chatFont';
 import { ThemeProvider } from '@/shared/context/ThemeContext';
 import type { LLMProvider } from '@/shared/types';
 import { readUserPreference, resetUserPreferences, writeUserPreference } from '@/shared/userSettings';
@@ -23,19 +24,6 @@ import { readUserPreference, resetUserPreferences, writeUserPreference } from '@
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
-}));
-
-vi.mock('@/modules/quick-settings-panel/hooks/useChatFontSettings', () => ({
-  useChatFontSettings: () => ({
-    uiFontSize: '16',
-    fontFamily: 'system',
-    codeFontSize: '13',
-    codeFontFamily: 'system',
-    setUiFontSize: vi.fn(),
-    setFontFamily: vi.fn(),
-    setCodeFontSize: vi.fn(),
-    setCodeFontFamily: vi.fn(),
-  }),
 }));
 
 vi.mock('@/modules/quick-settings-panel/QuickSettingsExportSection', () => ({
@@ -164,4 +152,26 @@ test('the experimental switch reads and writes the session paging contract', () 
 
   fireEvent.click(on);
   assert.equal(localStorage.getItem(SESSION_STORE_MODE_STORAGE_KEY), 'turns');
+});
+
+
+test('choosing Custom in the drawer reveals and stores the custom font name', () => {
+  const { container } = renderContent();
+  const label = [...container.querySelectorAll('span')].find(
+    (node) => node.textContent === 'appearanceSettings.fontSettings.fontFamily.label',
+  );
+  const select = label?.closest('label')?.querySelector('select');
+  assert.ok(select, 'the font family row must render a select');
+  assert.ok([...select.options].some((option) => option.value === 'custom'));
+  assert.equal(container.querySelector('input[aria-label="appearanceSettings.chatFont.label"]'), null);
+
+  fireEvent.change(select, { target: { value: 'custom' } });
+
+  const input = container.querySelector<HTMLInputElement>('input[aria-label="appearanceSettings.chatFont.label"]');
+  assert.ok(input, 'the custom font name field must appear');
+  assert.equal(container.querySelector('details')?.open, false);
+
+  fireEvent.change(input, { target: { value: 'Microsoft YaHei, sans-serif' } });
+
+  assert.equal(readChatFontFamily(), 'Microsoft YaHei, sans-serif');
 });

@@ -436,6 +436,7 @@
         "description": "聊天消息与输入框使用的字体"
       },
       "fontFamilyOptions": {
+        "custom": "自定义",
         "serif": "衬线",
         "system": "系统",
         "sans": "黑体",
@@ -474,6 +475,18 @@
       "section": "侧边栏",
       "label": "保持项目展开",
       "description": "同时展开多个项目，刷新页面后仍保持展开。"
+    },
+    "chatFont": {
+      "label": "自定义字体名",
+      "description": "本机已安装的字体名称，例如 \"Microsoft YaHei\"。多个回退字体用逗号分隔。留空使用默认字体。代码块和终端仍使用等宽字体。",
+      "placeholder": "默认",
+      "help": {
+        "summary": "怎样查看本机字体名？（macOS / Windows / Linux）",
+        "hint": "请在显示聊天页面的设备上查看。命令输出的字体名可以直接填到上面；多个回退字体用逗号分隔。",
+        "macosHint": "macOS：打开“字体册”，或查看 ~/Library/Fonts、/Library/Fonts、/System/Library/Fonts；也可以在终端执行：",
+        "windowsHint": "Windows：打开“设置 → 个性化 → 字体”，或查看 C:\\Windows\\Fonts；也可以在 PowerShell 执行：",
+        "linuxHint": "Linux：查看 ~/.local/share/fonts、/usr/share/fonts；也可以在终端执行："
+      }
     },
     "darkMode": {
       "label": "深色模式",
@@ -1832,5 +1845,12 @@
     "teamManagementDescription": "为团队提供多用户支持、基于角色的访问控制和共享项目。",
     "licensed": "采用 AGPL-3.0 许可证",
     "proCta": "CloudCLI Pro 专享"
+  },
+  "keepAwake": {
+    "title": "智能体工作时保持运行 CloudCLI 的电脑唤醒",
+    "description": "在智能体工作期间（包括等待您回复或批准工具时），阻止运行 CloudCLI 的电脑自行进入睡眠，以免长时间运行被中断。合上笔记本电脑的盖子仍可能使其进入睡眠。",
+    "unsupported": "运行 CloudCLI 的电脑上不可用。在 Linux 上需要 systemd（systemd-inhibit）；不支持 WSL。",
+    "loadFailed": "无法加载此设置。",
+    "saveFailed": "无法保存此设置，请重试。"
   }
 }

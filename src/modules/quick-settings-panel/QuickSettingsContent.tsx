@@ -10,7 +10,7 @@ import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { Select, SettingsToggle, ThemeModeSelector } from '@/shared/ui';
+import { ChatFontHelp, ChatFontNameField, Select, SettingsToggle, ThemeModeSelector } from '@/shared/ui';
 import { SETTING_ROW_CLASS, SESSION_STORE_MODE_STORAGE_KEY } from '@/shared/constants';
 import { useAutoHideScrollbar } from '@/shared/hooks/useAutoHideScrollbar';
 import { useThemeOptions } from '@/shared/hooks/useThemeOptions';
@@ -154,8 +154,26 @@ export default function QuickSettingsContent({
           value={fontFamily}
           onChange={(value) => setFontFamily(value as FontFamilyId)}
         >
-          {FONT_FAMILY_OPTIONS.map((option) => <option key={option.id} value={option.id}>{t(`appearanceSettings.fontSettings.fontFamilyOptions.${option.id}`)}</option>)}
+          {FONT_FAMILY_OPTIONS.map((option) => (
+            <option key={option.id} value={option.id}>
+              {t(`appearanceSettings.fontSettings.fontFamilyOptions.${option.id}`, {
+                defaultValue: option.id === 'custom' ? 'Custom' : option.id,
+              })}
+            </option>
+          ))}
         </SelectRow>
+        {fontFamily === 'custom' && (
+          <>
+            <label className={SELECT_ROW_CLASS}>
+              <span className="flex items-center gap-2 text-sm text-foreground">
+                <CaseSensitive className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
+                {t('appearanceSettings.chatFont.label', { defaultValue: 'Custom font name' })}
+              </span>
+              <ChatFontNameField />
+            </label>
+            <ChatFontHelp className="rounded-lg border border-border/60 bg-muted/40 px-3 py-2" />
+          </>
+        )}
         <SelectRow
           icon={Braces}
           label={t('appearanceSettings.fontSettings.codeFontSize.label')}

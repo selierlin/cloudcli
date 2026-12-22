@@ -28,6 +28,41 @@ const isCapacitorShell = (): boolean => {
 const KEYBOARD_RISE_STABILIZATION_MS = 100;
 
 /**
+ * How long after a focus change the keyboard is read again. Focus moves before
+ * the keyboard has finished sliding, so the first reading is of a viewport that
+ * is still changing; the last delay outlasts the animation on iOS and Android.
+ */
+const KEYBOARD_SETTLE_DELAYS_MS = [250, 600];
+
+/** How often a lifted shell checks that there is still a keyboard under it. */
+const LIFTED_RECHECK_INTERVAL_MS = 500;
+
+/** Input types that take no typed text, so focusing them raises no keyboard. */
+const NON_TEXT_INPUT_TYPES = new Set([
+  'button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit',
+]);
+
+/**
+ * Whether the focused element can have a virtual keyboard under it. A frame
+ * counts, because what holds focus inside it cannot be seen from here.
+ */
+function canHoldKeyboard(element: Element | null): boolean {
+  // Focus inside a shadow tree is reported as its host.
+  let focused = element;
+  while (focused?.shadowRoot?.activeElement) {
+    focused = focused.shadowRoot.activeElement;
+  }
+  if (!focused) return false;
+
+  if (focused instanceof HTMLIFrameElement) return true;
+  if (focused instanceof HTMLTextAreaElement) return !focused.disabled;
+  if (focused instanceof HTMLInputElement) {
+    return !focused.disabled && !NON_TEXT_INPUT_TYPES.has(focused.type);
+  }
+  return focused instanceof HTMLElement && focused.isContentEditable;
+}
+
+/**
  * Keeps the fixed workspace shell above the virtual keyboard.
  * - In the Capacitor native shell, the @capacitor/keyboard plugin fires
  *   keyboardWillShow/Hide synchronously with the exact height, so we drive
@@ -85,10 +120,22 @@ export function useVisualViewportKeyboardOffset() {
 
     let committedHeight = 0;
     let pendingRiseTimer: ReturnType<typeof setTimeout> | null = null;
+    const settleTimers = new Set<number>();
+    let liftedRecheckTimer: number | null = null;
 
     const commitHeight = (px: number) => {
       committedHeight = px;
       setKeyboardHeight(px);
+      // The viewport's values stay right when its resize events go missing
+      // (sending a message hides the keyboard without one; a focused field
+      // removed or disabled fires none either), so keep re-reading while the
+      // shell is lifted. Nothing runs while the keyboard is closed.
+      if (px > 0 && liftedRecheckTimer === null) {
+        liftedRecheckTimer = window.setInterval(updateKeyboardHeight, LIFTED_RECHECK_INTERVAL_MS);
+      } else if (px === 0 && liftedRecheckTimer !== null) {
+        window.clearInterval(liftedRecheckTimer);
+        liftedRecheckTimer = null;
+      }
     };
 
     const updateKeyboardHeight = () => {
@@ -96,7 +143,12 @@ export function useVisualViewportKeyboardOffset() {
       // Do NOT listen to scroll: on iOS Safari, scrolling content changes
       // vv.offsetTop which would make --keyboard-height fluctuate during
       // normal scrolling, causing the container to bounce up and down.
-      const keyboardHeight = Math.max(0, window.innerHeight - visualViewport.height);
+      //
+      // Without a focused text field there is no keyboard, whatever the
+      // viewport last reported, so the shell is never left lifted over nothing.
+      const keyboardHeight = canHoldKeyboard(document.activeElement)
+        ? Math.max(0, window.innerHeight - visualViewport.height)
+        : 0;
       if (pendingRiseTimer !== null) {
         clearTimeout(pendingRiseTimer);
         pendingRiseTimer = null;
@@ -111,15 +163,42 @@ export function useVisualViewportKeyboardOffset() {
       // its final value.
       pendingRiseTimer = setTimeout(() => {
         pendingRiseTimer = null;
-        commitHeight(Math.max(0, window.innerHeight - visualViewport.height));
+        const nextHeight = canHoldKeyboard(document.activeElement)
+          ? Math.max(0, window.innerHeight - visualViewport.height)
+          : 0;
+        commitHeight(nextHeight);
       }, KEYBOARD_RISE_STABILIZATION_MS);
     };
 
+    const updateAfterFocusChange = () => {
+      updateKeyboardHeight();
+      settleTimers.forEach((timer) => window.clearTimeout(timer));
+      settleTimers.clear();
+      for (const delay of KEYBOARD_SETTLE_DELAYS_MS) {
+        const timer = window.setTimeout(() => {
+          settleTimers.delete(timer);
+          updateKeyboardHeight();
+        }, delay);
+        settleTimers.add(timer);
+      }
+    };
+
     visualViewport.addEventListener('resize', updateKeyboardHeight);
+    document.addEventListener('focusin', updateAfterFocusChange);
+    document.addEventListener('focusout', updateAfterFocusChange);
+
     return () => {
       visualViewport.removeEventListener('resize', updateKeyboardHeight);
+      document.removeEventListener('focusin', updateAfterFocusChange);
+      document.removeEventListener('focusout', updateAfterFocusChange);
+      settleTimers.forEach((timer) => window.clearTimeout(timer));
+      settleTimers.clear();
       if (pendingRiseTimer !== null) {
         clearTimeout(pendingRiseTimer);
+        pendingRiseTimer = null;
+      }
+      if (liftedRecheckTimer !== null) {
+        window.clearInterval(liftedRecheckTimer);
       }
     };
   }, []);

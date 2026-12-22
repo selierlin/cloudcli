@@ -5,6 +5,7 @@ import type { ServerEvent,MarkSessionIdle,MarkSessionProcessing,PendingPermissio
 import { showCompletionIndicator, showFailureIndicator } from '@/shared/favicon';
 import { triggerNotificationHaptic } from '@/shared/utils';
 import { playSessionNotification } from '@/shared/spokenSessionNames';
+import { noteServerTime, serverNowIso } from '@/shared/serverClock';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import type { StreamingBufferRegistry } from '@/modules/chat/utils/streamingBufferRegistry';
 import type { RevealPacer } from '@/modules/chat/utils/revealPacer';
@@ -42,6 +43,15 @@ const TURN_FRAME_KINDS = new Set<unknown>([
 ]);
 
 const isTurnFrameKind = (kind: unknown): boolean => TURN_FRAME_KINDS.has(kind);
+
+/**
+ * Frame kinds that end the assistant message a session is streaming. Each one
+ * lays down a row of its own, so whatever was streaming before it is a
+ * finished message: without this boundary every reply in a turn keeps growing
+ * into the single row parked at `__streaming_<sessionId>`, and a provider that
+ * never emits `stream_end` (Cursor) shows one merged bubble per turn.
+ */
+const MESSAGE_BOUNDARY_KINDS = new Set(['text', 'thinking', 'tool_use', 'tool_result']);
 
 type UseChatRealtimeHandlersArgs = {
   isActive: boolean;
@@ -292,6 +302,10 @@ export function useChatRealtimeHandlers({
         }
 
         case 'chat_subscribed': {
+          // The server stamps this ack as it sends it, which makes it the
+          // measure of how far the browser's clock is from the server's.
+          noteServerTime(msg.timestamp);
+
           // Ack for chat.subscribe: authoritative processing state plus any
           // pending tool-permission prompts for the run.
           if (!sid) return;
@@ -383,7 +397,7 @@ export function useChatRealtimeHandlers({
                 id: `task_gone_${launch.toolId}`,
                 sessionId: sid,
                 provider,
-                timestamp: new Date().toISOString(),
+                timestamp: serverNowIso(),
                 taskId: msg.taskId,
                 toolUseId: launch.toolId,
                 status: 'stopped',
@@ -416,7 +430,7 @@ export function useChatRealtimeHandlers({
             sessionStore.appendRealtime(sid, {
               id: `protocol_error_${Date.now()}`,
               sessionId: sid,
-              timestamp: new Date().toISOString(),
+              timestamp: serverNowIso(),
               provider,
               kind: 'error',
               content: String(msg.error || 'Request failed'),
@@ -518,10 +532,24 @@ export function useChatRealtimeHandlers({
         return;
       }
 
-      // A tool starts a new agent step. Seal any prose or reasoning that led
-      // to it so deltas emitted after the tool result render as a fresh block
-      // instead of continuing the pre-tool placeholder.
-      if (msg.kind === 'tool_use' && sid && (streamBuffers.has(sid) || revealPacer.has(sid))) {
+      // --- Message boundary: the streamed row ends where a new row starts ---
+      // Each boundary kind lays down a row of its own (a tool call, a whole
+      // provider message, a reasoning block), so whatever streamed before it
+      // is a finished message: without this boundary every reply in a turn
+      // keeps growing into the single row parked at `__streaming_<sessionId>`,
+      // and a provider that never emits `stream_end` (Cursor) shows one merged
+      // bubble per turn. Whole-segment prose was already routed through the
+      // pacer above and keeps its own reveal sequence.
+      //
+      // A subagent's rows are the exception. They go inside the card of the
+      // call that started it, and a background subagent keeps sending them
+      // while the main thread is mid-sentence, so they end nothing.
+      if (
+        sid
+        && (streamBuffers.has(sid) || revealPacer.has(sid))
+        && MESSAGE_BOUNDARY_KINDS.has(msg.kind)
+        && !msg.parentToolUseId
+      ) {
         sealStreaming(sid);
       }
 

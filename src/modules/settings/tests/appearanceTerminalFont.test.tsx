@@ -60,16 +60,18 @@ function renderTab() {
   );
 }
 
-/** The control in the row whose label is the terminal font setting. */
-const terminalFontSelect = (container: HTMLElement): HTMLSelectElement => {
-  const label = [...container.querySelectorAll('div')].find(
-    (node) => node.textContent === 'appearanceSettings.fontSettings.terminalFontFamily.label',
-  );
+/** The control in the row whose label is the given font setting. */
+const selectByLabel = (container: HTMLElement, labelKey: string): HTMLSelectElement => {
+  const label = [...container.querySelectorAll('div')].find((node) => node.textContent === labelKey);
   // label → its wrapper → the row, which also holds the control.
   const select = label?.parentElement?.parentElement?.querySelector('select');
-  assert.ok(select, 'the terminal font picker must be on screen');
+  assert.ok(select, `the font picker for ${labelKey} must be on screen`);
   return select;
 };
+
+/** The control in the row whose label is the terminal font setting. */
+const terminalFontSelect = (container: HTMLElement): HTMLSelectElement =>
+  selectByLabel(container, 'appearanceSettings.fontSettings.terminalFontFamily.label');
 
 test('the terminal font picker offers "follow the theme" and every monospace face', () => {
   const { container } = renderTab();
@@ -102,4 +104,20 @@ test('picking a face stores it where the terminal reads settings from', () => {
   // terminal's font stack resolution goes through.
   assert.equal(readFontSettings().terminalFontFamily, 'fira-code');
   assert.equal(terminalFontSelect(container).value, 'fira-code');
+});
+
+test('the font family picker offers Custom and reveals the font name field only when selected', () => {
+  const { container } = renderTab();
+  const select = selectByLabel(container, 'appearanceSettings.fontSettings.fontFamily.label');
+
+  assert.ok([...select.options].some((option) => option.value === 'custom'));
+  assert.equal(container.querySelector('input[aria-label="appearanceSettings.chatFont.label"]'), null);
+
+  fireEvent.change(select, { target: { value: 'custom' } });
+
+  assert.ok(container.querySelector('input[aria-label="appearanceSettings.chatFont.label"]'));
+
+  fireEvent.change(select, { target: { value: 'serif' } });
+
+  assert.equal(container.querySelector('input[aria-label="appearanceSettings.chatFont.label"]'), null);
 });

@@ -51,6 +51,14 @@ const fireResize = (keyboardHeight: number) => {
 const keyboardVar = () =>
   document.documentElement.style.getPropertyValue('--keyboard-height');
 
+/** The browser path only lifts the shell while an editable element has focus. */
+const addFocusedTextarea = () => {
+  const textarea = document.createElement('textarea');
+  document.body.appendChild(textarea);
+  textarea.focus();
+  return textarea;
+};
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
@@ -67,6 +75,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  document.body.replaceChildren();
   document.documentElement.style.removeProperty('--keyboard-height');
 });
 
@@ -74,6 +83,7 @@ describe('useVisualViewportKeyboardOffset (browser path)', () => {
   it('commits a rising reading only after the stabilization window', () => {
     act(() => {
       renderHook(() => useVisualViewportKeyboardOffset());
+      addFocusedTextarea();
     });
 
     act(() => {
@@ -90,6 +100,7 @@ describe('useVisualViewportKeyboardOffset (browser path)', () => {
   it('commits a falling reading immediately', () => {
     act(() => {
       renderHook(() => useVisualViewportKeyboardOffset());
+      addFocusedTextarea();
     });
 
     act(() => {
@@ -107,6 +118,7 @@ describe('useVisualViewportKeyboardOffset (browser path)', () => {
   it('never commits a transient rise that its correcting resize cancels', () => {
     act(() => {
       renderHook(() => useVisualViewportKeyboardOffset());
+      addFocusedTextarea();
     });
 
     act(() => {
@@ -124,6 +136,7 @@ describe('useVisualViewportKeyboardOffset (browser path)', () => {
   it('commits the geometry as it reads when the timer fires', () => {
     act(() => {
       renderHook(() => useVisualViewportKeyboardOffset());
+      addFocusedTextarea();
     });
 
     act(() => {
@@ -139,6 +152,7 @@ describe('useVisualViewportKeyboardOffset (browser path)', () => {
     let unmount: () => void = () => undefined;
     act(() => {
       ({ unmount } = renderHook(() => useVisualViewportKeyboardOffset()));
+      addFocusedTextarea();
     });
 
     act(() => {

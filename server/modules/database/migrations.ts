@@ -563,6 +563,20 @@ const addSessionPermissionModeColumn = (db: Database): void => {
 };
 
 /**
+ * Adds the `name_is_provisional` column that marks a session name as the
+ * placeholder made from the first message.
+ *
+ * Existing rows get 0, so sessions named before this column existed keep the
+ * name they have.
+ */
+const addSessionNameIsProvisionalColumn = (db: Database): void => {
+  const sessionsTableInfo = getTableInfo(db, 'sessions');
+  const columnNames = sessionsTableInfo.map((column) => column.name);
+
+  addColumnToTableIfNotExists(db, 'sessions', columnNames, 'name_is_provisional', 'BOOLEAN DEFAULT 0');
+};
+
+/**
  * Adds the reasoning-effort metadata columns to the custom-model library.
  *
  * Existing rows stay NULL on purpose: no effort levels were ever declared for
@@ -821,6 +835,7 @@ export const runMigrations = (db: Database) => {
     addSessionEffortColumn(db);
     addSessionIsPinnedColumn(db);
     addSessionPermissionModeColumn(db);
+    addSessionNameIsProvisionalColumn(db);
     addForkedFromSessionIdColumn(db);
     addSessionParentColumn(db);
     addSessionNameSourceColumn(db);

@@ -38,6 +38,8 @@ if (window.location.protocol === 'file:') {
     openCloudDashboard: () => ipcRenderer.invoke('cloudcli-desktop:open-cloud-dashboard'),
     openEnvironment: (environmentId) => ipcRenderer.invoke('cloudcli-desktop:open-environment', environmentId),
     runActiveEnvironmentAction: (action) => ipcRenderer.invoke('cloudcli-desktop:run-active-environment-action', action),
+    openServer: (serverId) => ipcRenderer.invoke('cloudcli-desktop:open-server', serverId),
+    removeServer: (serverId) => ipcRenderer.invoke('cloudcli-desktop:remove-server', serverId),
     openLocal: () => ipcRenderer.invoke('cloudcli-desktop:open-local'),
     openLocalWebUi: () => ipcRenderer.invoke('cloudcli-desktop:open-local-web-ui'),
     refreshEnvironments: () => ipcRenderer.invoke('cloudcli-desktop:refresh-environments'),

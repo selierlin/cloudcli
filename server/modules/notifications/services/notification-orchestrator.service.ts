@@ -433,7 +433,12 @@ export function notifyBackgroundWorkCompleted({
   });
 }
 
-/** Used by provider runtimes to report failed agent runs. */
+/**
+ * Reports a failed agent run through every channel the user enabled.
+ *
+ * Used by provider runtimes and the WebSocket chat gateway to report failed
+ * agent runs.
+ */
 export function notifyRunFailed({
   userId,
   provider,
