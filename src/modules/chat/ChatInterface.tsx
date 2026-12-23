@@ -928,11 +928,14 @@ function ChatInterface({
 
     try {
       const response = await api.forkSession(sourceSessionId, { upToAnchorId: anchorId });
-      const payload = await response.json();
+      const payload = await response.json().catch(() => null);
       const forkedSessionId = payload?.data?.sessionId;
       if (!response.ok || typeof forkedSessionId !== 'string') {
-        alert(t(forkFailureMessageKey(payload?.error?.code)));
-        return;
+        if (forkFailureMessageKey(payload?.error?.code) === 'message.forkWorkspaceRewind') {
+          addMessage({ type: 'error', content: t('message.forkWorkspaceRewind'), timestamp: Date.now() });
+          return;
+        }
+        throw new Error(payload?.error?.message || payload?.message || `HTTP ${response.status}`);
       }
       // Bridge the new session into the sidebar's Conversations feed, which the
       // server's `session_upserted` broadcast never reaches, so the forked row
@@ -949,10 +952,15 @@ function ChatInterface({
       }
       onNavigateToSession?.(forkedSessionId);
     } catch (error) {
+      // A provider can refuse a fork, as Codex does for a turn it never
+      // finished. Nothing else changes on screen then, so the reason is said
+      // in the transcript instead of only in the console.
       console.error('Error forking session:', error);
-      alert(t('message.forkFailed'));
+      const message = error instanceof Error ? error.message : String(error);
+      addMessage({ type: 'error', content: t('misc.forkFailed', { message }), timestamp: Date.now() });
     }
   }, [
+    addMessage,
     onNavigateToSession,
     onSessionForked,
     selectedProject,

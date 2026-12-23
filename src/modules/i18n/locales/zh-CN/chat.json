@@ -713,6 +713,7 @@
     "choiceSavedDefault": "您的选择将作为新对话的默认模型。",
     "tokensUsed_one": "已使用 {{count}} 个 Token",
     "contextCleared": "上下文已清空",
+    "forkFailed": "无法从这条消息派生：{{message}}",
     "expandImage": "展开 {{name}}",
     "tokensLabel_one": "个 Token",
     "escClosesModal": "按 Esc 关闭窗口。",
