@@ -202,6 +202,21 @@ function cleanGeneratedTitle(raw: string): string | null {
 }
 
 /**
+ * Drafts one display-ready title from a single user/assistant exchange.
+ *
+ * Used by this module's session generation and by the Shares module, which
+ * titles a shared excerpt from the messages the reader picked. Returns null
+ * when the model is unavailable, fails, or answers with no usable title.
+ */
+export async function draftTitleFromExchange(seed: {
+  userPrompt: string;
+  assistantReply: string;
+}): Promise<string | null> {
+  const rawTitle = await generateSessionTitleWithClaude(seed);
+  return rawTitle ? cleanGeneratedTitle(rawTitle) : null;
+}
+
+/**
  * Whether the user who started a run wants automatic titles.
  *
  * The preference travels with `uiPreferences` in `auth.db`, so it follows the
@@ -257,8 +272,7 @@ async function runGeneration(
       return { status: 'skipped', reason: 'no_conversation_seed' };
     }
 
-    const rawTitle = await generateSessionTitleWithClaude(seed);
-    const title = rawTitle ? cleanGeneratedTitle(rawTitle) : null;
+    const title = await draftTitleFromExchange(seed);
     if (!title) {
       failureCounts.set(sessionId, (failureCounts.get(sessionId) ?? 0) + 1);
       return { status: 'failed', reason: 'empty_title' };

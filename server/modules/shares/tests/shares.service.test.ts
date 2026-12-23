@@ -38,16 +38,28 @@ function createStore() {
       row.expiresAt = expiresAt;
       return row;
     },
+    updateTitle(shareId: string, title: string) {
+      const row = rows.get(shareId);
+      if (!row || row.revokedAt) return null;
+      row.title = title;
+      return row;
+    },
     remove(shareId: string) {
       rows.delete(shareId);
     },
   };
 }
 
-async function createService() {
+async function createService(overrides: {
+  generateTitle?: (seed: { userPrompt: string; assistantReply: string }) => Promise<string | null>;
+} = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cloudcli-shares-'));
   const store = createStore();
-  return { directory, store, service: createSharesService({ store, directory }) };
+  return {
+    directory,
+    store,
+    service: createSharesService({ store, directory, ...overrides }),
+  };
 }
 
 const HTML = '<!DOCTYPE html><html><body><p>hello</p></body></html>';
@@ -266,4 +278,78 @@ test('renewShare rejects an invalid day count', async () => {
       (error: Error & { code?: string }) => error.code === 'INVALID_RENEW_DAYS',
     );
   }
+});
+
+const TITLED_HTML = '<!DOCTYPE html><html><head><title>Old title</title></head><body>'
+  + '<h1 class="chat-export-title">Old title</h1><p>Old title in body</p></body></html>';
+
+async function waitFor(check: () => boolean, timeoutMs = 1_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail('condition was not met before the timeout');
+}
+
+test('an excerpt titleSeed drafts a title for the row and both HTML title slots', async () => {
+  const { directory, store, service } = await createService({
+    generateTitle: async () => 'New <Title> & "quoted"',
+  });
+
+  const created = await service.createShare({
+    html: TITLED_HTML,
+    title: 'Old title',
+    titleSeed: { userPrompt: 'Question', assistantReply: 'Answer' },
+  });
+
+  await waitFor(() => store.rows.get(created.shareId)?.title === 'New <Title> & "quoted"');
+  assert.equal(created.title, 'Old title');
+
+  const saved = await fs.readFile(path.join(directory, `${created.shareId}.html`), 'utf8');
+  assert.match(saved, /<title>New &lt;Title&gt; &amp; &quot;quoted&quot;<\/title>/);
+  assert.match(saved, /<h1 class="chat-export-title">New &lt;Title&gt; &amp; &quot;quoted&quot;<\/h1>/);
+  assert.match(saved, /<p>Old title in body<\/p>/);
+});
+
+test('a failed title draft keeps the original title untouched', async () => {
+  const { directory, store, service } = await createService({
+    generateTitle: async () => null,
+  });
+
+  const created = await service.createShare({
+    html: TITLED_HTML,
+    title: 'Old title',
+    titleSeed: { userPrompt: 'Question', assistantReply: 'Answer' },
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(store.rows.get(created.shareId)?.title, 'Old title');
+  assert.equal(await fs.readFile(path.join(directory, `${created.shareId}.html`), 'utf8'), TITLED_HTML);
+});
+
+test('a revoke during title generation keeps the share revoked and the file gone', async () => {
+  let resolveTitle!: (title: string | null) => void;
+  const pending = new Promise<string | null>((resolve) => {
+    resolveTitle = resolve;
+  });
+  const { directory, store, service } = await createService({
+    generateTitle: () => pending,
+  });
+
+  const created = await service.createShare({
+    html: TITLED_HTML,
+    title: 'Old title',
+    titleSeed: { userPrompt: 'Question', assistantReply: 'Answer' },
+  });
+  assert.equal(await service.revokeShare(created.shareId), true);
+
+  resolveTitle('Late title');
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  const row = store.rows.get(created.shareId);
+  assert.ok(row);
+  assert.ok(row.revokedAt);
+  assert.equal(row.title, 'Old title');
+  await assert.rejects(fs.access(path.join(directory, `${created.shareId}.html`)));
 });

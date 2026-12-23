@@ -358,6 +358,14 @@ function findServerTurnRangeByOrdinal(
   return { start, end };
 }
 
+/**
+ * Clock slack when matching a live row to its persisted copy without a turn
+ * boundary. First-delta timestamps and persisted block timestamps come from
+ * different moments of the same message, and the browser's server-clock
+ * estimate can be off by a fraction of a second.
+ */
+const ECHO_CLOCK_TOLERANCE_MS = 5_000;
+
 function findContentEchoInSameTurnOnServer(
   message: NormalizedMessage,
   serverMessages: NormalizedMessage[],
@@ -369,18 +377,34 @@ function findContentEchoInSameTurnOnServer(
     return undefined;
   }
 
+  const matchesEcho = (serverMessage: NormalizedMessage) => (
+    matchesServerRow(serverMessage)
+    && (serverMessage.content || '').trim() === assistantText
+  );
+
   const turnOrdinal = getUserTurnOrdinalBefore(message, serverMessages, realtimeMessages);
   const turnRange = findServerTurnRangeByOrdinal(serverMessages, turnOrdinal);
   if (!turnRange) {
-    return undefined;
+    // A tail window can begin in the middle of a long turn, so the user row
+    // that opened it is older than every loaded row. With no user row in the
+    // window at all there is no neighbouring turn to confuse the match with;
+    // the clock guard still keeps an identical answer from an earlier turn
+    // from retiring a reply the transcript has not persisted yet.
+    if (serverMessages.some((serverMessage) => serverMessage.kind === 'text' && serverMessage.role === 'user')) {
+      return undefined;
+    }
+    const messageTime = readMessageTime(message);
+    return serverMessages.find((serverMessage) => {
+      if (!matchesEcho(serverMessage)) return false;
+      if (messageTime === null) return true;
+      const serverTime = readMessageTime(serverMessage);
+      return serverTime === null || serverTime >= messageTime - ECHO_CLOCK_TOLERANCE_MS;
+    });
   }
 
   return serverMessages
     .slice(turnRange.start + 1, turnRange.end)
-    .find((serverMessage) =>
-      matchesServerRow(serverMessage)
-      && (serverMessage.content || '').trim() === assistantText,
-    );
+    .find(matchesEcho);
 }
 
 function isAssistantTextEchoedInSameTurnOnServer(

@@ -1,5 +1,4 @@
 import { Check, Globe, Info, Minus, MoreHorizontal, Pencil, Plus, RefreshCw, Server, Terminal, Trash2, Zap, type LucideIcon } from 'lucide-react';
-import type { TFunction } from 'i18next';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -27,38 +26,12 @@ import {
   type McpCatalogCellWrite,
 } from '@/modules/mcp/hooks/useMcpCatalog';
 import {
+  describeDisabledReason,
   getCellDisabledReason,
   getCellState,
   getMatrixProviders,
   getSearchText,
-  type McpMatrixDisabledReason,
 } from '@/modules/mcp/utils/mcpMatrixRules';
-
-/**
- * Explains why a cell cannot be switched, naming the harness so a hover text is
- * self-contained when read out of context.
- */
-const describeDisabledReason = (
-  reason: McpMatrixDisabledReason,
-  provider: McpProvider,
-  t: TFunction,
-): string => {
-  const providerName = MCP_PROVIDER_NAMES[provider];
-
-  if (reason.kind === 'transport') {
-    return t('mcpMatrix.disabled.transport', { provider: providerName, transport: reason.transport });
-  }
-
-  if (reason.kind === 'noNativeSupport') {
-    return t('mcpMatrix.disabled.noNativeSupport', { provider: providerName });
-  }
-
-  if (reason.kind === 'external') {
-    return t('mcpMatrix.disabled.external', { provider: providerName });
-  }
-
-  return t('mcpMatrix.disabled.harnessManaged', { provider: providerName });
-};
 
 /**
  * The scope list the entry form is given.

@@ -1048,6 +1048,156 @@ describe('paging at the top of the loaded window', () => {
     assert.equal(result.current.allMessagesLoaded, false);
   });
 
+  it('expands already loaded rows before requesting history and stops on an unchanged page', async () => {
+    const messages = new Map([[SESSION_A, buildMessages(150)]]);
+    const store = createStore(messages, { hasMore: true, total: 579 });
+    const { result } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const container = createContainer(500, 500);
+    container.element.append(createGeometryAwareRow(container, 50, 0).row);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    await act(async () => undefined);
+    const initialCount = result.current.visibleMessages.length;
+    for (let frame = 0; frame < 3; frame++) {
+      await act(async () => runAnimationFrame());
+    }
+    assert.ok(result.current.visibleMessages.length > initialCount);
+    assert.equal(store.fetchMore.mock.calls.length, 0);
+    for (let frame = 0; frame < 15; frame++) {
+      await act(async () => runAnimationFrame());
+    }
+    assert.equal(result.current.visibleMessages.length, 150);
+    assert.equal(store.fetchMore.mock.calls.length, 1);
+  });
+
+  it.each([
+    { fillsAfter: 2, expectedPages: 2 },
+    { fillsAfter: 4, expectedPages: 4 },
+    { fillsAfter: Infinity, expectedPages: 8 },
+    { fillsAfter: 0, expectedPages: 0 },
+  ])('fills until the tail clears the history prompt or reaches the page limit ($fillsAfter)', async ({ fillsAfter, expectedPages }) => {
+    const messages = new Map([[SESSION_A, buildMessages(20)]]);
+    const store = createStore(messages, { hasMore: true, total: 579 });
+    const { result } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const container = createContainer(fillsAfter === 0 ? 1000 : 500, 500);
+    container.element.append(createGeometryAwareRow(container, 50, 0).row);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    store.fetchMore.mockImplementation(async sessionId => {
+      const page = store.fetchMore.mock.calls.length;
+      messages.set(sessionId, buildMessages(20 + page * 10));
+      // Collapsed process pages can leave just 12px of scrollable content.
+      if (page === 2) container.setScrollHeight(512);
+      if (page === fillsAfter) container.setScrollHeight(1000);
+      return { slot: store.getSessionSlot(sessionId), prependedCount: 10 };
+    });
+    await act(async () => undefined);
+    for (let frame = 0; frame < 32; frame++) {
+      await act(async () => runAnimationFrame());
+    }
+    assert.equal(store.fetchMore.mock.calls.length, expectedPages);
+    if (fillsAfter === 2) assert.equal(container.writes.at(-1), 1000);
+  });
+
+  it('keeps the reader\'s row when the opening fill lands after they scroll up', async () => {
+    const latestPage = buildMessages(20);
+    const olderPage = Array.from({ length: 20 }, (_, index) => ({
+      ...buildMessage(index, new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString()),
+      id: `older-${index}`,
+    }));
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, latestPage]]);
+    const store = createStore(messages, { hasMore: true, total: 40 });
+
+    let deliverPage: () => void = () => undefined;
+    store.fetchMore.mockImplementation(() => new Promise((resolve) => {
+      deliverPage = () => {
+        messages.set(SESSION_A, [...olderPage, ...latestPage]);
+        resolve({
+          slot: {
+            fetchedAt: 1, status: 'idle' as const, total: 40, hasMore: false, offset: 40, turnPageInfo: null,
+          },
+          prependedCount: olderPage.length,
+        });
+      };
+    }) as never);
+
+    let rowContentTop = 100;
+    const getMessages = store.getMessages.getMockImplementation()!;
+    store.getMessages.mockImplementation((sessionId: string) => {
+      const list = getMessages(sessionId);
+      if (list.length === 40) rowContentTop = 2100;
+      return list;
+    });
+
+    const { result } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const container = createContainer(560, 500);
+    const pane = container.element;
+    pane.getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500, width: 400, left: 0, right: 400 }) as DOMRect;
+    pane.getClientRects = () => [pane.getBoundingClientRect()] as unknown as DOMRectList;
+    const row = document.createElement('div');
+    row.dataset.messageTimestamp = '2026-01-01T00:00:00.000Z';
+    row.getBoundingClientRect = () => {
+      const top = rowContentTop - pane.scrollTop;
+      return { top, bottom: top + 100, height: 100, width: 400, left: 0, right: 400 } as DOMRect;
+    };
+    pane.appendChild(row);
+    document.body.appendChild(pane);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    await act(async () => undefined);
+    for (let frame = 0; frame < 6; frame++) {
+      await act(async () => runAnimationFrame());
+    }
+    assert.equal(store.fetchMore.mock.calls.length, 1, 'the opening fill requests older history');
+
+    pane.scrollTop = 20;
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+    });
+    const rowTopBeforePage = row.getBoundingClientRect().top;
+
+    await act(async () => {
+      deliverPage();
+      await Promise.resolve();
+    });
+    assert.equal(
+      row.getBoundingClientRect().top,
+      rowTopBeforePage,
+      'the row the reader scrolled to must stay in place when the opening page lands',
+    );
+    drainSettleLoop();
+    pane.remove();
+  });
+
+  it('retries the opening fill once the pane has laid out', async () => {
+    const messages = new Map([[SESSION_A, buildMessages(20)]]);
+    const store = createStore(messages, { hasMore: true, total: 40 });
+    const { result } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const container = createContainer(500, 0);
+    container.element.append(createGeometryAwareRow(container, 50, 0).row);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    await act(async () => undefined);
+    for (let frame = 0; frame < 6; frame++) {
+      await act(async () => runAnimationFrame());
+    }
+    assert.equal(store.fetchMore.mock.calls.length, 0, 'nothing is requested from an unlaid-out pane');
+
+    container.setClientHeight(500);
+    for (let frame = 0; frame < 4; frame++) {
+      await act(async () => runAnimationFrame());
+    }
+    assert.equal(store.fetchMore.mock.calls.length, 1, 'the fill resumes once the pane has height');
+  });
+
   /**
    * The reader sits at the top of a 20-message first page, which is where the
    * "showing N of M" bar is on screen. Every page below it in this session is

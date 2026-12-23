@@ -2,6 +2,6 @@
 // title" action in the session options menu.
 export { default as sessionTitleRoutes } from './session-title.routes.js';
 
-// initializeSessionTitleGeneration: called once by server/index.ts after the
-// database is ready to wire run-settled automatic titles and the boot backfill.
-export { initializeSessionTitleGeneration } from './session-title.service.js';
+// draftTitleFromExchange: used by the Shares module to draft a title for a
+// shared excerpt without touching any session's name.
+export { draftTitleFromExchange, initializeSessionTitleGeneration } from './session-title.service.js';

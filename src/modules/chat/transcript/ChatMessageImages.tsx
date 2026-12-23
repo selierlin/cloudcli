@@ -438,6 +438,26 @@ function ChatMessageImage({ image, projectId }: { image: ChatImage; projectId?: 
     return <div className="h-28 w-28 animate-pulse rounded-xl border border-border/50 bg-muted" />;
   }
 
+  // A static document has no React handlers. A native <details> gives the same
+  // click-to-expand without a script, and the export stylesheet turns its
+  // summary into the fullscreen overlay while it is open.
+  if (isExporting) {
+    return (
+      <details className="chat-export-image">
+        <summary
+          className="chat-export-image-toggle"
+          aria-label={t('chat:misc.expandImage', { name: alt })}
+        >
+          <img
+            src={src}
+            alt={alt}
+            className="h-28 w-28 cursor-zoom-in object-cover transition-transform duration-200 hover:scale-105"
+          />
+        </summary>
+      </details>
+    );
+  }
+
   return (
     <>
       <button

@@ -10,6 +10,7 @@ import type {
   McpTestConnectionInput,
   ScheduledTaskInput,
   SessionMessagesRequestOptions,
+  ShareTitleSeed,
 } from '@/shared/types';
 
 // Headers are a plain record rather than the full `HeadersInit` union so the
@@ -405,8 +406,13 @@ export const api = {
   // server never has to render a transcript; renewing extends the expiry, and
   // revoking deletes the readable copy.
   shares: {
-    create: (body: { html: string; title: string; sessionId?: string | null; messageCount?: number }) =>
-      post('/api/shares', body),
+    create: (body: {
+      html: string;
+      title: string;
+      sessionId?: string | null;
+      messageCount?: number;
+      titleSeed?: ShareTitleSeed | null;
+    }) => post('/api/shares', body),
     list: () => get('/api/shares'),
     renew: (shareId: string, days: number) =>
       post(`/api/shares/${encodeURIComponent(shareId)}/renew`, { days }),

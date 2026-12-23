@@ -28,7 +28,10 @@ type StoredRow = {
 
 type SharesStore = Parameters<typeof createSharesService>[0]['store'];
 
-async function startServer() {
+async function startServer(options: {
+  generateTitle?: (seed: { userPrompt: string; assistantReply: string }) => Promise<string | null>;
+} = {}) {
+  const { generateTitle } = options;
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cloudcli-shares-routes-'));
   const rows = new Map<string, StoredRow>();
   const store: SharesStore = {
@@ -56,11 +59,21 @@ async function startServer() {
       row.expiresAt = expiresAt;
       return row;
     },
+    updateTitle(shareId, title) {
+      const row = rows.get(shareId);
+      if (!row || row.revokedAt) return null;
+      row.title = title;
+      return row;
+    },
     remove(shareId) {
       rows.delete(shareId);
     },
   };
-  const service = createSharesService({ store, directory });
+  const service = createSharesService({
+    store,
+    directory,
+    ...(generateTitle ? { generateTitle } : {}),
+  });
   const app = express();
   app.use(express.json());
   app.use('/api/shares', createSharesRouter(service));
@@ -244,6 +257,48 @@ test('GET /api/shares returns the list the settings screen manages', async () =>
     const revoked = afterRevoke.shares.find((share) => share.shareId === second.share.shareId);
     assert.equal(revoked?.status, 'revoked');
     assert.equal(revoked?.urlPath, null);
+  } finally {
+    close();
+  }
+});
+
+test('POST /api/shares accepts an excerpt titleSeed and updates the published title asynchronously', async () => {
+  const seeds: Array<{ userPrompt: string; assistantReply: string }> = [];
+  const { base, close } = await startServer({
+    generateTitle: async (seed) => {
+      seeds.push(seed);
+      return 'Generated title';
+    },
+  });
+  try {
+    const titledHtml = '<!DOCTYPE html><html><head><title>Old</title></head><body>'
+      + '<h1 class="chat-export-title">Old</h1></body></html>';
+    const created = await fetch(`${base}/api/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        html: titledHtml,
+        title: 'Old',
+        titleSeed: { userPrompt: '  Excerpt question  ', assistantReply: 'Excerpt answer' },
+      }),
+    });
+    assert.equal(created.status, 201);
+    const { share } = (await created.json()) as { share: { shareId: string; urlPath: string; title: string } };
+    assert.equal(share.title, 'Old');
+
+    let listed = { shares: [] as Array<{ shareId: string; title: string }> };
+    const deadline = Date.now() + 1_000;
+    while (Date.now() < deadline) {
+      listed = (await (await fetch(`${base}/api/shares`)).json()) as typeof listed;
+      if (listed.shares.find((entry) => entry.shareId === share.shareId)?.title === 'Generated title') break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(listed.shares.find((entry) => entry.shareId === share.shareId)?.title, 'Generated title');
+    assert.deepEqual(seeds, [{ userPrompt: 'Excerpt question', assistantReply: 'Excerpt answer' }]);
+
+    const page = await (await fetch(`${base}${share.urlPath}`)).text();
+    assert.match(page, /<title>Generated title<\/title>/);
+    assert.match(page, /<h1 class="chat-export-title">Generated title<\/h1>/);
   } finally {
     close();
   }

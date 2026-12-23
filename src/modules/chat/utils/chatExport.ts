@@ -7,7 +7,7 @@
  * machine-readable views of the same messages.
  */
 
-import type { ChatMessage, DiffLine, LLMProvider, Project } from '@/shared/types';
+import type { ChatMessage, DiffLine, LLMProvider, Project, ShareTitleSeed } from '@/shared/types';
 import { api, readApiJson } from '@/shared/api';
 import { buildTranscriptHtml } from '@/modules/chat/export/buildTranscriptHtml';
 import { buildTranscriptMarkdown } from '@/modules/chat/export/buildTranscriptMarkdown';
@@ -44,8 +44,9 @@ export type TranscriptExportInput = {
   isExcerpt?: boolean;
   /**
    * Whether the document may carry its own scripts. A published snapshot sets
-   * this to `false`: `/s/:token` runs under a CSP that forbids scripts, so a
-   * theme toggle or a copy button would render and then do nothing.
+   * this to `false`: `/s/:token` runs under a CSP that forbids scripts, so its
+   * theme toggle and image zoom use markup only (a checkbox and `<details>`)
+   * and the copy handlers are omitted.
    */
   interactive?: boolean;
   /**
@@ -56,9 +57,45 @@ export type TranscriptExportInput = {
   includeSideQuestions?: boolean;
 };
 
+/** How much of each excerpt message is sent for title generation. */
+const MAX_TITLE_SEED_CHARS = 2_000;
+
 /** True when the export should drop the side question aside rows and the rows that pair with them. */
 function isSideQuestionRow(message: ChatMessage): boolean {
   return Boolean(message.sideQuestion);
+}
+
+/**
+ * First user/assistant exchange of a shared excerpt.
+ *
+ * Used by ShareTranscriptDialog when publishing an excerpt so the server can
+ * draft a title describing only the shared rows, not the whole conversation.
+ * Slash commands, injected context, tool rows and side-question asides are
+ * skipped, matching what the exported document itself leaves out.
+ */
+export function extractTranscriptTitleSeed(messages: ChatMessage[]): ShareTitleSeed | null {
+  let userPrompt = '';
+  let assistantReply = '';
+
+  for (const message of messages) {
+    if (isSideQuestionRow(message)) continue;
+    const content = typeof message.content === 'string' ? message.content.trim() : '';
+    if (!content) continue;
+
+    if (message.type === 'user' && !userPrompt) {
+      if (message.commandName || content.startsWith('<')) continue;
+      userPrompt = content.slice(0, MAX_TITLE_SEED_CHARS);
+      continue;
+    }
+
+    if (message.type === 'assistant' && userPrompt) {
+      if (message.isToolUse || message.isThinking) continue;
+      assistantReply = content.slice(0, MAX_TITLE_SEED_CHARS);
+      break;
+    }
+  }
+
+  return userPrompt && assistantReply ? { userPrompt, assistantReply } : null;
 }
 
 const EXTENSIONS: Record<TranscriptExportFormat, string> = {
@@ -184,13 +221,19 @@ export async function downloadTranscriptExport(
  */
 export async function publishTranscriptHtml(
   html: string,
-  meta: { title: string; sessionId?: string | null; messageCount: number },
+  meta: {
+    title: string;
+    sessionId?: string | null;
+    messageCount: number;
+    titleSeed?: ShareTitleSeed | null;
+  },
 ): Promise<SharedTranscriptLink> {
   const response = await api.shares.create({
     html,
     title: meta.title,
     sessionId: meta.sessionId ?? null,
     messageCount: meta.messageCount,
+    titleSeed: meta.titleSeed ?? null,
   });
   const payload = await readApiJson<{
     share: { shareId: string; urlPath: string; expiresAt: string };

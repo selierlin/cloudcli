@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ImageOff } from 'lucide-react';
 
 import { api } from '@/shared/api';
+import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRenderContext';
 import { useMarkdownWorkspaceProjectId } from '@/modules/chat/context/MarkdownWorkspaceContext';
 import { ImageLightbox } from '@/modules/chat/transcript/ChatMessageImages';
 
@@ -104,6 +105,7 @@ function useMarkdownImageSrc(src: string, projectId: string | null): { src: stri
  */
 export function MarkdownImage({ node: _node, src, alt, title }: MarkdownImageProps) {
   const { t } = useTranslation();
+  const isExporting = useIsExportingTranscript();
   const projectId = useMarkdownWorkspaceProjectId();
   const source = src ?? '';
   const { src: resolved, failed } = useMarkdownImageSrc(source, projectId);
@@ -129,6 +131,27 @@ export function MarkdownImage({ node: _node, src, alt, title }: MarkdownImagePro
 
   if (!resolved) {
     return <span className="my-2 block h-40 max-w-md animate-pulse rounded-xl border border-border/50 bg-muted" />;
+  }
+
+  // A static document has no React handlers; the native <details> expands the
+  // image through the export stylesheet instead.
+  if (isExporting) {
+    return (
+      <details className="chat-export-image chat-export-image--markdown">
+        <summary
+          className="chat-export-image-toggle"
+          aria-label={t('chat:misc.expandImage', { name: label })}
+        >
+          <img
+            src={resolved}
+            alt={alt ?? ''}
+            title={title}
+            loading="lazy"
+            className="block max-h-96 max-w-full cursor-zoom-in object-contain"
+          />
+        </summary>
+      </details>
+    );
   }
 
   return (

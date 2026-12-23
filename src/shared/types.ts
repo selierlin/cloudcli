@@ -1662,8 +1662,8 @@ export type SessionOutlineItem = {
   snippet: string;
 };
 
-/** Which content area the quick settings panel is showing: 'settings' (preference toggles) or 'outline' (the session's message outline); persisted with the pin state and used by the tab bar and the panel view. */
-export type QuickSettingsTab = 'settings' | 'outline';
+/** Which content area the quick settings panel is showing: preferences, session outline or client-wide MCP switches; persisted with the pin state and used by the tab bar and the panel view. */
+export type QuickSettingsTab = 'settings' | 'outline' | 'mcp';
 
 /** Inline style for the quick settings drag handle, produced by the drag hook from the stored handle position and applied by the handle component. */
 export type QuickSettingsHandleStyle = CSSProperties;
@@ -2600,4 +2600,12 @@ export type ScheduledTaskInput = {
   scheduleKind: ScheduledTaskScheduleKind;
   scheduleSpec: Record<string, unknown>;
   timezone: string;
+};
+
+//----------------- SHARED TRANSCRIPTS ------------
+
+/** First user/assistant exchange of a shared excerpt, used to draft its title. */
+export type ShareTitleSeed = {
+  userPrompt: string;
+  assistantReply: string;
 };

@@ -29,15 +29,17 @@ type BuildTranscriptHtmlInput = {
    */
   isExcerpt?: boolean;
   /**
-   * Whether the document carries its own behaviour: the theme toggle, the
-   * print-unfold script and the copy buttons.
+   * Whether the document carries its own scripts: the print-unfold script,
+   * the copy listeners and the scripted theme button.
    *
-   * A downloaded file keeps it. A published snapshot (`/s/:token`) does not:
+   * A downloaded file keeps them. A published snapshot (`/s/:token`) does not:
    * that page is served under a CSP that forbids scripts, so a handler would
-   * only produce a button that does nothing. Rendering the document without its
-   * scripts is also what lets that policy stay strict — the policy, not the
+   * only produce a control that does nothing. Rendering the document without
+   * its scripts is also what lets that policy stay strict — the policy, not the
    * markup, is what stops an uploaded document from running code on the app's
-   * own origin, where the reader's token lives.
+   * own origin, where the reader's token lives. The snapshot still keeps its
+   * markup-only controls: the theme toggle is a checkbox matched through
+   * `:has()`, and an image expands through a native `<details>`.
    *
    * Defaults to true.
    */
@@ -309,19 +311,51 @@ function escapeHtml(value: string): string {
  * restate `class="dark"` alone, so every picked overlay was collected into the
  * file and then never matched.
  *
+ * `stripDarkClass` drops the `dark` class from the copied root, and is used by
+ * a snapshot: with no script to toggle the class, the checkbox in the header
+ * has to be the only switch, and the dark rules are rebound to it. The initial
+ * appearance moves onto the checkbox's `checked` attribute instead.
+ *
  * `lang` is skipped because the template writes its own, and `data-appearance`
  * is the launch splash's first-paint record — React never maintains it, so
  * copying it would pin a stale appearance into a static file.
  */
-function snapshotRootAttributes(): string {
+function snapshotRootAttributes(stripDarkClass = false): string {
   const attributes: string[] = [];
 
   for (const { name, value } of Array.from(document.documentElement.attributes)) {
     if (name === 'lang' || name === 'data-appearance') continue;
+    if (name === 'class' && stripDarkClass) {
+      const kept = value.split(/\s+/).filter((token) => token && token !== 'dark');
+      if (kept.length > 0) {
+        attributes.push(`class="${escapeHtml(kept.join(' '))}"`);
+      }
+      continue;
+    }
     attributes.push(`${name}="${escapeHtml(value)}"`);
   }
 
   return attributes.join(' ');
+}
+
+/** The checkbox id a published snapshot's CSS theme toggle is wired to. */
+const THEME_TOGGLE_ID = 'chat-export-theme-toggle';
+
+/**
+ * Rebinds the collected dark-mode rules to the snapshot's theme checkbox.
+ *
+ * A published page cannot run the `classList.toggle('dark')` button, so the
+ * `dark` class becomes "the checkbox is checked": every `.dark` selector —
+ * base variables, Tailwind's `dark:` utilities and the paired overlay themes —
+ * is rewritten to match `:has(#chat-export-theme-toggle:checked)`, and the
+ * light half `:not(.dark)` becomes its negation. A trailing backslash is left
+ * alone so escaped utility names such as `.dark\:bg-card` keep their class.
+ */
+function bindDarkSelectorsToCheckbox(css: string): string {
+  const checked = `:has(#${THEME_TOGGLE_ID}:checked)`;
+  return css
+    .replace(/:not\(\s*\.dark\s*\)/g, `:not(${checked})`)
+    .replace(/\.dark(?![\\A-Za-z0-9_-])/g, checked);
 }
 
 /**
@@ -349,16 +383,18 @@ export async function buildTranscriptHtml(input: BuildTranscriptHtmlInput): Prom
     }),
   );
 
+  const interactive = input.interactive !== false;
+  const isDarkDocument = document.documentElement.classList.contains('dark');
   // KaTeX's twenty faces are dead weight unless the transcript rendered math.
   const hasMath = body.includes('class="katex');
-  const styles = await inlineStylesheetUrls(pruneFontFaces(collectDocumentStyles(), hasMath));
+  const collectedStyles = await inlineStylesheetUrls(pruneFontFaces(collectDocumentStyles(), hasMath));
+  const styles = interactive ? collectedStyles : bindDarkSelectorsToCheckbox(collectedStyles);
   const title = escapeHtml(input.sessionTitle);
-  const rootAttributes = snapshotRootAttributes();
+  const rootAttributes = snapshotRootAttributes(!interactive);
   // The separator belongs to the list, so an empty snapshot cannot leave a
   // stray space in the tag.
   const rootAttributeList = rootAttributes ? ` ${rootAttributes}` : '';
   const exportedAt = escapeHtml(input.exportedAt.toLocaleString());
-  const interactive = input.interactive !== false;
   // The header counts the conversation, not the plumbing: one question that
   // ran twenty tool calls is still one message and one answer.
   const messageKeys = buildTranscriptMessageKeys(messages);
@@ -371,10 +407,26 @@ export async function buildTranscriptHtml(input: BuildTranscriptHtmlInput): Prom
   // no longer drops the user back into English.
   const t = i18n.getFixedT(null, 'chat');
   const lang = escapeHtml(i18n.language || 'en');
-  // A snapshot that cannot run scripts must not show their trigger either.
+  // A snapshot cannot run a click handler, so its switch is a checkbox styled
+  // as the same button; `:has()` in the collected CSS turns the dark rules on
+  // and off. The scripted file keeps the button it always had.
   const themeToggle = interactive
     ? `<button type="button" class="chat-export-theme-toggle" onclick="document.documentElement.classList.toggle('dark')">${t('export.toggleTheme')}</button>`
-    : '';
+    : `<input type="checkbox" id="${THEME_TOGGLE_ID}" class="chat-export-theme-input"${isDarkDocument ? ' checked' : ''}><label for="${THEME_TOGGLE_ID}" class="chat-export-theme-toggle">${t('export.toggleTheme')}</label>`;
+  // The snapshot's color-scheme is painted from the checkbox as well: the
+  // copied inline style is the live page's value and would not follow a switch.
+  const themeToggleCss = interactive ? '' : `
+  html { color-scheme: light !important; }
+  html:has(#${THEME_TOGGLE_ID}:checked) { color-scheme: dark !important; }
+  .chat-export-theme-input {
+    position: absolute; width: 1px; height: 1px; margin: 0; padding: 0;
+    opacity: 0; pointer-events: none;
+  }
+  .chat-export-theme-input:focus-visible + .chat-export-theme-toggle {
+    outline: 2px solid hsl(var(--ring)); outline-offset: 2px;
+  }
+  .chat-export-theme-toggle { display: inline-block; user-select: none; }
+`;
   // An excerpt has to say so: the header counts what the file holds, and a
   // reader would otherwise take four picked rows for the whole session. The
   // total only exists while the whole history is in memory, so an excerpt
@@ -450,10 +502,36 @@ ${styles}
   .chat-export-theme-toggle {
     border: 1px solid hsl(var(--border)); background: transparent; color: inherit;
     border-radius: 0.5rem; padding: 0.375rem 0.75rem; font-size: 0.75rem; cursor: pointer;
+    white-space: nowrap; flex-shrink: 0;
+  }
+${themeToggleCss}
+  /* An image expands without a script: the summary itself becomes the fixed
+     overlay while its <details> is open, so clicking anywhere folds it back. */
+  .chat-export-image { display: inline-block; }
+  .chat-export-image.chat-export-image--markdown { display: block; margin: 0.5rem 0; }
+  .chat-export-image-toggle {
+    display: block; margin: 0; padding: 0; list-style: none; cursor: zoom-in;
+    overflow: hidden; border-radius: 0.75rem; border: 1px solid hsl(var(--border) / 0.5);
+    box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  }
+  .chat-export-image-toggle::-webkit-details-marker { display: none; }
+  .chat-export-image-toggle::marker { content: ''; }
+  .chat-export-image[open] .chat-export-image-toggle {
+    position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center;
+    overflow: visible; border: 0; border-radius: 0; box-shadow: none;
+    background: hsl(var(--overlay) / 0.8); cursor: zoom-out;
+  }
+  .chat-export-image[open] .chat-export-image-toggle img {
+    width: auto; height: auto; max-width: 92vw; max-height: 90vh;
+    object-fit: contain; border-radius: 0.5rem;
+    box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.4);
+    transform: none !important; transition: none;
   }
   /* Off-screen skipping is a scrolling optimisation; in a printed document it
-     leaves blank pages. */
-  .chat-message { content-visibility: visible !important; contain-intrinsic-size: auto !important; }
+     leaves blank pages. Layout containment would also make this row the
+     containing block for the image zoom's fixed overlay, clipping it to the
+     message instead of the viewport, so clear containment for the same reason. */
+  .chat-message { content-visibility: visible !important; contain-intrinsic-size: auto !important; contain: none !important; }
   /* Thinking blocks and Process Runs are native disclosures: no script,
      collapsed by default, and a click opens them. This is also why the export
      can keep a full record without drowning the reader in process output —
@@ -520,6 +598,15 @@ ${styles}
        of a page reads as an empty section. Long bodies still split, browsers
        ignore this once the block exceeds a page. */
     .chat-export-details, .chat-export-disclosure { break-inside: avoid; }
+    /* A zoom fold left open when the reader prints must return to normal flow:
+       its fixed overlay would otherwise cover the page. Snapshots have no
+       beforeprint script, so the reset lives in the stylesheet too. */
+    .chat-export-image[open] .chat-export-image-toggle {
+      position: static; display: block; overflow: hidden; background: transparent;
+    }
+    .chat-export-image[open] .chat-export-image-toggle img {
+      max-width: 100%; max-height: none; box-shadow: none;
+    }
     .chat-export-theme-toggle { display: none; }
     .chat-export-shell { max-width: none; padding: 0; }
   }
@@ -547,7 +634,7 @@ ${interactive ? `
   var reopened = [];
   window.addEventListener('beforeprint', function () {
     reopened = [];
-    var folds = document.querySelectorAll('details');
+    var folds = document.querySelectorAll('details:not(.chat-export-image)');
     for (var index = 0; index < folds.length; index += 1) {
       if (folds[index].open) continue;
       reopened.push(folds[index]);

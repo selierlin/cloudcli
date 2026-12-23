@@ -189,4 +189,130 @@ describe('streamed reply echo', () => {
     assert.equal(rows[0]?.forkAnchorId, 'anchor-a');
     assert.equal(rows[0]?.segmentId, 'stream-segment:session-1:text:1');
   });
+
+  it('retires a finalized reply when the tail window starts mid-turn without its user row', async () => {
+    const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
+    const view = renderHook(() => useSessionStore());
+
+    // A brand-new chat's first load can land before the transcript exists, so
+    // the cached server list is empty and the post-turn refresh only holds the
+    // latest rows — none of them the user prompt that opened this long turn.
+    mockHistory([]);
+    await act(async () => {
+      await view.result.current.fetchFromServer('session-1', {
+        pageMode: 'turns',
+        canRequest: () => true,
+      });
+    });
+
+    // The finalized live reply sorts before the persisted thinking row of the
+    // same message, so an adjacency-only collapse cannot see the persisted
+    // reply sitting behind it.
+    act(() => {
+      view.result.current.appendRealtime('session-1', {
+        id: 'text_live',
+        segmentId: 'stream-segment:session-1:text:1',
+        kind: 'text',
+        role: 'assistant',
+        provider: 'claude',
+        sessionId: 'session-1',
+        content: '最终回答',
+        timestamp: '2026-01-01T00:01:19.300Z',
+      } as NormalizedMessage);
+    });
+
+    sessionMessages.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        data: {
+          messages: [
+            {
+              id: 'thinking_p',
+              kind: 'thinking',
+              provider: 'claude',
+              sessionId: 'session-1',
+              content: '先思考',
+              timestamp: '2026-01-01T00:01:19.420Z',
+            },
+            {
+              id: 'reply_p',
+              kind: 'text',
+              role: 'assistant',
+              provider: 'claude',
+              sessionId: 'session-1',
+              content: '最终回答',
+              timestamp: '2026-01-01T00:01:21.979Z',
+              forkAnchorId: 'anchor-reply',
+            },
+          ],
+          total: 40,
+          hasMore: true,
+        },
+      }),
+    });
+    await act(async () => {
+      await view.result.current.refreshLatestFromServer('session-1');
+    });
+
+    const replies = view.result.current
+      .getMessages('session-1')
+      .filter((message) => message.kind === 'text' && message.role === 'assistant' && message.content === '最终回答');
+    assert.equal(replies.length, 1, 'the persisted reply must replace the finalized live row');
+    assert.equal(replies[0]?.id, 'reply_p');
+    assert.equal(replies[0]?.segmentId, 'stream-segment:session-1:text:1');
+  });
+
+  it('keeps a live reply whose matching text belongs to an older turn', async () => {
+    const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
+    const view = renderHook(() => useSessionStore());
+
+    mockHistory([]);
+    await act(async () => {
+      await view.result.current.fetchFromServer('session-1', {
+        pageMode: 'turns',
+        canRequest: () => true,
+      });
+    });
+
+    act(() => {
+      view.result.current.appendRealtime('session-1', {
+        id: 'text_live',
+        kind: 'text',
+        role: 'assistant',
+        provider: 'claude',
+        sessionId: 'session-1',
+        content: '好的',
+        timestamp: '2026-01-01T00:05:00.000Z',
+      } as NormalizedMessage);
+    });
+
+    sessionMessages.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        data: {
+          messages: [
+            {
+              id: 'old_reply_p',
+              kind: 'text',
+              role: 'assistant',
+              provider: 'claude',
+              sessionId: 'session-1',
+              content: '好的',
+              timestamp: '2026-01-01T00:00:10.000Z',
+            },
+          ],
+          total: 40,
+          hasMore: true,
+        },
+      }),
+    });
+    await act(async () => {
+      await view.result.current.refreshLatestFromServer('session-1');
+    });
+
+    const realtime = view.result.current
+      .getSessionSlot('session-1')
+      ?.realtimeMessages.some((message) => message.id === 'text_live');
+    assert.equal(realtime, true, 'an identical answer from an earlier turn must not retire this reply');
+  });
 });

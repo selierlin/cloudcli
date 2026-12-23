@@ -7,6 +7,7 @@ import { useQuickSettingsDrag } from '@/modules/quick-settings-panel/hooks/useQu
 import { useQuickSettingsPanelState } from '@/modules/quick-settings-panel/hooks/useQuickSettingsPanelState';
 import { useQuickSettingsPanelWidth } from '@/modules/quick-settings-panel/hooks/useQuickSettingsPanelWidth';
 import { useSessionOutlineData } from '@/modules/quick-settings-panel/hooks/useSessionOutlineData';
+import { McpQuickSettings } from '@/modules/mcp';
 import { useProjectMainState } from '@/modules/project-workspace';
 import type { Project } from '@/shared/types';
 import { getQuickSettingsTabId, getQuickSettingsTabPanelId, getSessionTitle, isImeKeyEvent } from '@/shared/utils';
@@ -18,6 +19,7 @@ import QuickSettingsTabs from '@/modules/quick-settings-panel/QuickSettingsTabs'
 
 type QuickSettingsPanelViewProps = {
   selectedProject: Project | null;
+  settingsOpen?: boolean;
 };
 
 /** Matches the `w-80` class on the mobile overlay, whose width never reads the stored desktop width. */
@@ -36,7 +38,7 @@ const isInDialogLayer = (target: EventTarget | null): boolean => (
 );
 
 /** Exported as QuickSettingsPanel and rendered by the project-workspace module as its quick settings drawer — an overlay by default, docked into the workspace row when pinned. */
-function QuickSettingsPanelView({ selectedProject }: QuickSettingsPanelViewProps) {
+function QuickSettingsPanelView({ selectedProject, settingsOpen }: QuickSettingsPanelViewProps) {
   const { t } = useTranslation('settings');
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const canPin = !isMobile;
@@ -196,6 +198,9 @@ function QuickSettingsPanelView({ selectedProject }: QuickSettingsPanelViewProps
             isLoading={isLoading}
             fullTranscriptTooLarge={fullTranscriptTooLarge}
           />
+        ) : activeTab === 'mcp' ? (
+          // Re-read the catalog after the full settings dialog closes, even when pinned.
+          isOpen && !settingsOpen && <McpQuickSettings sessionProvider={selectedSession?.__provider ?? selectedSession?.provider} />
         ) : (
           <QuickSettingsOutline items={outlineItems} isLoading={isLoading} onJumpToMessage={handleJumpToMessage} />
         )}

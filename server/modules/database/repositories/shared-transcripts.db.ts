@@ -172,6 +172,22 @@ export const sharedTranscriptsDb = {
     return toRecord({ ...row, expires_at: expiresAt });
   },
 
+  /** Replaces a live share's title; null when it was revoked or never existed. */
+  updateTitle(shareId: string, title: string): SharedTranscriptRecord | null {
+    const row = getConnection()
+      .prepare('SELECT * FROM shared_transcripts WHERE share_id = ? LIMIT 1')
+      .get(shareId) as SharedTranscriptRow | undefined;
+    if (!row || row.revoked_at) {
+      return null;
+    }
+
+    getConnection()
+      .prepare('UPDATE shared_transcripts SET title = ? WHERE share_id = ?')
+      .run(title, shareId);
+
+    return toRecord({ ...row, title });
+  },
+
   /** Removes a row whose HTML has been (or is about to be) deleted. */
   remove(shareId: string): void {
     getConnection()

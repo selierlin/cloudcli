@@ -13,10 +13,14 @@ const { publishMock, buildMock } = vi.hoisted(() => ({
   buildMock: vi.fn(async (..._args: unknown[]) => '<!DOCTYPE html><html><body><p>snapshot</p></body></html>'),
 }));
 
-vi.mock('@/modules/chat/utils/chatExport', () => ({
-  buildTranscriptExport: buildMock,
-  publishTranscriptHtml: publishMock,
-}));
+vi.mock('@/modules/chat/utils/chatExport', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    buildTranscriptExport: buildMock,
+    publishTranscriptHtml: publishMock,
+  };
+});
 
 const messages = [
   { id: 'u1', type: 'user', content: 'Question', timestamp: '2026-10-20T10:00:00.000Z' },
@@ -100,11 +104,30 @@ test('publishes as soon as it opens and shows the link without a second confirma
   assert.equal(input.readOnly, true);
   expect(screen.getByText(/Expires/)).toBeTruthy();
   await waitFor(() => expect(clipboardWrite).toHaveBeenCalledWith('https://cloud.example.com/s/token'));
-  expect(screen.getByRole('button', { name: 'Copy link' })).toBeTruthy();
+  const copyButton = screen.getByRole('button', { name: 'Copy link' });
+  expect(copyButton.textContent).toContain('Copied');
   expect(screen.getByRole('status').textContent).toContain('Copied to clipboard.');
-  fireEvent.click(screen.getByRole('button', { name: 'Copy link' }));
+  fireEvent.click(copyButton);
   await waitFor(() => expect(clipboardWrite).toHaveBeenCalledTimes(2));
   unmount();
+});
+
+test('copy feedback returns to the copy label so the next click confirms again', async () => {
+  render(
+    <ShareTranscriptDialog
+      onClose={() => {}}
+      messages={messages}
+      sessionTitle="A conversation"
+      provider="claude"
+    />,
+  );
+
+  const copyButton = await screen.findByRole('button', { name: 'Copy link' });
+  await waitFor(() => expect(copyButton.textContent).toContain('Copied'));
+  await waitFor(() => {
+    expect(copyButton.textContent).toContain('Copy link');
+    expect(screen.queryByRole('status')).toBeNull();
+  }, { timeout: 3000 });
 });
 
 test('leaves the picking mode once the link exists', async () => {
@@ -166,4 +189,39 @@ test('a failed upload keeps the dialog open and offers a retry', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await screen.findByDisplayValue('https://cloud.example.com/s/token');
   assert.equal(onShared.mock.calls.length, 1);
+});
+
+test('sends the first excerpt exchange to the server only when sharing a subset', async () => {
+  const excerpt = [
+    { id: 'u1', type: 'user', content: '  How do I sort an array?  ', timestamp: '2026-10-20T10:00:00.000Z' },
+    { id: 'a1', type: 'assistant', content: 'Use Array.prototype.sort().', timestamp: '2026-10-20T10:00:01.000Z' },
+  ] as ChatMessage[];
+
+  const { unmount } = render(
+    <ShareTranscriptDialog
+      onClose={() => {}}
+      messages={excerpt}
+      sessionTitle="Session title"
+      provider="claude"
+      isExcerpt
+    />,
+  );
+  await waitFor(() => assert.equal(publishMock.mock.calls.length, 1));
+  assert.deepEqual((publishMock.mock.calls[0][1] as { titleSeed?: unknown }).titleSeed, {
+    userPrompt: 'How do I sort an array?',
+    assistantReply: 'Use Array.prototype.sort().',
+  });
+  unmount();
+
+  publishMock.mockClear();
+  render(
+    <ShareTranscriptDialog
+      onClose={() => {}}
+      messages={excerpt}
+      sessionTitle="Session title"
+      provider="claude"
+    />,
+  );
+  await waitFor(() => assert.equal(publishMock.mock.calls.length, 1));
+  assert.equal((publishMock.mock.calls[0][1] as { titleSeed?: unknown }).titleSeed, null);
 });

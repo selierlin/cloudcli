@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import type { sharedTranscriptsDb } from '@/modules/database/index.js';
-import { AppError } from '@/shared/utils.js';
+import { draftTitleFromExchange } from '@/modules/session-titles/index.js';
+import { AppError, errorMessage } from '@/shared/utils.js';
 
 /** Every published link stops working after this many days. */
 const SHARE_TTL_DAYS = 7;
@@ -23,15 +24,32 @@ const MAX_HTML_BYTES = 32 * 1024 * 1024;
 /** A 32-byte base64url token, i.e. what `randomBytes(32)` produces. */
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
+/** Longest share title kept in the row and baked into the snapshot header. */
+const MAX_SHARE_TITLE_CHARS = 200;
+
+/**
+ * First user/assistant exchange of a shared excerpt.
+ *
+ * Sent by the client when an excerpt is published so the server can draft a
+ * title describing only what was shared, not the whole conversation the
+ * excerpt was picked from. Consumed by the Shares route and service.
+ */
+export type ShareTitleSeed = {
+  userPrompt: string;
+  assistantReply: string;
+};
+
 type SharedTranscriptsStore = Pick<
   typeof sharedTranscriptsDb,
-  'insert' | 'findById' | 'findByTokenHash' | 'list' | 'revoke' | 'renew' | 'remove'
+  'insert' | 'findById' | 'findByTokenHash' | 'list' | 'revoke' | 'renew' | 'updateTitle' | 'remove'
 >;
 
 type SharesServiceDependencies = {
   store: SharedTranscriptsStore;
   /** Overridable in tests; defaults to `~/.cloudcli/shares`, resolved per call. */
   directory?: string;
+  /** Overridable in tests; defaults to the shared Claude title generator. */
+  generateTitle?: (seed: ShareTitleSeed) => Promise<string | null>;
 };
 
 type CreateShareInput = {
@@ -39,6 +57,8 @@ type CreateShareInput = {
   title: string;
   sessionId?: string | null;
   messageCount?: number;
+  /** Present for an excerpt; absent or null for a whole-conversation share. */
+  titleSeed?: ShareTitleSeed | null;
 };
 
 type CreatedShare = {
@@ -75,6 +95,33 @@ function sharesDirectory(dependencies: SharesServiceDependencies): string {
 
 function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
+}
+
+/** Escapes a title for the two text slots in the exported HTML document. */
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * Replaces the snapshot's browser title and visible heading with a generated
+ * one. Only the two export slots are matched, so the same words inside the
+ * transcript body are left alone.
+ */
+function replaceExportTitle(html: string, title: string): string {
+  const escaped = escapeHtml(title);
+  return html
+    .replace(
+      /(<title>)[\s\S]*?(<\/title>)/i,
+      (_match, open: string, close: string) => `${open}${escaped}${close}`,
+    )
+    .replace(
+      /(<h1 class="chat-export-title">)[\s\S]*?(<\/h1>)/,
+      (_match, open: string, close: string) => `${open}${escaped}${close}`,
+    );
 }
 
 function toListedShare(record: {
@@ -115,9 +162,49 @@ function toListedShare(record: {
  */
 export function createSharesService(dependencies: SharesServiceDependencies) {
   const { store } = dependencies;
+  const generateTitle = dependencies.generateTitle ?? draftTitleFromExchange;
 
   async function removeShareFile(fileName: string): Promise<void> {
     await fs.rm(path.join(sharesDirectory(dependencies), fileName), { force: true });
+  }
+
+  /**
+   * Drafts a title for a freshly published excerpt and writes it to both the
+   * row and the stored HTML. Runs after the link has been returned; a failure
+   * leaves the original session title in place, because the share itself has
+   * already succeeded.
+   */
+  async function applyGeneratedTitle(shareId: string, seed: ShareTitleSeed): Promise<void> {
+    const generated = await generateTitle(seed);
+    const title = generated ? generated.trim().slice(0, MAX_SHARE_TITLE_CHARS) : '';
+    if (!title) {
+      return;
+    }
+
+    const record = store.findById(shareId);
+    if (!record || record.revokedAt || record.title === title) {
+      return;
+    }
+
+    const filePath = path.join(sharesDirectory(dependencies), record.fileName);
+    let html: string;
+    try {
+      html = await fs.readFile(filePath, 'utf8');
+    } catch {
+      // The snapshot is gone; the next visit cleans up the row.
+      return;
+    }
+
+    const temporaryPath = `${filePath}.tmp`;
+    await fs.writeFile(temporaryPath, replaceExportTitle(html, title), 'utf8');
+    await fs.rename(temporaryPath, filePath);
+
+    // Re-check after the awaits: a revoke during generation deletes the file
+    // and marks the row, so a late write must neither update nor resurrect it.
+    const updated = store.updateTitle(shareId, title);
+    if (!updated) {
+      await removeShareFile(record.fileName);
+    }
   }
 
   /**
@@ -170,7 +257,7 @@ export function createSharesService(dependencies: SharesServiceDependencies) {
       const filePath = path.join(directory, fileName);
       const temporaryPath = `${filePath}.tmp`;
       const expiresAt = new Date(Date.now() + SHARE_TTL_DAYS * DAY_MS).toISOString();
-      const title = input.title.trim().slice(0, 200);
+      const title = input.title.trim().slice(0, MAX_SHARE_TITLE_CHARS);
       const messageCount = Number.isFinite(input.messageCount) ? Math.max(0, Math.trunc(input.messageCount as number)) : 0;
 
       await fs.writeFile(temporaryPath, html, 'utf8');
@@ -191,6 +278,13 @@ export function createSharesService(dependencies: SharesServiceDependencies) {
       } catch (error) {
         await removeShareFile(fileName);
         throw error;
+      }
+
+      const seed = input.titleSeed;
+      if (seed && seed.userPrompt.trim() && seed.assistantReply.trim()) {
+        void applyGeneratedTitle(shareId, seed).catch((error) => {
+          console.warn('[Shares] Could not generate a title for the shared transcript:', errorMessage(error));
+        });
       }
 
       return { shareId, token, urlPath: `/s/${token}`, expiresAt, title, messageCount };

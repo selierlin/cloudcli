@@ -1137,3 +1137,51 @@ test('locks a cloudcli-managed entry to only its per-harness switches', async ()
     'managed row must not offer delete',
   );
 });
+
+test('quick settings switches only the current provider and retries the failed value', async () => {
+  const { McpQuickSettings } = await import('@/modules/mcp/McpQuickSettings');
+  respondWith([{ ...ENTRIES[0], externallyManaged: ['pi'] }, ENTRIES[1]]);
+  const view = render(<McpQuickSettings sessionProvider="pi" />);
+  const external = await view.findByRole('switch', { name: 'notion' });
+  assert.ok(external.hasAttribute('disabled'));
+  view.rerender(<McpQuickSettings sessionProvider="codex" />);
+  assert.ok(view.getByRole('switch', { name: 'sentry' }).hasAttribute('disabled'));
+  const notion = view.getByRole('switch', { name: 'notion' });
+  assert.equal(notion.getAttribute('aria-checked'), 'false');
+  const enabled = entry('1', 'notion', 'stdio', ENTRIES[0].config, ['claude', 'codex']);
+  respondToggle(enabled, [{ provider: 'codex', action: 'upsert', ok: false, error: 'read only' }]);
+  fireEvent.click(notion);
+  assert.ok(notion.hasAttribute('disabled'));
+  const retry = await view.findByRole('button', { name: 'quickSettings.mcp.retry' });
+  respondToggle(enabled, [{ provider: 'codex', action: 'upsert', ok: true }]);
+  fireEvent.click(retry);
+  await waitFor(() => assert.equal(view.getByRole('switch', { name: 'notion' }).getAttribute('aria-checked'), 'true'));
+  assert.deepEqual(mocks.mcpCatalogToggle.mock.calls, [
+    ['1', { provider: 'codex', enabled: true }],
+    ['1', { provider: 'codex', enabled: true }],
+  ]);
+});
+
+test('quick settings groups on open and provider change without moving switches during edits', async () => {
+  const { McpQuickSettings } = await import('@/modules/mcp/McpQuickSettings');
+  const locked: McpCatalogEntry = { ...ENTRIES[0], externallyManaged: ['claude'] };
+  const off = entry('2', 'alpha', 'stdio', { command: 'alpha' });
+  const on = entry('3', 'beta', 'stdio', { command: 'beta' }, ['claude']);
+  respondWith([off, on, locked]);
+  const view = render(<McpQuickSettings sessionProvider="claude" />);
+  const order = () => view.getAllByRole('switch').map((button) => button.getAttribute('aria-label'));
+  const alpha = await view.findByRole('switch', { name: 'alpha' });
+  assert.deepEqual(order(), ['beta', 'alpha', 'notion']);
+  const updated = { ...off, enabled: { ...off.enabled, claude: true } };
+  respondToggle(updated, [{ provider: 'claude', action: 'upsert', ok: true }]);
+  fireEvent.click(alpha);
+  await waitFor(() => assert.equal(alpha.getAttribute('aria-checked'), 'true'));
+  assert.deepEqual(order(), ['beta', 'alpha', 'notion']);
+  view.rerender(<McpQuickSettings sessionProvider="codex" />);
+  assert.deepEqual(order(), ['alpha', 'beta', 'notion']);
+  view.unmount();
+  respondWith([updated, on, locked]);
+  const reopened = render(<McpQuickSettings sessionProvider="claude" />);
+  const switches = await reopened.findAllByRole('switch');
+  assert.deepEqual(switches.map((button) => button.getAttribute('aria-label')), ['alpha', 'beta', 'notion']);
+});

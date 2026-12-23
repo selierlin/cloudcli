@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import {
   buildTranscriptExport,
+  extractTranscriptTitleSeed,
   publishTranscriptHtml,
   type SharedTranscriptLink,
   type TranscriptExportInput,
@@ -50,6 +51,9 @@ type SharePhase = 'building' | 'creating' | 'shared' | 'error';
 
 type ShareSnapshot = TranscriptExportInput & { sessionId?: string | null };
 
+/** How long the copy button and its status line confirm a successful copy. */
+const COPIED_FEEDBACK_MS = 2000;
+
 /**
  * Publishes a fixed snapshot of the transcript at `/s/<token>`.
  *
@@ -87,9 +91,10 @@ export default function ShareTranscriptDialog({
     isExcerpt,
     sessionId,
     // The published page is served under a CSP without `script-src`, so it must
-    // not ship the theme toggle or the two inline scripts: they would render as
-    // dead controls. Kept out of the props because it is a property of
-    // publishing, not of the transcript.
+    // not ship the two inline scripts or the scripted theme button. Its
+    // checkbox theme switch and `<details>` image zoom are pure markup and stay.
+    // Kept out of the props because it is a property of publishing, not of the
+    // transcript.
     interactive: false,
   }));
 
@@ -112,6 +117,17 @@ export default function ShareTranscriptDialog({
   useEffect(() => {
     onSharedRef.current = onShared;
   }, [onShared]);
+
+  // Copy confirms itself for a moment, then returns the button to its resting
+  // label so a second click visibly re-triggers the same feedback.
+  useEffect(() => {
+    if (!copied && !copyFailed) return;
+    const timer = window.setTimeout(() => {
+      setCopied(false);
+      setCopyFailed(false);
+    }, COPIED_FEEDBACK_MS);
+    return () => window.clearTimeout(timer);
+  }, [copied, copyFailed, copyFeedbackKey]);
 
   const count = snapshot.messages.length;
 
@@ -150,6 +166,9 @@ export default function ShareTranscriptDialog({
           title: snapshot.sessionTitle,
           sessionId: snapshot.sessionId,
           messageCount: count,
+          // Only an excerpt needs a fresh title; a whole-conversation share
+          // already carries the session's own title.
+          titleSeed: snapshot.isExcerpt ? extractTranscriptTitleSeed(snapshot.messages) : null,
         });
         if (cancelled) return;
         setLink(published);
@@ -248,10 +267,18 @@ export default function ShareTranscriptDialog({
                 onClick={() => { void handleCopy(); }}
                 title={t('transcript.share.copy')}
                 aria-label={t('transcript.share.copy')}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-input px-2 py-1.5 text-muted-foreground transition-[color,transform] hover:bg-muted hover:text-foreground active:scale-95"
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs transition-[color,transform,background-color,border-color] active:scale-95 ${
+                  copied
+                    ? 'border-primary/40 bg-primary/10 text-primary'
+                    : 'border-input bg-card text-foreground hover:bg-muted'
+                }`}
               >
-                <CopyIcon className="h-4 w-4" aria-hidden="true" />
-                <span className="text-xs">{t('transcript.share.copy')}</span>
+                {copied ? (
+                  <CheckIcon className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <CopyIcon className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>{copied ? t('transcript.share.copied') : t('transcript.share.copy')}</span>
               </button>
             </div>
             {copied && (

@@ -1,3 +1,5 @@
+import type { TFunction } from 'i18next';
+
 import {
   MCP_ADD_BLOCKED_REASON,
   MCP_PROVIDER_NAMES,
@@ -80,6 +82,32 @@ export const getCellDisabledReason = (
   }
 
   return null;
+};
+
+/**
+ * Explains why a cell cannot be switched, naming the harness so a hover text is
+ * self-contained when read out of context.
+ */
+export const describeDisabledReason = (
+  reason: McpMatrixDisabledReason,
+  provider: McpProvider,
+  t: TFunction,
+): string => {
+  const providerName = MCP_PROVIDER_NAMES[provider];
+
+  if (reason.kind === 'transport') {
+    return t('mcpMatrix.disabled.transport', { provider: providerName, transport: reason.transport });
+  }
+
+  if (reason.kind === 'noNativeSupport') {
+    return t('mcpMatrix.disabled.noNativeSupport', { provider: providerName });
+  }
+
+  if (reason.kind === 'external') {
+    return t('mcpMatrix.disabled.external', { provider: providerName });
+  }
+
+  return t('mcpMatrix.disabled.harnessManaged', { provider: providerName });
 };
 
 /**

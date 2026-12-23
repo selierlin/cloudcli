@@ -45,6 +45,9 @@ import { sideQuestionStore, useSideQuestions } from '@/modules/chat/hooks/useSid
 import { mergeSideQuestions } from '@/modules/chat/utils/sideQuestions';
 
 const INITIAL_VISIBLE_MESSAGES = 100;
+const MAX_INITIAL_FILL_STEPS = 8;
+/** Bounded wait for the opening pane and its first rows to lay out. */
+const INITIAL_FILL_LAYOUT_WAIT_FRAMES = 30;
 /** Rows one local window growth adds; the same batch the "load earlier" button uses. */
 const VISIBLE_WINDOW_GROWTH_ROWS = 100;
 /** Screens from the top within which loaded-but-unrendered rows are grown in. */
@@ -762,6 +765,8 @@ export function useChatSessionState({
     jumpGenerationRef.current += 1;
     jumpActiveRef.current = false;
   }, []);
+  // Bound automatic work even if whole pages collapse into one process summary.
+  const initialFillStepsRef = useRef(MAX_INITIAL_FILL_STEPS);
   const pendingInitialScrollRef = useRef(true);
   const scrollPositionRef = useRef({ height: 0, top: 0 });
   const loadAllFinishedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -828,6 +833,7 @@ export function useChatSessionState({
     historyStartPageRef.current = resetHistoryStartPage();
     pendingScrollRestoreRef.current = null;
     cancelAnchorSettle();
+    initialFillStepsRef.current = MAX_INITIAL_FILL_STEPS;
     pendingInitialScrollRef.current = true;
     lastLoadedSessionKeyRef.current = null;
 
@@ -1455,7 +1461,7 @@ export function useChatSessionState({
   }, [armScrollRestore]);
 
   const loadOlderMessages = useCallback(
-    async (container: HTMLDivElement) => {
+    async (container: HTMLDivElement, reason: 'scroll' | 'initial' = 'scroll') => {
       if (!isActive) return;
       if (!container || isLoadingMoreRef.current || isLoadingMoreMessages) return;
       if (allMessagesLoadedRef.current) return;
@@ -1474,6 +1480,9 @@ export function useChatSessionState({
 
       isLoadingMoreRef.current = true;
       setIsLoadingMoreMessages(true);
+      // Capture a baseline for both paths. An opening fill normally follows the
+      // tail, but if the reader takes the viewport while the page is in flight,
+      // the row they moved to has to be pinned like any other prepend.
       const scrollRestoreState = captureScrollRestoreState(container);
       const requestStartedAt = Date.now();
       noteTranscriptEvent('P0', container, SESSION_MESSAGES_PAGE_SIZE);
@@ -1533,7 +1542,22 @@ export function useChatSessionState({
           'P1', container, prependedCount, Date.now() - requestStartedAt,
           scrollRestoreState ? Math.round(scrollRestoreState.height) : -1,
         );
-        armScrollRestore(latestScrollRestoreState(container, scrollRestoreState));
+        const viewport = readViewportSignals();
+        // The page lock is still held here, so `canFollowTranscript` would
+        // refuse. Only the reader's own claim decides whether an opening fill
+        // needs the same restore as a pager load: while they still follow the
+        // tail it should land on the new bottom, not the first row. A jump or
+        // another restore already owns the commit and must not be replaced.
+        const readerTookOver = viewport.readerOwnsViewport
+          || viewport.upwardIntent
+          || viewport.gestureActive
+          || viewport.outOfRange;
+        const otherWriterPending = viewport.jumpActive
+          || viewport.restorePending
+          || viewport.settlePending;
+        if (reason === 'scroll' || (readerTookOver && !otherWriterPending)) {
+          armScrollRestore(latestScrollRestoreState(container, scrollRestoreState));
+        }
         // A Turn page holds however many rows fit the byte budget — often far
         // more than the legacy row-page size — so the render window must grow
         // by the rows actually prepended, or the window top would fall further
@@ -1557,7 +1581,8 @@ export function useChatSessionState({
         setIsLoadingMoreMessages(false);
       }
     },
-    [applyTokenBudget, armScrollRestore, hasMoreMessages, isActive, isLoadingMoreMessages, selectedProject, selectedSession, sessionStore],
+    [applyTokenBudget, armScrollRestore, hasMoreMessages, isActive, isLoadingMoreMessages,
+      readViewportSignals, selectedProject, selectedSession, sessionStore],
   );
 
   const loadNewerMessages = useCallback(async () => {
@@ -1815,6 +1840,9 @@ export function useChatSessionState({
     };
 
     const scrolledNearTop = container.scrollTop < HISTORY_START_TRIGGER_PX;
+    // A tail write in a barely scrollable pane is not a request for history.
+    // Let the opening fill own this range instead of racing it with a restore.
+    if (scrolledNearTop && landedOnOurOwnWrite && nearBottom && !readerOwnsViewport) return;
     // "Near the top" only means something while the transcript is taller than
     // the pane. Below that the viewport has nowhere to be but 0, so every sample
     // — including the ones a session switch emits before its rows have mounted —
@@ -2092,6 +2120,7 @@ export function useChatSessionState({
     cancelTranscriptJump();
     setSearchTarget(null);
 
+    initialFillStepsRef.current = MAX_INITIAL_FILL_STEPS;
     pendingInitialScrollRef.current = true;
     setVisibleMessageCount(INITIAL_VISIBLE_MESSAGES);
     setPrependedRowCount(0);
@@ -2627,6 +2656,67 @@ export function useChatSessionState({
     hasMessagesRef.current = chatMessages.length > 0;
   }, [chatMessages.length, visibleMessages.length]);
 
+  // A page of tool calls can render as a single line. Wait for the rows to
+  // mount and settle, then remeasure after each increase of the render window.
+  useEffect(() => {
+    if (!isActive || !activeSessionId || isLoadingSessionMessages || isLoadingMoreMessages
+      || !visibleMessages.length || !initialFillStepsRef.current) return;
+    if (searchTarget || hasNewerMessages || isUserScrolledUp || isLoadingAllMessages) {
+      initialFillStepsRef.current = 0;
+      return;
+    }
+    if (!unrenderedRowsRef.current && !hasMoreMessages) return;
+
+    let frames = 0;
+    let layoutWaitFrames = 0;
+    let frameId = requestAnimationFrame(measure);
+    // A pane that is not laid out yet (hidden tab, rows still mounting) has
+    // nothing to measure. Poll a bounded number of frames on the next layout
+    // pass instead of returning for good; the usual deps do not change when
+    // that layout finally arrives.
+    function retryAfterLayoutWait() {
+      if (layoutWaitFrames >= INITIAL_FILL_LAYOUT_WAIT_FRAMES) return;
+      layoutWaitFrames += 1;
+      frameId = requestAnimationFrame(measure);
+    }
+    function measure() {
+      if (++frames < 3) {
+        frameId = requestAnimationFrame(measure);
+        return;
+      }
+      if (activeSessionIdRef.current !== activeSessionId) return;
+      const container = scrollContainerRef.current;
+      if (!container || !container.clientHeight) {
+        retryAfterLayoutWait();
+        return;
+      }
+      // A few pixels of overflow still leave the history prompt on screen.
+      // At the tail we should be clear of the entire top paging band.
+      const overflow = container.scrollHeight - container.clientHeight;
+      if (!canFollowTranscript(readViewportSignals()) || overflow >= HISTORY_START_TRIGGER_PX) {
+        initialFillStepsRef.current = 0;
+        return;
+      }
+      const rows = container.querySelectorAll<HTMLElement>('[data-message-timestamp]');
+      if (!Array.from(rows).some(row => row.getBoundingClientRect().height > 0)) {
+        retryAfterLayoutWait();
+        return;
+      }
+
+      initialFillStepsRef.current--;
+      if (unrenderedRowsRef.current) {
+        setVisibleMessageCount(previous => previous + VISIBLE_WINDOW_GROWTH_ROWS);
+      } else if (canStartHistoryStartPage(historyStartPageRef.current, hasMoreMessages)) {
+        void loadOlderMessages(container, 'initial').catch(error => {
+          console.error('Error filling initial transcript:', error);
+        });
+      }
+    }
+    return () => cancelAnimationFrame(frameId);
+  }, [activeSessionId, hasMoreMessages, hasNewerMessages, isActive, isLoadingAllMessages,
+    isLoadingMoreMessages, isLoadingSessionMessages, isUserScrolledUp, loadOlderMessages,
+    readViewportSignals, searchTarget, visibleMessageCount, visibleMessages.length]);
+
   useEffect(() => {
     if (!isActive) return;
     const container = scrollContainerRef.current;
@@ -2662,7 +2752,7 @@ export function useChatSessionState({
         followFrameRef.current = null;
       }
     };
-  }, [activeSessionId, chatMessages, followTranscriptLayout, isActive, isLoadingMoreMessages, isUserScrolledUp, readViewportSignals]);
+  }, [activeSessionId, chatMessages, followTranscriptLayout, isActive, isLoadingMoreMessages, isUserScrolledUp, readViewportSignals, visibleMessageCount]);
 
   useEffect(() => () => {
     if (followFrameRef.current !== null) {

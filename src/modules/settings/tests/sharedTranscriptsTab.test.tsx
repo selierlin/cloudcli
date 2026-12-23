@@ -253,3 +253,41 @@ test('shows the empty state when nothing has been published', async () => {
 
   await waitFor(() => assert.ok(getByText('shares.empty')));
 });
+
+test('filters links by status and says when a category is empty', async () => {
+  const { getByText, getByRole, queryByText } = await renderTab();
+
+  await waitFor(() => assert.ok(getByText('Renaming review')));
+  fireEvent.click(getByRole('button', { name: /shares\.filterRevoked/ }));
+  assert.ok(getByText('Old share'));
+  assert.equal(queryByText('Renaming review'), null);
+
+  fireEvent.click(getByRole('button', { name: /shares\.filterExpired/ }));
+  assert.ok(getByText('shares.emptyFiltered'));
+  assert.equal(queryByText('Renaming review'), null);
+  assert.equal(queryByText('Old share'), null);
+
+  fireEvent.click(getByRole('button', { name: /shares\.filterAll/ }));
+  assert.ok(getByText('Renaming review'));
+  assert.ok(getByText('Old share'));
+});
+
+test('sorts links by creation time or expiry', async () => {
+  sharesApiMocks.list.mockImplementation(() => Promise.resolve(jsonResponse({
+    success: true,
+    shares: [ACTIVE_SHARE, EXPIRED_SHARE],
+  })));
+  const { getByText, getByLabelText } = await renderTab();
+
+  await waitFor(() => assert.ok(getByText('Renaming review')));
+  const sort = getByLabelText('shares.sortLabel') as HTMLSelectElement;
+  assert.equal(sort.value, 'newest');
+
+  fireEvent.change(sort, { target: { value: 'soonest' } });
+  const soonest = document.body.textContent ?? '';
+  assert.ok(soonest.indexOf('Retained expired share') < soonest.indexOf('Renaming review'));
+
+  fireEvent.change(sort, { target: { value: 'latest' } });
+  const latest = document.body.textContent ?? '';
+  assert.ok(latest.indexOf('Renaming review') < latest.indexOf('Retained expired share'));
+});

@@ -642,6 +642,27 @@ describe('html export asset inlining', () => {
     expect(html).toContain('url("data:font/woff2;base64,AQ==")');
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('rebinds dark rules to the snapshot theme checkbox', async () => {
+    injectStyle(
+      '.dark { --probe: 1; } ' +
+      '.dark .probe-child { --probe: 2; } ' +
+      'html.dark { --probe: 5; } ' +
+      '.dark\\:bg-probe { --probe: 3; } ' +
+      '[data-theme="probe"]:not(.dark) { --probe: 4; }',
+    );
+
+    const html = await buildTranscriptExport('html', { ...input, interactive: false }, exportedAt);
+
+    // A script cannot toggle the root class, so the collected dark selectors
+    // match the checkbox instead. Escaped utility names keep their class.
+    expect(html).toContain(':has(#chat-export-theme-toggle:checked) {--probe: 1;}');
+    expect(html).toContain(':has(#chat-export-theme-toggle:checked) .probe-child {--probe: 2;}');
+    expect(html).toContain('html:has(#chat-export-theme-toggle:checked) {--probe: 5;}');
+    expect(html).toContain('.dark\\:bg-probe {--probe: 3;}');
+    expect(html).toContain('[data-theme="probe"]:not(:has(#chat-export-theme-toggle:checked)) {--probe: 4;}');
+    expect(html).not.toContain('[data-theme="probe"]:not(.dark)');
+  });
 });
 
 const htmlTagOf = (html: string): string =>
@@ -781,16 +802,23 @@ describe('html export message footer', () => {
   });
 
   // A published snapshot is served from the app's own origin under a CSP with
-  // no `script-src`, so anything the document tries to run is blocked. Shipping
-  // the handlers anyway would leave the reader with a theme button and copy
-  // buttons that look live and do nothing.
-  it('renders a non-interactive document without scripts or their triggers', async () => {
+  // no `script-src`, so anything the document tries to run is blocked. Its
+  // controls must therefore work with markup alone.
+  it('renders a non-interactive document without scripts but keeps markup controls', async () => {
     const html = await buildTranscriptExport('html', { ...input, interactive: false }, exportedAt);
+    const doc = parseExport(html);
 
     assert.equal(html.includes('<script'), false);
     assert.equal(html.includes('onclick='), false);
-    assert.equal(html.includes('chat-export-theme-toggle"'), false);
-    // The transcript itself is unaffected: only the behaviour goes away.
+    // The theme switch is a checkbox matched through CSS `:has()`, not a dead button.
+    const toggle = doc.querySelector('#chat-export-theme-toggle');
+    assert.ok(toggle, 'the snapshot has a theme checkbox');
+    assert.equal(toggle.getAttribute('type'), 'checkbox');
+    assert.equal(toggle.hasAttribute('checked'), false);
+    const label = doc.querySelector('label[for="chat-export-theme-toggle"]');
+    assert.equal(label?.textContent, chatT('export.toggleTheme'));
+    assert.ok(html.includes(':has(#chat-export-theme-toggle:checked) {'));
+    // The transcript itself is unaffected: only the scripts go away.
     assert.ok(html.includes('Please rename the helper'));
   });
 
@@ -799,6 +827,83 @@ describe('html export message footer', () => {
 
     assert.ok(html.includes('<script'));
     assert.ok(html.includes('onclick='));
+  });
+});
+
+// A static document has no React handlers, so a thumbnail cannot open a
+// state-driven lightbox. Native <details> gives the same click-to-expand with
+// the export stylesheet turning its summary into the overlay.
+describe('html export image zoom', () => {
+  it('renders an attachment as a details disclosure rather than a dead button', async () => {
+    const doc = parseExport(
+      await buildTranscriptExport(
+        'html',
+        {
+          ...input,
+          messages: [
+            {
+              ...userMessage,
+              images: [{ data: 'data:image/png;base64,AAAA', name: 'shot.png' }],
+            },
+          ],
+        },
+        exportedAt,
+      ),
+    );
+
+    const details = doc.querySelector('details.chat-export-image');
+    assert.ok(details, 'the attachment is a details element');
+    const summary = details.querySelector(':scope > summary.chat-export-image-toggle');
+    assert.ok(summary, 'the thumbnail is the summary');
+    assert.ok(summary.querySelector('img[src="data:image/png;base64,AAAA"]'));
+    // A button here would have no handler in the static document.
+    assert.equal(details.querySelector('button'), null);
+  });
+
+  it('renders a markdown image with the same disclosure', async () => {
+    const doc = parseExport(
+      await buildTranscriptExport(
+        'html',
+        {
+          ...input,
+          messages: [
+            { ...assistantMessage, content: '![shot](https://example.com/shot.png)' },
+          ],
+        },
+        exportedAt,
+      ),
+    );
+
+    const details = doc.querySelector('details.chat-export-image--markdown');
+    assert.ok(details, 'the markdown image is a details element');
+    assert.ok(details.querySelector('summary.chat-export-image-toggle img[src="https://example.com/shot.png"]'));
+  });
+
+  it('keeps the zoom folds out of the print-unfold script', async () => {
+    const html = await buildTranscriptExport('html', input, exportedAt);
+
+    // Opening every details for print would turn each image into a fullscreen
+    // overlay on the page; only the transcript's own folds are reopened.
+    expect(html).toContain("querySelectorAll('details:not(.chat-export-image)')");
+  });
+
+  it('returns an open zoom fold to normal flow when printing', async () => {
+    const html = await buildTranscriptExport('html', input, exportedAt);
+    const printStyles = html.slice(html.indexOf('html { -webkit-print-color-adjust: exact;'));
+
+    expect(printStyles).toContain('.chat-export-image[open] .chat-export-image-toggle {');
+    expect(printStyles).toContain('position: static; display: block;');
+    expect(printStyles).toContain('max-width: 100%; max-height: none; box-shadow: none;');
+  });
+
+  it('clears the row containment that would trap the fixed overlay', async () => {
+    const html = await buildTranscriptExport('html', input, exportedAt);
+
+    // `.chat-message` carries `contain: content`; layout containment would make
+    // the row the fixed overlay's containing block and clip it to the bubble.
+    expect(html).toContain('contain: none !important;');
+    // The theme button must stay on one line on a narrow header.
+    expect(html).toContain('white-space: nowrap; flex-shrink: 0;');
   });
 });
 
@@ -916,6 +1021,20 @@ describe('html export root attributes', () => {
     expect(tag).toContain('--ui-font-family: Encode Sans');
     // The first-paint appearance is stale by design — React never maintains it.
     expect(tag).not.toContain('data-appearance');
+  });
+
+  it('moves the dark class onto the snapshot theme checkbox', async () => {
+    root.classList.add('dark');
+
+    const html = await buildTranscriptExport('html', { ...input, interactive: false }, exportedAt);
+    const tag = htmlTagOf(html);
+
+    // No script can toggle a class, so the class is gone and the checkbox holds
+    // the initial appearance instead.
+    expect(tag).not.toContain('class="dark"');
+    const toggle = parseExport(html).querySelector('#chat-export-theme-toggle');
+    assert.ok(toggle);
+    assert.equal(toggle.hasAttribute('checked'), true);
   });
 
   it('writes its own lang from the app language, and only one', async () => {

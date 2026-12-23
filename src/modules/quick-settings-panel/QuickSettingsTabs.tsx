@@ -1,5 +1,6 @@
 import type { KeyboardEvent } from 'react';
-import { ListTree, Settings2, type LucideIcon } from 'lucide-react';
+import { ListTree, Plug, Settings2 } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import type { QuickSettingsTab } from '@/shared/types';
@@ -14,6 +15,7 @@ type TabDefinition = {
 const TABS: TabDefinition[] = [
   { id: 'settings', labelKey: 'quickSettings.tabs.settings', icon: Settings2 },
   { id: 'outline', labelKey: 'quickSettings.tabs.outline', icon: ListTree },
+  { id: 'mcp', labelKey: 'quickSettings.tabs.mcp', icon: Plug },
 ];
 
 type QuickSettingsTabsProps = {
@@ -21,7 +23,7 @@ type QuickSettingsTabsProps = {
   onSelectTab: (tab: QuickSettingsTab) => void;
 };
 
-/** Rendered by QuickSettingsPanelView under the header to switch between the Settings and Outline areas. */
+/** Rendered by QuickSettingsPanelView under the header to switch between preferences, outline and MCP. */
 export default function QuickSettingsTabs({ activeTab, onSelectTab }: QuickSettingsTabsProps) {
   const { t } = useTranslation('settings');
 
@@ -56,14 +58,14 @@ export default function QuickSettingsTabs({ activeTab, onSelectTab }: QuickSetti
             tabIndex={isActive ? 0 : -1}
             onClick={() => onSelectTab(id)}
             onKeyDown={handleKeyDown}
-            className={`-mb-px flex flex-1 items-center justify-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
+            className={`-mb-px flex min-w-0 flex-auto items-center justify-center gap-1 border-b-2 px-1 py-2 text-sm font-medium transition-colors ${
               isActive
                 ? 'border-primary text-foreground'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
             }`}
           >
-            <Icon className="h-4 w-4" />
-            {t(labelKey)}
+            <Icon className="h-4 w-4 shrink-0" />
+            <span className="truncate" title={t(labelKey)}>{t(labelKey)}</span>
           </button>
         );
       })}

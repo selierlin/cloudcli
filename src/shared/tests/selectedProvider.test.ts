@@ -71,3 +71,8 @@ test('a change to an unrelated preference does not read as a provider switch', (
 
   assert.equal(observed, 'codex');
 });
+
+test('a new DSH chat does not target Claude for global MCP changes', () => {
+  writeSelectedProvider('dsh');
+  assert.equal(readSelectedProvider(), 'dsh');
+});

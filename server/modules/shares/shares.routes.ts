@@ -1,8 +1,33 @@
 import express from 'express';
 
-import type { createSharesService } from './shares.service.js';
+import type { createSharesService, ShareTitleSeed } from './shares.service.js';
 
 type SharesService = ReturnType<typeof createSharesService>;
+
+/** How much of each excerpt message is sent to the title generator. */
+const MAX_TITLE_SEED_CHARS = 2_000;
+
+/**
+ * Reads the optional excerpt seed from a create body.
+ *
+ * Anything malformed is treated as absent: the share still publishes with its
+ * session title, and only the title draft is skipped.
+ */
+function readTitleSeed(value: unknown): ShareTitleSeed | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const userPrompt = typeof record.userPrompt === 'string' ? record.userPrompt.trim() : '';
+  const assistantReply = typeof record.assistantReply === 'string' ? record.assistantReply.trim() : '';
+  if (!userPrompt || !assistantReply) {
+    return null;
+  }
+  return {
+    userPrompt: userPrompt.slice(0, MAX_TITLE_SEED_CHARS),
+    assistantReply: assistantReply.slice(0, MAX_TITLE_SEED_CHARS),
+  };
+}
 
 /** The public page used for both expired and revoked links. */
 const UNAVAILABLE_PAGE = `<!DOCTYPE html>
@@ -83,6 +108,7 @@ export function createSharesRouter(service: SharesService): express.Router {
         title: typeof body.title === 'string' ? body.title : '',
         sessionId: typeof body.sessionId === 'string' ? body.sessionId : null,
         messageCount: typeof body.messageCount === 'number' ? body.messageCount : 0,
+        titleSeed: readTitleSeed(body.titleSeed),
       });
       res.status(201).json({ success: true, share: created });
     } catch (error) {
