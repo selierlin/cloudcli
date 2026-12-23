@@ -1,7 +1,5 @@
-import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import readline from 'node:readline';
 
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import type {
@@ -98,6 +96,100 @@ type ClaudeSubagentTranscript = {
 };
 
 /**
+ * Start of an `api-request-blob` row Claude Code writes per API request. Every
+ * one carries a `message` under a non-turn type, so `isClaudeNonTurnMessageRow`
+ * drops it after parsing; comparing raw bytes skips decoding and parsing it.
+ */
+const REQUEST_BLOB_ROW_PREFIX = Buffer.from('{"type":"api-request-blob"');
+
+/** Chunk size for transcript scanning; lines spanning chunks are reassembled. */
+const TRANSCRIPT_READ_CHUNK_BYTES = 1024 * 1024;
+
+/**
+ * Decodes one transcript line, skipping blank lines and request blobs.
+ *
+ * Decoding line by line keeps mostly-ASCII rows on V8's fast UTF-8 path even
+ * when the file also contains multi-byte text.
+ */
+function decodeTranscriptLine(rawLine: Buffer): string | null {
+  if (
+    rawLine.length >= REQUEST_BLOB_ROW_PREFIX.length
+    && rawLine.compare(
+      REQUEST_BLOB_ROW_PREFIX,
+      0,
+      REQUEST_BLOB_ROW_PREFIX.length,
+      0,
+      REQUEST_BLOB_ROW_PREFIX.length,
+    ) === 0
+  ) {
+    return null;
+  }
+
+  const line = rawLine.toString('utf8');
+  return line.trim() ? line : null;
+}
+
+/**
+ * Yields each non-empty line of a JSONL transcript without loading the whole
+ * file into memory.
+ *
+ * The file is scanned in raw chunks and split on newline bytes. Lines that
+ * cross a chunk boundary are reassembled before decoding, so a multi-byte
+ * character split across chunks stays intact; a trailing `\r` is left for
+ * `JSON.parse`, which treats it as whitespace.
+ */
+async function* readTranscriptLines(filePath: string): AsyncGenerator<string> {
+  const handle = await fsp.open(filePath, 'r');
+  let pending: Buffer[] = [];
+
+  try {
+    while (true) {
+      const chunk = Buffer.allocUnsafe(TRANSCRIPT_READ_CHUNK_BYTES);
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      if (bytesRead === 0) {
+        break;
+      }
+
+      const data = chunk.subarray(0, bytesRead);
+      let start = 0;
+      while (start < data.length) {
+        const newlineIndex = data.indexOf(10, start);
+        if (newlineIndex === -1) {
+          pending.push(data.subarray(start));
+          break;
+        }
+
+        const piece = data.subarray(start, newlineIndex);
+        let rawLine: Buffer;
+        if (pending.length === 0) {
+          rawLine = piece;
+        } else {
+          pending.push(piece);
+          rawLine = Buffer.concat(pending);
+          pending = [];
+        }
+
+        const line = decodeTranscriptLine(rawLine);
+        if (line !== null) {
+          yield line;
+        }
+        start = newlineIndex + 1;
+      }
+    }
+
+    if (pending.length > 0) {
+      const rawLine = pending.length === 1 ? pending[0] : Buffer.concat(pending);
+      const line = decodeTranscriptLine(rawLine);
+      if (line !== null) {
+        yield line;
+      }
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
  * Flattens one subagent transcript into the shared activity timeline.
  *
  * Assistant prose and reasoning are kept alongside the tool calls so the
@@ -110,17 +202,7 @@ async function readClaudeSubagentTranscript(filePath: string): Promise<ClaudeSub
   const toolsById = new Map<string, SubagentActivity>();
 
   try {
-    const fileStream = fs.createReadStream(filePath);
-    const rl = readline.createInterface({
-      input: fileStream,
-      crlfDelay: Infinity,
-    });
-
-    for await (const line of rl) {
-      if (!line.trim()) {
-        continue;
-      }
-
+    for await (const line of readTranscriptLines(filePath)) {
       try {
         const entry = JSON.parse(line) as AnyRecord;
         if (isClaudeNonTurnMessageRow(entry)) {
@@ -310,6 +392,53 @@ async function readWorkflowJournal(transcriptDir: string): Promise<WorkflowAgent
 }
 
 /**
+ * Fields of a tool's structured result (`toolUseResult`) that only repeat
+ * what the history row already carries: the tool result text, or the call's
+ * own input. Nothing in the client reads them, and on a long session they
+ * are most of a history page — a `Read` repeats the whole file it read, an
+ * `Edit` the whole file before the edit.
+ */
+const REDUNDANT_TOOL_USE_RESULT_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  // stdout/stderr are the tool result text.
+  Bash: ['stdout', 'stderr'],
+  // `content` and `originalFile` are the file after (= the call's input) and before.
+  Write: ['content', 'originalFile'],
+  // The strings are the call's input; `originalFile` is the whole file before the edit.
+  Edit: ['originalFile', 'oldString', 'newString'],
+  MultiEdit: ['originalFile'],
+};
+
+/**
+ * A history row's `toolUseResult` without the fields that repeat other data
+ * of the row. Everything else — ids, file lists, `bashEditDiff`, answers, task
+ * and agent metadata — is kept as is. Only the persisted history is trimmed;
+ * the live stream still carries the whole value.
+ */
+function compactToolUseResult(toolName: string | undefined, toolUseResult: unknown): unknown {
+  const result = readObjectRecord(toolUseResult);
+  if (!result || !toolName) {
+    return toolUseResult;
+  }
+
+  if (toolName === 'Read') {
+    // `file.content` (text) or `file.base64` (image) is what the tool result
+    // already returned; the file's path and line counts stay.
+    const file = readObjectRecord(result.file);
+    if (!file || (!('content' in file) && !('base64' in file))) {
+      return toolUseResult;
+    }
+    const { content: _content, base64: _base64, ...fileInfo } = file;
+    return { ...result, file: fileInfo };
+  }
+
+  const redundant = REDUNDANT_TOOL_USE_RESULT_FIELDS[toolName];
+  if (!redundant || !redundant.some((field) => field in result)) {
+    return toolUseResult;
+  }
+  return Object.fromEntries(Object.entries(result).filter(([field]) => !redundant.includes(field)));
+}
+
+/**
  * Which kind of background work a tool-result row launched, read off the
  * structured `toolUseResult` the CLI stores beside it.
  *
@@ -478,13 +607,8 @@ function replaceLaunchToolResultContent(message: AnyRecord, replacement: string)
  */
 async function readTranscriptRows(jsonlPath: string, providerSessionId: string): Promise<AnyRecord[]> {
   const rows: AnyRecord[] = [];
-  const fileStream = fs.createReadStream(jsonlPath);
-  const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
 
-  for await (const line of rl) {
-    if (!line.trim()) {
-      continue;
-    }
+  for await (const line of readTranscriptLines(jsonlPath)) {
     try {
       const entry = JSON.parse(line) as AnyRecord;
       if (entry.sessionId === providerSessionId && !isClaudeNonTurnMessageRow(entry)) {
@@ -1935,7 +2059,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
             ? toolResult.content
             : JSON.stringify(toolResult.content, null, 2),
           isError: toolResult.isError,
-          toolUseResult: toolResult.toolUseResult,
+          toolUseResult: compactToolUseResult(msg.toolName, toolResult.toolUseResult),
         };
         msg.subagentTools = toolResult.subagentTools;
         msg.subagent = toolResult.subagent;

@@ -796,6 +796,25 @@ export function isSubagentPromptEcho(message: AnyRecord | null | undefined) {
 }
 
 /**
+ * True for the compaction summary the SDK streams right after a compaction.
+ *
+ * The transcript flags this row `isCompactSummary`, but the live stream yields
+ * it as a plain synthetic user message. Without the flag the client renders a
+ * large user bubble until the page is reloaded from history. Used by the
+ * runtime loop below and pinned by the providers module's tests.
+ * @param {Object} sdkMessage - SDK stream message
+ * @returns {boolean}
+ */
+export function isLiveCompactSummary(sdkMessage: AnyRecord | null | undefined) {
+  const content = sdkMessage?.message?.content;
+  return sdkMessage?.type === 'user'
+    && sdkMessage.isSynthetic === true
+    && !sdkMessage.parent_tool_use_id
+    && typeof content === 'string'
+    && content.startsWith('This session is being continued from a previous conversation');
+}
+
+/**
  * True for a subagent's partial stream frames.
  *
  * They must not reach the main thread: a `stream_delta` would concatenate into
@@ -908,9 +927,10 @@ function buildTokenBudget(messageUsage: AnyRecord, reportedContextWindow?: numbe
 /**
  * Extracts the session's context-window usage from an SDK stream message.
  *
- * Only assistant messages describe the context window: each one reports the
- * prompt its own request carried. The turn-ending `result` is deliberately not
- * a source here — see `extractCumulativeTokenBudget`.
+ * Assistant messages describe the context window: each one reports the
+ * prompt its own request carried. A `compact_boundary` does too, with the
+ * count the compaction left behind. The turn-ending `result` is deliberately
+ * not a source here — see `extractCumulativeTokenBudget`.
  * @param {Object} sdkMessage - SDK stream message
  * @param {number|null} [reportedContextWindow] - SDK-reported window for the session's model
  * @returns {TokenBudget|null} Token budget object or null
@@ -926,6 +946,17 @@ function extractTokenBudget(sdkMessage: unknown, reportedContextWindow?: number 
   const message = sdkMessage as AnyRecord;
   if (message.parent_tool_use_id) {
     return null;
+  }
+
+  // A compaction replaces the history with a summary. No assistant message
+  // follows it until the next turn, so without this the counter keeps the
+  // pre-compaction figure for as long as the session sits idle.
+  if (message.type === 'system' && message.subtype === 'compact_boundary' && message.isSidechain !== true) {
+    const metadata = (message.compact_metadata ?? message.compactMetadata) as AnyRecord | undefined;
+    const postCompactionTokens = readNumber(metadata?.post_tokens ?? metadata?.postTokens);
+    return postCompactionTokens > 0
+      ? buildTokenBudget({ input_tokens: postCompactionTokens }, reportedContextWindow)
+      : null;
   }
 
   // Only assistant messages carry Anthropic-shaped usage. System
@@ -1671,7 +1702,12 @@ function handleConnectionMessage(connection: LiveClaudeConnection, rawMessage: A
     return;
   }
 
-  const transformedMessage = transformMessage(turn.assistantStreamFilter(message));
+  const filteredMessage = turn.assistantStreamFilter(message);
+  const transformedMessage = transformMessage(
+    isLiveCompactSummary(filteredMessage)
+      ? { ...filteredMessage, isCompactSummary: true }
+      : filteredMessage,
+  );
   const sid = connection.providerSessionId || turn.appSessionId || null;
   const normalized = turn.context.normalizeMessage(transformedMessage, sid);
   for (const msg of normalized) {
@@ -1723,7 +1759,10 @@ function handleConnectionMessage(connection: LiveClaudeConnection, rawMessage: A
     tokenBudgetData = { ...turn.lastSentTokenBudget, total: turnContextWindow };
   }
   if (tokenBudgetData) {
-    if (message.type === 'assistant' && (tokenBudgetData.inputTokens > 0 || tokenBudgetData.outputTokens > 0)) {
+    if (
+      (message.type === 'assistant' || (message.type === 'system' && message.subtype === 'compact_boundary'))
+      && (tokenBudgetData.inputTokens > 0 || tokenBudgetData.outputTokens > 0)
+    ) {
       turn.assistantBudgetSent = true;
     }
     turn.lastSentTokenBudget = tokenBudgetData;

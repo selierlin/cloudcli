@@ -62,10 +62,11 @@ type KeyEventLike = {
 /**
  * Tells whether a keydown belongs to an IME composition instead of the app.
  *
- * Consult it in every `Escape` handler. Cancelling a pinyin candidate is done
- * with Escape, and the browser still dispatches a `keydown` for it — without the
- * check that press closes the panel the user is typing into, aborts the running
- * turn, or dismisses an open menu.
+ * Consult it in every shortcut or submit handler an IME can trigger: Escape
+ * cancels a pinyin candidate and Enter commits one, yet the browser still
+ * dispatches a `keydown` for either. Without the check that press closes the
+ * panel, submits an answer, aborts the running turn, or dismisses an open menu
+ * while the user was only picking a candidate.
  *
  * `isComposing` alone is not enough: Safari reports it as false (see
  * `IME_COMPOSITION_GRACE_MS`), and some Windows IMEs report `keyCode` 229 for
