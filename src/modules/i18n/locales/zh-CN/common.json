@@ -460,6 +460,7 @@
     "backgroundMonitor": "监视器",
     "stopTask": "停止",
     "taskRowNotLoaded": "此任务在本次对话中较早时已启动，点击加载",
+    "showInChat": "定位到原消息",
     "taskOfAgent": "由本次会话中的某个智能体启动"
   },
   "cancel": "取消"

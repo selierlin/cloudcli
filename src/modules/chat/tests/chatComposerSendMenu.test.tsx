@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { createRef } from 'react';
 import type { ComponentProps } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import '@/modules/i18n';
@@ -311,4 +311,23 @@ test('supportsSideQuestions false leaves the side-question button out of the bac
     .map((button) => button.textContent?.trim() ?? '')
     .filter((name) => name !== '');
   assert.deepEqual(names, ['Cancel', 'Queue', 'Send anyway']);
+});
+
+test('the task strip survives the foreground turn without a duplicate background tab', async () => {
+  const task = { taskId: 'job', toolUseId: 'tool', startedAt: Date.now(), taskType: 'local_bash', description: 'Build' };
+  const composer = (background: boolean) => (
+    <UiPreferencesProvider>
+      <ChatComposer {...props({
+        activity: { ...BACKGROUND, background, tasks: [task] },
+        backgroundTasksStrip: <div>Build</div>,
+      })} />
+    </UiPreferencesProvider>
+  );
+  const view = render(composer(false));
+  const tab = view.container.querySelector('[data-slot="activity-tab"]');
+  assert.ok(tab);
+  view.rerender(composer(true));
+  await waitFor(() => assert.ok(!tab.isConnected));
+  assert.ok(screen.getByText('Build'));
+  assert.ok(hasMenuTrigger());
 });

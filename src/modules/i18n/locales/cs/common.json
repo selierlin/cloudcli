@@ -469,6 +469,7 @@
     "backgroundMonitor": "Monitor",
     "stopTask": "Zastavit",
     "taskRowNotLoaded": "Spuštěno dříve v této konverzaci; kliknutím načtete",
+    "showInChat": "Zobrazit v chatu",
     "taskOfAgent": "Spuštěno jedním z agentů této relace"
   },
   "cancel": "Zrušit"

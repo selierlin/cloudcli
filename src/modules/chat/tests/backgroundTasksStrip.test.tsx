@@ -3,7 +3,7 @@ import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import '@/modules/i18n';
-import { BackgroundTasksStrip } from '@/modules/chat/transcript/BackgroundTasksStrip';
+import { BackgroundTasksStrip } from '@/modules/chat/composer/BackgroundTasksStrip';
 import { visibleCountToReveal } from '@/modules/chat/hooks/useChatSessionState';
 import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessagePagination';
 import type { ChatMessage } from '@/shared/types';
@@ -17,6 +17,38 @@ const toolRow = (overrides: Partial<ChatMessage>): ChatMessage => ({
 });
 
 describe('the background tasks strip', () => {
+  it('previews recent progress, resets after a single task and disappears when all finish', () => {
+    const strip = (count: number, summary = '') => (
+      <BackgroundTasksStrip
+        sessionId="s"
+        sendMessage={vi.fn()}
+        onReveal={vi.fn()}
+        onLoadAll={vi.fn()}
+        messages={Array.from({ length: count }, (_, index) => toolRow({
+          toolId: String(index),
+          toolName: 'Workflow',
+          taskStatus: { status: 'running', workflowName: `job-${index}`, summary: index === 0 ? summary : '' },
+        }))}
+      />
+    );
+    const view = render(strip(4));
+    const toggle = screen.getByRole('button', { expanded: false });
+    expect(toggle.textContent).toContain('job-3');
+    view.rerender(strip(4, 'Running checks'));
+    expect(toggle.textContent).toContain('job-0');
+    fireEvent.click(toggle);
+    expect(screen.getAllByRole('button')).toHaveLength(5);
+    fireEvent.click(toggle);
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    fireEvent.click(toggle);
+    view.rerender(strip(1));
+    expect(screen.getByRole('button').textContent).toContain('job-0');
+    view.rerender(strip(2));
+    expect(screen.getByRole('button', { expanded: false })).toBeTruthy();
+    view.rerender(strip(0));
+    expect(view.container.innerHTML).toBe('');
+  });
+
   it('lists a running workflow and a running agent with what each has got to', () => {
     render(
       <BackgroundTasksStrip
@@ -47,7 +79,10 @@ describe('the background tasks strip', () => {
       />,
     );
 
-    const chips = screen.getAllByRole('button');
+    const toggle = screen.getByRole('button', { expanded: false });
+    expect(toggle.textContent).toBe('Background tasks · 2Survey the repo');
+    fireEvent.click(toggle);
+    const chips = screen.getAllByRole('button').slice(1);
     expect(chips.map((chip) => chip.textContent)).toEqual([
       'Workflowfrontend-architecture-audit· Verify 3/6',
       'AgentSurvey the repo· 12 tools',
@@ -187,7 +222,7 @@ describe('the background tasks strip', () => {
     expect(screen.getByRole('button').textContent).toBe('Workflowfrontend-architecture-audit· 1/2');
   });
 
-  it('asks the pane to reveal the task\'s row when its chip is clicked', () => {
+  it('opens the workflow before optionally revealing its original row', () => {
     // The row may be outside the visible window or in an unmounted lazy row,
     // so the strip cannot reach it with an element lookup of its own; the
     // pane's session state widens the window and scrolls the row's wrapper.
@@ -201,7 +236,58 @@ describe('the background tasks strip', () => {
     render(<BackgroundTasksStrip sessionId="session-1" sendMessage={() => {}} onReveal={onReveal} onLoadAll={() => {}} messages={[row]} />);
 
     fireEvent.click(screen.getByRole('button'));
+    expect(onReveal).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog').textContent).toContain('frontend-architecture-audit');
+    expect(screen.getByRole('button', { expanded: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show in chat' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(onReveal).toHaveBeenCalledWith(row);
+  });
+
+  it('shows the command immediately and follows its result after the task leaves the strip', () => {
+    const strip = (done: boolean) => (
+      <BackgroundTasksStrip
+        sessionId="s"
+        sendMessage={vi.fn()}
+        onReveal={vi.fn()}
+        onLoadAll={vi.fn()}
+        messages={[toolRow({
+          toolId: 'c',
+          toolName: 'Bash',
+          toolInput: { command: 'npm test', run_in_background: true },
+          taskStatus: { status: done ? 'completed' : 'running', description: 'Check build' },
+          toolResult: done ? { content: 'Tests passed' } : null,
+        })]}
+      />
+    );
+    const view = render(strip(false));
+    fireEvent.click(screen.getByRole('button'));
+    expect(screen.getByRole('dialog').textContent).toContain('npm test');
+    view.rerender(strip(true));
+    expect(screen.getByRole('dialog').textContent).toContain('Tests passed');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(view.container.innerHTML).toBe('');
+  });
+
+  it('opens a subagent timeline directly from a group', () => {
+    render(
+      <BackgroundTasksStrip
+        sessionId="s"
+        sendMessage={vi.fn()}
+        onReveal={vi.fn()}
+        onLoadAll={vi.fn()}
+        messages={['alpha', 'beta'].map(name => toolRow({
+          toolId: name,
+          toolName: 'Agent',
+          isSubagentContainer: true,
+          toolInput: { prompt: 'Inspect ' + name },
+          taskStatus: { status: 'running', description: name },
+        }))}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
+    fireEvent.click(screen.getByRole('button', { name: /alpha/ }));
+    expect(screen.getByRole('dialog').textContent).toContain('Inspect alpha');
   });
 
   it('clips a long progress summary inside the chip and keeps the whole text in the title', () => {
@@ -260,7 +346,8 @@ describe('the background tasks strip', () => {
       />,
     );
 
-    expect(screen.getAllByRole('button').map((chip) => chip.textContent)).toEqual([
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
+    expect(screen.getAllByRole('button').slice(1).map((chip) => chip.textContent)).toEqual([
       'Workflowaudit',
       'AgentSurvey the repo',
     ]);
@@ -331,6 +418,7 @@ describe('the background tasks strip', () => {
       />,
     );
 
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
     const stops = screen.getAllByRole('button', { name: 'Stop' });
     expect(stops).toHaveLength(3);
     stops.forEach((stop) => fireEvent.click(stop));
@@ -373,6 +461,29 @@ describe('the background tasks strip, for a task whose launch row is not loaded'
     expect(onLoadAll).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
     expect(sendMessage).toHaveBeenCalledWith({ type: 'chat.stop-task', sessionId: 'session-1', taskId: 'wxkj4kcvd' });
+  });
+
+  it('fills the open dialog when the earlier launch arrives without a second click', () => {
+    const onLoadAll = vi.fn();
+    const strip = (messages: ChatMessage[]) => (
+      <BackgroundTasksStrip
+        sessionId="s"
+        sendMessage={vi.fn()}
+        onReveal={vi.fn()}
+        onLoadAll={onLoadAll}
+        messages={messages}
+        tasks={[{ taskId: 't', toolUseId: 'b', taskType: 'local_bash', description: 'Build', startedAt: 1 }]}
+      />
+    );
+    const view = render(strip([]));
+    fireEvent.click(screen.getByRole('button', { name: /Build/ }));
+    expect(onLoadAll).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('dialog').textContent).toContain('Build');
+    view.rerender(strip([toolRow({ toolId: 'b', toolName: 'Bash', toolInput: { command: 'npm run build' } })]));
+    expect(screen.getByRole('dialog').textContent).toContain('npm run build');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: /Build/ }));
+    expect(onLoadAll).toHaveBeenCalledTimes(1);
   });
 
   it('defers to the loaded row once the transcript has it, settled or not', () => {
@@ -441,11 +552,11 @@ describe('the background tasks strip, for tasks only the activity map has a word
       />,
     );
 
-    // The chip is a plain label with the Stop beside it: nothing to click into.
-    expect(screen.getAllByRole('button').map((chip) => chip.getAttribute('aria-label'))).toEqual(['Stop']);
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
     const chip = screen.getByTitle(/Launched by one of this session's agents/);
     expect(chip.textContent).toBe('CommandSleep for 60 seconds');
     fireEvent.click(chip);
+    expect(screen.getByRole('dialog').textContent).toContain('Sleep for 60 seconds');
     expect(onLoadAll).not.toHaveBeenCalled();
   });
 

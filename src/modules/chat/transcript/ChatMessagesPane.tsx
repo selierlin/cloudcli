@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { Fragment, Suspense, lazy, memo, useCallback, useLayoutEffect, useMemo, useReducer, useRef, useSyncExternalStore } from 'react';
 import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from 'react';
 
-import type { BackgroundTaskSummary,
+import type {
   ChatMessage,
   Project,
   ProjectSession,
@@ -50,7 +50,6 @@ import ExecutionProcessSummary from '@/modules/chat/transcript/ExecutionProcessS
 import UserMessageStickyHeader from '@/modules/chat/transcript/UserMessageStickyHeader';
 import { deriveUserMessageAnchors } from '@/modules/chat/utils/userMessageAnchors';
 import type { TranscriptJumpClaim } from '@/modules/chat/utils/transcriptJump';
-import { BackgroundTasksStrip } from '@/modules/chat/transcript/BackgroundTasksStrip';
 import QuoteSelectionMenu from '@/modules/chat/transcript/QuoteSelectionMenu';
 
 /**
@@ -189,12 +188,10 @@ type ChatMessagesPaneProps = {
   onReasoningAutoCollapseStart?: () => void;
   /** Row to disclose (search hit or in-session reveal) before it can be scrolled to. */
   revealRequest?: TranscriptRevealRequest | null;
-  /** True while ChatComposer's floating activity/stop tab is rendered above the input. */
+  /** True while ChatComposer's activity/stop tab is rendered above the input. */
   hasActivityIndicator?: boolean;
   chatMessages: ChatMessage[];
   selectedSession: ProjectSession | null;
-  /** The app session id of the open transcript, for the background-tasks strip when no ProjectSession is loaded yet. */
-  currentSessionId?: string | null;
   provider: LLMProvider;
   setProvider: (provider: LLMProvider) => void;
   textareaRef: RefObject<HTMLTextAreaElement>;
@@ -216,13 +213,8 @@ type ChatMessagesPaneProps = {
   prependedRowCount?: number;
   visibleMessages: ChatMessage[];
   loadEarlierMessages: () => void;
-  revealMessage: (message: ChatMessage) => void;
   /** Claims the transcript viewport for a scripted landing; the sticky band uses it. */
   claimTranscriptJump: () => TranscriptJumpClaim;
-  /** The session's running background tasks from the activity map, for the strip to list ones whose rows are not loaded. */
-  backgroundTasks?: BackgroundTaskSummary[];
-  /** The chat websocket's send, which the background-tasks strip stops a task over. */
-  sendMessage: (message: unknown) => void;
   loadAllMessages: () => void;
   allMessagesLoaded: boolean;
   isLoadingAllMessages: boolean;
@@ -293,7 +285,6 @@ function ChatMessagesPane({
   hasActivityIndicator = false,
   chatMessages,
   selectedSession,
-  currentSessionId,
   provider,
   setProvider,
   textareaRef,
@@ -313,10 +304,7 @@ function ChatMessagesPane({
   prependedRowCount = 0,
   visibleMessages,
   loadEarlierMessages,
-  revealMessage,
   claimTranscriptJump,
-  backgroundTasks,
-  sendMessage,
   loadAllMessages,
   allMessagesLoaded,
   isLoadingAllMessages,
@@ -615,35 +603,8 @@ function ChatMessagesPane({
       ref={autoHideScrollbarRef}
       onWheel={onWheel}
       onTouchMove={onTouchMove}
-      className={`chat-messages-pane relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pt-3 sm:pt-4 ${
-        hasActivityIndicator ? 'pb-12 sm:pb-14' : 'pb-3 sm:pb-4'
-      }`}
+      className="chat-messages-pane relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden py-3 sm:py-4"
     >
-      {chatMessages.length > 0 && (
-        /* Stuck at 40px: the fork's full-width UserMessageStickyHeader pins
-           flush at the top (roughly its first 22px) at z-20; upstream placed
-           this strip at top-3, which slides it under that opaque bar. Below
-           the header band both stay fully visible. The data attribute marks
-           this slot as a sticky band so ExecutionProcessSummary can stack the
-           pinned process title below it when both show; it keeps zero height
-           while no task runs, which self-guards it. */
-        <div
-          data-background-tasks-band
-          className="pointer-events-none sticky right-4 top-10 z-10 mb-2 flex items-start justify-between gap-2 sm:px-4"
-        >
-          {/* Running background work stays in view while the transcript scrolls under it. */}
-          <div className="pointer-events-auto min-w-0 pl-3 sm:pl-0">
-            <BackgroundTasksStrip
-              messages={chatMessages}
-              tasks={backgroundTasks}
-              sessionId={selectedSession?.id || currentSessionId || null}
-              sendMessage={sendMessage}
-              onReveal={revealMessage}
-              onLoadAll={loadAllMessages}
-            />
-          </div>
-        </div>
-      )}
       {/* Both the transcript and the composer shell inset 12px on phones, so the
           message column stays flush with the input box below it while leaving
           more room for the text than the 16px gutter. */}

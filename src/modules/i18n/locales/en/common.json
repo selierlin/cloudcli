@@ -459,6 +459,7 @@
     "backgroundMonitor": "Monitor",
     "stopTask": "Stop",
     "taskRowNotLoaded": "Launched earlier in this conversation; click to load it",
+    "showInChat": "Show in chat",
     "taskOfAgent": "Launched by one of this session's agents"
   },
   "cancel": "Cancel"

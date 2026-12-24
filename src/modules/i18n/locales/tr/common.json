@@ -400,6 +400,7 @@
     "backgroundCommand": "Komut",
     "stopTask": "Durdur",
     "taskRowNotLoaded": "Bu konuşmada daha önce başlatıldı; yüklemek için tıklayın",
+    "showInChat": "Sohbette göster",
     "taskOfAgent": "Bu oturumun ajanlarından biri tarafından başlatıldı"
   },
   "cancel": "İptal"

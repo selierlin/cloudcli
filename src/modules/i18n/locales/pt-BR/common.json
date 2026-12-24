@@ -398,6 +398,7 @@
     "backgroundMonitor": "Monitor",
     "stopTask": "Parar",
     "taskRowNotLoaded": "Iniciado anteriormente nesta conversa; clique para carregar",
+    "showInChat": "Mostrar no chat",
     "taskOfAgent": "Iniciado por um dos agentes desta sessão"
   },
   "cancel": "Cancelar"

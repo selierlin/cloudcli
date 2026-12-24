@@ -61,6 +61,7 @@ type ChatComposerProps = {
     decision: { allow?: boolean; message?: string; rememberEntry?: string | null; updatedInput?: unknown },
   ) => void;
   handleGrantToolPermission: (suggestion: { entry: string; toolName: string }) => { success: boolean };
+  backgroundTasksStrip?: ReactNode;
   activity: SessionActivity | null;
   isLoading: boolean;
   onAbortSession: () => void;
@@ -170,6 +171,7 @@ export default function ChatComposer({
   handlePermissionDecision,
   handleGrantToolPermission,
   activity,
+  backgroundTasksStrip,
   isLoading,
   onAbortSession,
   canAbortSession = true,
@@ -335,7 +337,9 @@ export default function ChatComposer({
 
   // Hide the thinking/status bar while any permission request is pending
   const hasPendingPermissions = pendingPermissionRequests.length > 0;
-  const hasActivityIndicator = Boolean(activity && !hasPendingPermissions);
+  // Keep the generic activity fallback for sessions without task details.
+  const indicatorActivity = activity?.background && activity.tasks?.length ? null : activity;
+  const hasActivityIndicator = Boolean(indicatorActivity && !hasPendingPermissions);
 
   // The token reading is a desk-side detail and the iOS app's footer has no
   // room for it, so the native shell hides the entry point entirely.
@@ -412,16 +416,10 @@ export default function ChatComposer({
       />
 
       <div className="relative mx-auto max-w-[60.5rem]">
-        {/* The tab is drawn above everything stacked here (queued message
-            first), not above the input alone: sitting on the input's top edge
-            it landed on top of the queued card and hid its text. Kept on the
-            input's own column rather than the shell, which is wider by its
-            left padding plus the reserved scrollbar width, so a calc() width
-            centred on it drifts off the input once the transcript shows a
-            scrollbar (`w-[calc(100%-2rem)]` only cancels the paddings). */}
+        {backgroundTasksStrip}
         {!hasPendingPermissions && (
-          <div className="pointer-events-none absolute bottom-full left-0 right-0 z-10 translate-y-[var(--activity-tab-overlap)] bg-transparent">
-            <ActivityIndicator activity={activity} onAbort={onAbortSession} isInputFocused={isInputFocused} />
+          <div className="pointer-events-none relative z-10 translate-y-[var(--activity-tab-overlap)]">
+            <ActivityIndicator activity={indicatorActivity} onAbort={onAbortSession} isInputFocused={isInputFocused} />
           </div>
         )}
 

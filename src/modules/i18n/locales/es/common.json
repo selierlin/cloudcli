@@ -453,6 +453,7 @@
     "backgroundMonitor": "Monitor",
     "stopTask": "Detener",
     "taskRowNotLoaded": "Se lanzó antes en esta conversación; haz clic para cargarla",
+    "showInChat": "Mostrar en el chat",
     "taskOfAgent": "Lanzada por uno de los agentes de esta sesión"
   },
   "cancel": "Cancelar"

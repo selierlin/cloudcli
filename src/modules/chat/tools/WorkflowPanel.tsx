@@ -30,6 +30,7 @@ import {
 import { parseWorkflowMeta } from '@/modules/chat/utils/workflowScriptMeta';
 
 type WorkflowPanelProps = {
+  defaultOpen?: boolean;
   /** Raw tool input of the `Workflow` call: the script (or its path) and a one-line description. */
   toolInput: unknown;
   toolResult?: ToolResult | null;
@@ -369,7 +370,7 @@ const WorkflowAgentRowView = memo(({ agent, timelineAddress, onFileOpen, createD
 WorkflowAgentRowView.displayName = 'WorkflowAgentRowView';
 
 /**
- * Rendered by chat's MessageComponent for a `Workflow` tool call: the run's
+ * Rendered by chat's MessageComponent and BackgroundTaskDialog for a `Workflow` tool call: the run's
  * name and status in the header, and — opened on demand — its phases, the
  * agents it spawned with what each is doing, live usage, its result and the
  * script it ran.
@@ -377,11 +378,11 @@ WorkflowAgentRowView.displayName = 'WorkflowAgentRowView';
  * Shaped like SubagentPanel: the launch is a summary of work, and the
  * detail is only wanted on demand, so the body stays unmounted until opened.
  */
-export const WorkflowPanel = memo(({ toolInput, toolResult, workflow, taskStatus, onFileOpen, createDiff, selectedProject }: WorkflowPanelProps) => {
+export const WorkflowPanel = memo(({ defaultOpen = false, toolInput, toolResult, workflow, taskStatus, onFileOpen, createDiff, selectedProject }: WorkflowPanelProps) => {
   const { t } = useTranslation();
   const isExporting = useIsExportingTranscript();
   // Collapsed by default, like an agent card; the header carries the status.
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState(defaultOpen);
   const showBody = isOpen || isExporting;
 
   const parsedInput = useMemo(() => parseToolInput(toolInput), [toolInput]);

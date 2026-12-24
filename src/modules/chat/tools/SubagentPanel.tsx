@@ -10,6 +10,7 @@ import { ToolRenderer } from '@/modules/chat/tools/ToolRenderer';
 import { resolveBackgroundTaskStatus } from '@/modules/chat/utils/backgroundTasks';
 
 type SubagentPanelProps = {
+  defaultOpen?: boolean;
   /** Raw tool input of the call that spawned the agent, used for the prompt. */
   toolInput: unknown;
   toolResult?: ToolResult | null;
@@ -112,7 +113,7 @@ const SubagentNote = memo(({ activity }: { activity: SubagentActivity }) => {
 SubagentNote.displayName = 'SubagentNote';
 
 /**
- * Rendered by chat's MessageComponent for any tool call that spawned a
+ * Rendered by chat's MessageComponent and BackgroundTaskDialog for any tool call that spawned a
  * subagent — Claude's `Agent`/`Task` and Codex's `spawn_agent` both normalize
  * to the same shape, so both render through this one panel.
  *
@@ -121,6 +122,7 @@ SubagentNote.displayName = 'SubagentNote';
  * hundred tools would mean a hundred tool renderers on a collapsed row.
  */
 export const SubagentPanel = memo(({
+  defaultOpen = false,
   toolInput,
   toolResult,
   subagent,
@@ -134,7 +136,7 @@ export const SubagentPanel = memo(({
   // Collapsed by default: an agent is a summary of work, and its detail is
   // only wanted on demand.
   const isExporting = useIsExportingTranscript();
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState(defaultOpen);
   const showTimeline = isOpen || isExporting;
   // Raised by the "show more" step so a long run can be inspected in full
   // without paying for it up front.
@@ -233,7 +235,7 @@ export const SubagentPanel = memo(({
       {prompt && (
         <div className="rounded border border-border/40 bg-muted/40 p-2 text-xs text-muted-foreground">
           <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground/60">Task</div>
-          <div className="line-clamp-6 whitespace-pre-wrap break-words">{prompt}</div>
+          <div className={cn('whitespace-pre-wrap break-words', !defaultOpen && 'line-clamp-6')}>{prompt}</div>
         </div>
       )}
 

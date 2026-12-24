@@ -437,6 +437,7 @@
     "backgroundMonitor": "モニター",
     "stopTask": "停止",
     "taskRowNotLoaded": "この会話の前半で起動されました。クリックして読み込みます",
+    "showInChat": "チャットで表示",
     "taskOfAgent": "このセッションのエージェントによって起動されました"
   },
   "cancel": "キャンセル"

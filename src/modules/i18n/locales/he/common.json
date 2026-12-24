@@ -454,6 +454,7 @@
     "backgroundMonitor": "מוניטור",
     "stopTask": "עצירה",
     "taskRowNotLoaded": "הופעלה מוקדם יותר בשיחה הזו; לחיצה לטעינה",
+    "showInChat": "הצגה בצ׳אט",
     "taskOfAgent": "הופעלה על ידי אחד הסוכנים של הסשן הזה"
   },
   "cancel": "ביטול"

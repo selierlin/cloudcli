@@ -78,10 +78,7 @@ export default function ExecutionProcessSummary({
   // identity as a live run grows. This state turns sticky positioning off once
   // the inert end marker reaches the panel top, limiting it to the process.
   const [isSticky, setIsSticky] = useState(!collapsed);
-  // Inline `top` while the stuck title must sit below a higher sticky band
-  // (the user-message section header, the background-tasks strip) instead of
-  // hiding underneath it. Null leaves the shared pin class in charge, which is
-  // exactly the pre-band pin, so the no-band case keeps its current behavior.
+  // Offset the pinned title only while the user-message header covers it.
   const [bandOffsetTop, setBandOffsetTop] = useState<number | null>(null);
 
   useLayoutEffect(() => {
@@ -101,39 +98,16 @@ export default function ExecutionProcessSummary({
       return;
     }
 
-    // Sticky bands pinned above the transcript that a stuck title must stack
-    // below instead of hiding underneath. The user-message header only counts
-    // while actually visible (`data-pinned` drops while it bridges out for an
-    // arriving message); the tasks strip keeps zero height while nothing runs,
-    // which self-guards it.
-    const readBandRects = () => {
-      const rects: { top: number; bottom: number }[] = [];
-      for (const selector of ['[data-user-sticky-header][data-pinned]', '[data-background-tasks-band]']) {
-        const band = scrollContainer.querySelector<HTMLElement>(selector);
-        if (!band) continue;
-        const bandRect = band.getBoundingClientRect();
-        if (bandRect.height > 0) rects.push({ top: bandRect.top, bottom: bandRect.bottom });
-      }
-      // Ascending order: a band only pushes the title below itself, so a lower
-      // band must be judged against the already-pushed position.
-      return rects.sort((a, b) => a.top - b.top);
-    };
-
     const updateSticky = () => {
       const panelRect = scrollContainer.getBoundingClientRect();
       const buttonRect = button.getBoundingClientRect();
       const endRect = endMarker.getBoundingClientRect();
 
-      // Where the title's top pins: the panel top, pushed below every band that
-      // overlaps the title's candidate zone. A band the panel-top title cannot
-      // reach (the tasks strip without the section header) leaves the pin
-      // exactly where it sits today.
-      let pinTop = panelRect.top;
-      for (const band of readBandRects()) {
-        if (band.top < pinTop + buttonRect.height && band.bottom > pinTop) {
-          pinTop = band.bottom;
-        }
-      }
+      // The header keeps its slot during transitions but only covers the title while pinned.
+      const header = scrollContainer.querySelector<HTMLElement>('[data-user-sticky-header][data-pinned]')?.getBoundingClientRect();
+      const pinTop = header && header.height > 0 && header.top < panelRect.top + buttonRect.height
+        ? Math.max(panelRect.top, header.bottom)
+        : panelRect.top;
 
       const buttonAtOrAbovePanel = buttonRect.top <= panelRect.top;
       const tailClearsPin = endRect.top > pinTop + buttonRect.height;
@@ -167,12 +141,6 @@ export default function ExecutionProcessSummary({
       : new ResizeObserver(updateSticky);
     resizeObserver?.observe(button);
     resizeObserver?.observe(endMarker);
-    // A band can appear or leave without any scroll: a background task starts
-    // or finishes and the strip slot grows from zero, so watch its size too.
-    const tasksBand = scrollContainer.querySelector<HTMLElement>('[data-background-tasks-band]');
-    if (tasksBand) {
-      resizeObserver?.observe(tasksBand);
-    }
     // The section header's visibility flips from React state while its slot
     // and size deliberately stay put, so only its `data-pinned` attribute
     // changes — watch that and re-run the pin computation without a scroll.

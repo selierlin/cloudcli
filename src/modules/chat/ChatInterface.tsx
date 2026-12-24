@@ -53,6 +53,7 @@ import {
   useSessionProtectionActions,
 } from '@/shared/context/SessionProtectionContext';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
+import { BackgroundTasksStrip } from '@/modules/chat/composer/BackgroundTasksStrip';
 import ChatComposer from '@/modules/chat/composer/ChatComposer';
 import CommandResultModal from '@/modules/chat/modals/CommandResultModal';
 import TranscriptSelectionBar from '@/modules/chat/TranscriptSelectionBar';
@@ -1023,12 +1024,8 @@ function ChatInterface({
     }
   }, [provider, selectProviderEffort]);
 
-  // Mirrors ChatComposer's own visibility check so the message pane can
-  // reserve enough bottom space to keep the floating status tab from
-  // overlapping the last message. The scroll-to-bottom button reads the same
-  // flag for its glyph, so the two indicators can never disagree about whether
-  // the turn is running.
-  const hasActivityIndicator = Boolean(sessionActivity && pendingPermissionRequests.length === 0);
+  // Only the foreground turn drives the transcript's thinking glyph.
+  const hasActivityIndicator = Boolean(sessionActivity && !sessionActivity.background && pendingPermissionRequests.length === 0);
 
   // Partial-export selection. `sessionKey` scopes the picked row keys to the
   // transcript they came from, so switching sessions cannot match an unrelated
@@ -1235,7 +1232,6 @@ function ChatInterface({
               hasActivityIndicator={hasActivityIndicator}
               chatMessages={chatMessages}
               selectedSession={selectedSession}
-              currentSessionId={currentSessionId}
               provider={provider}
               setProvider={setProvider}
               textareaRef={textareaRef}
@@ -1255,10 +1251,7 @@ function ChatInterface({
               prependedRowCount={prependedRowCount}
               visibleMessages={visibleMessages}
               loadEarlierMessages={loadEarlierMessages}
-              revealMessage={revealMessage}
               claimTranscriptJump={claimTranscriptJump}
-              backgroundTasks={sessionActivity?.tasks}
-              sendMessage={sendMessage}
               loadAllMessages={loadAllMessages}
               allMessagesLoaded={allMessagesLoaded}
               isLoadingAllMessages={isLoadingAllMessages}
@@ -1315,6 +1308,20 @@ function ChatInterface({
           pendingPermissionRequests={pendingPermissionRequests}
           handlePermissionDecision={handlePermissionDecision}
           handleGrantToolPermission={handleGrantToolPermission}
+          backgroundTasksStrip={
+            <BackgroundTasksStrip
+              key={selectedSession?.id || currentSessionId}
+              messages={chatMessages}
+              tasks={sessionActivity?.tasks}
+              selectedProject={selectedProject}
+              onFileOpen={onFileOpen}
+              loadingHistory={isLoadingAllMessages}
+              sessionId={selectedSession?.id || currentSessionId || null}
+              sendMessage={sendMessage}
+              onReveal={revealMessage}
+              onLoadAll={loadAllMessages}
+            />
+          }
           activity={sessionActivity}
           isLoading={isProcessing}
           onAbortSession={handleAbortSession}
