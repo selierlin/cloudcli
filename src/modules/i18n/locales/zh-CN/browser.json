@@ -76,9 +76,16 @@
     "enter": "Enter",
     "tab": "Tab",
     "backspace": "Backspace",
-    "hint": "点击截图可在页面中点击；也可聚焦后用方向键移动指针（按住 Shift 移动更快），再按 Enter 或空格。"
+    "hint": "点击截图可在页面中点击，在截图上滚动可滚动页面；也可聚焦后用方向键移动指针（按住 Shift 移动更快），再按 Enter 或空格。"
+  },
+  "toolbar": {
+    "back": "后退",
+    "forward": "前进",
+    "reload": "刷新页面",
+    "urlPlaceholder": "页面地址，按 Enter 打开"
   },
   "surface": {
-    "ariaLabel": "浏览器截图。用方向键移动指针，按 Enter 或空格点击。"
+    "ariaLabel": "浏览器截图。用方向键移动指针，按 Enter 或空格点击。",
+    "executing": "执行中…"
   }
 }

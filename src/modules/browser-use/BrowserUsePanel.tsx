@@ -2,14 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  ArrowLeft,
+  ArrowRight,
   Bot,
   Clock3,
   Download,
   Expand,
-  ExternalLink,
   Loader2,
   MonitorPlay,
   RefreshCw,
+  RotateCw,
   Settings,
   Square,
   Trash2,
@@ -36,7 +38,7 @@ type BrowserUseSession = {
   status: 'ready' | 'stopped' | 'unavailable';
   url: string | null;
   title: string | null;
-  screenshotDataUrl: string | null;
+  screenshotVersion: number;
   createdAt: string;
   updatedAt: string;
   lastAction: string | null;
@@ -67,7 +69,31 @@ const BROWSER_USE_PANEL_ERROR_KEYS: Record<string, string> = {
   BROWSER_USE_SESSION_STOP_FAILED: 'error.action',
   BROWSER_USE_SESSION_DELETE_FAILED: 'error.action',
   BROWSER_USE_SESSION_INPUT_FAILED: 'error.action',
+  BROWSER_USE_SESSION_SCREENSHOT_FAILED: 'error.load',
   BROWSER_USE_RUNTIME_INSTALL_FAILED: 'error.installFailed',
+};
+
+type BrowserInput =
+  | { type: 'click'; x: number; y: number }
+  | { type: 'text'; text: string }
+  | { type: 'key'; key: string }
+  | { type: 'wheel'; deltaX: number; deltaY: number; x?: number; y?: number }
+  | { type: 'navigate'; url: string }
+  | { type: 'back' }
+  | { type: 'forward' }
+  | { type: 'reload' };
+
+type LoadedScreenshot = {
+  sessionId: string;
+  url: string;
+  version: number;
+};
+
+type PendingPoint = {
+  sessionId: string;
+  x: number;
+  y: number;
+  baseVersion: number;
 };
 
 function localizeApiError(err: unknown, fallbackKey: string, t: TranslateFn): string {
@@ -139,13 +165,44 @@ function getStatusDot(status: BrowserUseSession['status']): string {
   return 'bg-border';
 }
 
-/** Minimum interval between automatic session refreshes when the panel becomes visible again. */
-const REFRESH_THROTTLE_MS = 3000;
+/** How often a visible panel checks for background agent changes. */
+const SESSION_POLL_INTERVAL_MS = 2000;
+
+/** Maximum wheel delta accumulated into one request; matches the server-side clamp. */
+const MAX_WHEEL_DELTA = 2000;
+
+/** Cheap identity of the list's visible state; equal fingerprints skip a render. */
+function sessionFingerprint(sessions: BrowserUseSession[]): string {
+  return sessions
+    .map((session) => [
+      session.id,
+      session.status,
+      session.updatedAt,
+      session.screenshotVersion,
+      session.lastAction ?? '',
+    ].join(':'))
+    .join('|');
+}
 
 /** Used by the project-workspace module to render the Browser tab's session list and live preview. */
 export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUsePanelProps) {
   const { t } = useTranslation('browser');
-  const lastRefreshAtRef = useRef(0);
+
+  // Blob URL for the currently loaded screenshot frame; revoked when replaced or unmounted.
+  const screenshotObjectUrlRef = useRef<string | null>(null);
+  // Incremented after each local input result so an earlier poll cannot overwrite it.
+  const localInputSequenceRef = useRef(0);
+  // Fingerprint of the session list last rendered; unchanged polls skip state updates.
+  const sessionsFingerprintRef = useRef('');
+  // Wheel deltas accumulated while a previous wheel request is still in flight.
+  const wheelAccumulatorRef = useRef<{ sessionId: string; deltaX: number; deltaY: number; x: number; y: number } | null>(null);
+  const wheelInFlightRef = useRef(false);
+  const wheelRetryTimerRef = useRef<number | null>(null);
+  // Latest selected session for the long-lived wheel listener and async flush path.
+  const selectedSessionRef = useRef<BrowserUseSession | null>(null);
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
+  const urlFocusedRef = useRef(false);
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
 
   const [status, setStatus] = useState<BrowserUseStatus | null>(null);
   const [sessions, setSessions] = useState<BrowserUseSession[]>([]);
@@ -157,11 +214,25 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
   const [isInstalling, setIsInstalling] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // URL bar text, decoupled from the session URL while the user is editing it.
+  const [urlDraft, setUrlDraft] = useState('');
+  // Latest frame fetched for the selected session; version gates the pending click marker.
+  const [screenshot, setScreenshot] = useState<LoadedScreenshot | null>(null);
+  // Local click marker that stays until the next frame arrives or the click request fails.
+  const [pendingPoint, setPendingPoint] = useState<PendingPoint | null>(null);
 
   const selectedSession = useMemo(
     () => sessions.find((session) => session.id === selectedSessionId) || sessions[0] || null,
     [selectedSessionId, sessions],
   );
+
+  useEffect(() => {
+    selectedSessionRef.current = selectedSession;
+  }, [selectedSession]);
+
+  const visibleScreenshot = screenshot && selectedSession && screenshot.sessionId === selectedSession.id
+    ? screenshot
+    : null;
 
   const activeSessions = sessions.filter((session) => session.status === 'ready');
   const needsBrowserBinaries = Boolean(status && (!status.playwrightInstalled || !status.chromiumInstalled));
@@ -178,6 +249,16 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
     }
     : null;
 
+  const applySessions = useCallback((nextSessions: BrowserUseSession[]) => {
+    setSessions(nextSessions);
+    setSelectedSessionId((current) => (
+      current && nextSessions.some((session) => session.id === current)
+        ? current
+        : nextSessions[0]?.id || null
+    ));
+    sessionsFingerprintRef.current = sessionFingerprint(nextSessions);
+  }, []);
+
   const refresh = useCallback(async () => {
     if (sessionOperationLockRef.current) return;
     sessionOperationLockRef.current = true;
@@ -189,14 +270,8 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
       ]);
       const statusData = await readApiJson<{ data: BrowserUseStatus }>(statusResponse);
       const sessionsData = await readApiJson<{ data: { sessions: BrowserUseSession[] } }>(sessionsResponse);
-      const nextSessions = sessionsData.data.sessions;
       setStatus(statusData.data);
-      setSessions(nextSessions);
-      setSelectedSessionId((current) => (
-        current && nextSessions.some((session) => session.id === current)
-          ? current
-          : nextSessions[0]?.id || null
-      ));
+      applySessions(sessionsData.data.sessions);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : t('error.load'));
@@ -204,14 +279,110 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
       sessionOperationLockRef.current = false;
       setIsRefreshing(false);
     }
-  }, [t]);
+  }, [applySessions, t]);
+
+  const pollSessions = useCallback(async () => {
+    if (sessionOperationLockRef.current) return;
+    const sequence = localInputSequenceRef.current;
+    try {
+      const response = await api.browserUse.sessions();
+      const sessionsData = await readApiJson<{ data: { sessions: BrowserUseSession[] } }>(response);
+      // A local input that finished while this poll was in flight already wrote a newer
+      // session version, so this response must be dropped instead of clobbering it.
+      if (sessionOperationLockRef.current || sequence !== localInputSequenceRef.current) return;
+      const nextSessions = sessionsData.data.sessions;
+      if (sessionFingerprint(nextSessions) === sessionsFingerprintRef.current) return;
+      applySessions(nextSessions);
+    } catch {
+      // Background polling stays quiet; manual refresh surfaces load errors.
+    }
+  }, [applySessions]);
 
   useEffect(() => {
     if (!isVisible) return;
-    if (Date.now() - lastRefreshAtRef.current < REFRESH_THROTTLE_MS) return;
-    lastRefreshAtRef.current = Date.now();
     void refresh();
-  }, [isVisible, refresh]);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void pollSessions();
+    }, SESSION_POLL_INTERVAL_MS);
+    const refreshWhenForeground = () => {
+      if (document.visibilityState === 'visible') void pollSessions();
+    };
+    document.addEventListener('visibilitychange', refreshWhenForeground);
+    window.addEventListener('focus', refreshWhenForeground);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshWhenForeground);
+      window.removeEventListener('focus', refreshWhenForeground);
+    };
+  }, [isVisible, refresh, pollSessions]);
+
+  useEffect(() => {
+    const sessionId = selectedSession?.id ?? null;
+    const version = selectedSession?.screenshotVersion ?? 0;
+    if (!sessionId || version <= 0) {
+      if (screenshotObjectUrlRef.current) {
+        URL.revokeObjectURL(screenshotObjectUrlRef.current);
+        screenshotObjectUrlRef.current = null;
+      }
+      setScreenshot(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await api.browserUse.screenshot(sessionId);
+        if (!response.ok) {
+          await readApiJson(response);
+        }
+        const blob = await response.blob();
+        if (cancelled) return;
+        const objectUrl = URL.createObjectURL(blob);
+        if (screenshotObjectUrlRef.current) {
+          URL.revokeObjectURL(screenshotObjectUrlRef.current);
+        }
+        screenshotObjectUrlRef.current = objectUrl;
+        setScreenshot({ sessionId, url: objectUrl, version });
+      } catch (err) {
+        if (cancelled) return;
+        setPendingPoint((current) => (current?.sessionId === sessionId ? null : current));
+        setError(localizeApiError(err, 'error.load', t));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSession?.id, selectedSession?.screenshotVersion, t]);
+
+  useEffect(() => () => {
+    if (screenshotObjectUrlRef.current) {
+      URL.revokeObjectURL(screenshotObjectUrlRef.current);
+      screenshotObjectUrlRef.current = null;
+    }
+    if (wheelRetryTimerRef.current !== null) {
+      window.clearTimeout(wheelRetryTimerRef.current);
+      wheelRetryTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!pendingPoint) return;
+    if (pendingPoint.sessionId !== selectedSession?.id) {
+      setPendingPoint(null);
+      return;
+    }
+    if (
+      screenshot
+      && screenshot.sessionId === pendingPoint.sessionId
+      && screenshot.version > pendingPoint.baseVersion
+    ) {
+      setPendingPoint(null);
+    }
+  }, [pendingPoint, screenshot, selectedSession?.id]);
+
+  useEffect(() => {
+    if (urlFocusedRef.current) return;
+    setUrlDraft(selectedSession?.url || '');
+  }, [selectedSession?.id, selectedSession?.url]);
 
   const runAction = useCallback(async (action: () => Promise<void>) => {
     setIsBusy(true);
@@ -243,7 +414,85 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
   const [isInputPending, setIsInputPending] = useState(false);
   const [keyboardPoint, setKeyboardPoint] = useState<{ x: number; y: number } | null>(null);
 
-  type BrowserInput = { type: 'click'; x: number; y: number } | { type: 'text'; text: string } | { type: 'key'; key: string };
+  // Wheel events are coalesced: at most one request in flight, later deltas wait in
+  // the accumulator and are flushed once the current round trip finishes.
+  const flushWheel = useCallback(async () => {
+    if (wheelInFlightRef.current) return;
+    const pending = wheelAccumulatorRef.current;
+    if (!pending) return;
+    const session = selectedSessionRef.current;
+    if (!session || session.id !== pending.sessionId || session.status !== 'ready') {
+      wheelAccumulatorRef.current = null;
+      return;
+    }
+    if (sessionOperationLockRef.current) {
+      if (wheelRetryTimerRef.current === null) {
+        wheelRetryTimerRef.current = window.setTimeout(() => {
+          wheelRetryTimerRef.current = null;
+          void flushWheel();
+        }, 120);
+      }
+      return;
+    }
+    wheelAccumulatorRef.current = null;
+    wheelInFlightRef.current = true;
+    sessionOperationLockRef.current = true;
+    try {
+      const response = await api.browserUse.sendInput(session.id, {
+        type: 'wheel',
+        deltaX: pending.deltaX,
+        deltaY: pending.deltaY,
+        x: pending.x,
+        y: pending.y,
+      });
+      const data = await readApiJson<{ data: { session: BrowserUseSession } }>(response);
+      setSessions((current) => current.map((item) => (
+        item.id === data.data.session.id ? data.data.session : item
+      )));
+      localInputSequenceRef.current += 1;
+    } catch (err) {
+      wheelAccumulatorRef.current = null;
+      setError(localizeApiError(err, 'error.action', t));
+    } finally {
+      wheelInFlightRef.current = false;
+      sessionOperationLockRef.current = false;
+      if (wheelAccumulatorRef.current) {
+        void flushWheel();
+      }
+    }
+  }, [t]);
+
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!surface || !selectedSession || selectedSession.status !== 'ready' || !selectedSession.viewport) return;
+    const viewport = selectedSession.viewport;
+    const sessionId = selectedSession.id;
+    const handleWheel = (event: WheelEvent) => {
+      // The screenshot sits inside scroll containers; preventDefault keeps the
+      // panel itself from scrolling while the wheel is forwarded to the page.
+      event.preventDefault();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.height : 1;
+      const deltaX = event.deltaX * unit;
+      const deltaY = event.deltaY * unit;
+      if (deltaX === 0 && deltaY === 0) return;
+      const rect = surface.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = ((event.clientX - rect.left) / rect.width) * viewport.width;
+      const y = ((event.clientY - rect.top) / rect.height) * viewport.height;
+      const pending = wheelAccumulatorRef.current?.sessionId === sessionId
+        ? wheelAccumulatorRef.current
+        : { sessionId, deltaX: 0, deltaY: 0, x, y };
+      const clamp = (value: number) => Math.max(-MAX_WHEEL_DELTA, Math.min(MAX_WHEEL_DELTA, value));
+      pending.deltaX = clamp(pending.deltaX + deltaX);
+      pending.deltaY = clamp(pending.deltaY + deltaY);
+      pending.x = x;
+      pending.y = y;
+      wheelAccumulatorRef.current = pending;
+      void flushWheel();
+    };
+    surface.addEventListener('wheel', handleWheel, { passive: false });
+    return () => surface.removeEventListener('wheel', handleWheel);
+  }, [flushWheel, selectedSession, screenshot]);
 
   // Runs the inputs one after the other under a single lock so that overlapping
   // requests cannot act on a different focus state or apply screenshots out of order.
@@ -258,6 +507,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
         const response = await api.browserUse.sendInput(selectedSession.id, input);
         const data = await readApiJson<{ data: { session: BrowserUseSession } }>(response);
         setSessions((current) => current.map((session) => (session.id === data.data.session.id ? data.data.session : session)));
+        localInputSequenceRef.current += 1;
       }
       return true;
     } catch (err) {
@@ -266,15 +516,28 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
     } finally {
       sessionOperationLockRef.current = false;
       setIsInputPending(false);
+      if (wheelAccumulatorRef.current) void flushWheel();
     }
-  }, [selectedSession, t]);
+  }, [flushWheel, selectedSession, t]);
 
   const sendInput = useCallback((input: BrowserInput) => sendInputs([input]), [sendInputs]);
 
   const clickAtFraction = (fractionX: number, fractionY: number) => {
-    const viewport = selectedSession?.viewport;
-    if (!viewport) return;
-    void sendInput({ type: 'click', x: fractionX * viewport.width, y: fractionY * viewport.height });
+    const session = selectedSession;
+    const viewport = session?.viewport;
+    if (!session || !viewport || session.status !== 'ready' || isInputPending || isRefreshing) return;
+    const pending: PendingPoint = {
+      sessionId: session.id,
+      x: fractionX,
+      y: fractionY,
+      baseVersion: session.screenshotVersion,
+    };
+    setPendingPoint(pending);
+    void sendInput({ type: 'click', x: fractionX * viewport.width, y: fractionY * viewport.height }).then((sent) => {
+      if (!sent) {
+        setPendingPoint((current) => (current === pending ? null : current));
+      }
+    });
   };
 
   const handleSurfaceClick = (event: MouseEvent<HTMLElement>) => {
@@ -316,6 +579,14 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
     // Enter is only sent once the text went through; on failure the draft stays for a retry.
     const sent = await sendInputs([{ type: 'text', text }, { type: 'key', key: 'Enter' }]);
     if (sent) setInputText('');
+  };
+
+  const submitUrlDraft = () => {
+    const url = urlDraft.trim();
+    if (!url || !selectedSession || selectedSession.status !== 'ready' || isInputPending || isRefreshing) return;
+    urlFocusedRef.current = false;
+    urlInputRef.current?.blur();
+    void sendInput({ type: 'navigate', url });
   };
 
   const installBrowserBinaries = () => runAction(async () => {
@@ -421,8 +692,10 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
 
   const renderBrowserScreen = (fullscreen = false) => (
     <div className={cn('flex flex-1 items-center justify-center bg-n-neutral-950', fullscreen ? 'min-h-[80vh]' : 'min-h-[420px]')}>
-      {selectedSession?.screenshotDataUrl ? (
+      {visibleScreenshot && selectedSession ? (
         <div
+          ref={surfaceRef}
+          aria-busy={isInputPending}
           className={cn(
             'relative inline-block max-h-full',
             selectedSession.status === 'ready' && 'rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-primary',
@@ -436,14 +709,28 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
           })}
         >
           <img
-            src={selectedSession.screenshotDataUrl}
+            src={visibleScreenshot.url}
             alt={t('sessions.screenshotAlt')}
             onClick={handleSurfaceClick}
             className={cn(
               fullscreen ? 'block max-h-[80vh] w-auto max-w-full object-contain' : 'block max-h-[72vh] w-auto max-w-full object-contain',
-              selectedSession.status === 'ready' && !isInputPending && 'cursor-pointer',
+              selectedSession.status === 'ready' && (isInputPending ? 'cursor-progress' : 'cursor-pointer'),
             )}
           />
+          {pendingPoint && pendingPoint.sessionId === selectedSession.id && (
+            <div
+              className="pointer-events-none absolute z-10 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-pulse rounded-full border-2 border-primary bg-primary/30 shadow-[0_0_0_6px_hsl(var(--primary)/0.18)]"
+              style={{ left: `${pendingPoint.x * 100}%`, top: `${pendingPoint.y * 100}%` }}
+            />
+          )}
+          {isInputPending && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-overlay/15">
+              <div className="flex items-center gap-1.5 rounded-full border border-border bg-background/90 px-2.5 py-1 text-[11px] text-foreground shadow-sm">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                {t('surface.executing')}
+              </div>
+            </div>
+          )}
           {keyboardPoint && (
             <div
               className="pointer-events-none absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-n-white bg-primary/70"
@@ -469,8 +756,74 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
     </div>
   );
 
+  const navigationDisabled = !selectedSession
+    || selectedSession.status !== 'ready'
+    || isInputPending
+    || isRefreshing;
+
+  const renderBrowserToolbar = () => (
+    <div className="flex items-center gap-1.5 border-b border-border/60 bg-background px-3 py-2">
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-7 w-7 p-0"
+        onClick={() => void sendInput({ type: 'back' })}
+        disabled={navigationDisabled}
+        title={t('toolbar.back')}
+        aria-label={t('toolbar.back')}
+      >
+        <ArrowLeft className="h-3.5 w-3.5" />
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-7 w-7 p-0"
+        onClick={() => void sendInput({ type: 'forward' })}
+        disabled={navigationDisabled}
+        title={t('toolbar.forward')}
+        aria-label={t('toolbar.forward')}
+      >
+        <ArrowRight className="h-3.5 w-3.5" />
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-7 w-7 p-0"
+        onClick={() => void sendInput({ type: 'reload' })}
+        disabled={navigationDisabled}
+        title={t('toolbar.reload')}
+        aria-label={t('toolbar.reload')}
+      >
+        <RotateCw className="h-3.5 w-3.5" />
+      </Button>
+      <Input
+        ref={urlInputRef}
+        value={urlDraft}
+        onChange={(event) => setUrlDraft(event.target.value)}
+        onFocus={() => {
+          urlFocusedRef.current = true;
+        }}
+        onBlur={() => {
+          urlFocusedRef.current = false;
+          setUrlDraft(selectedSession?.url || '');
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            submitUrlDraft();
+          }
+        }}
+        disabled={!selectedSession || selectedSession.status !== 'ready' || isRefreshing}
+        placeholder={t('toolbar.urlPlaceholder')}
+        aria-label={t('toolbar.urlPlaceholder')}
+        className="h-7 min-w-0 flex-1 text-xs"
+      />
+    </div>
+  );
+
   const renderBrowserSurface = (fullscreen = false) => (
     <div className="flex flex-1 flex-col">
+      {renderBrowserToolbar()}
       {renderBrowserScreen(fullscreen)}
       {selectedSession?.status === 'ready' && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border/60 bg-background px-3 py-2">
@@ -595,15 +948,11 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
                     <div className="truncate text-sm font-medium text-foreground">
                       {selectedSession?.title || getDomain(t, selectedSession?.url || null)}
                     </div>
-                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                      <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">{selectedSession?.url || t('sessions.noPageLoaded')}</span>
-                    </div>
                   </div>
                   <div className="hidden text-xs text-muted-foreground md:block">
                     {formatAction(t, selectedSession?.lastAction || null)}
                   </div>
-                  <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={() => setIsFullscreen(true)} disabled={!selectedSession?.screenshotDataUrl} title={t('sessions.fullscreen')} aria-label={t('sessions.fullscreen')}>
+                  <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={() => setIsFullscreen(true)} disabled={!visibleScreenshot} title={t('sessions.fullscreen')} aria-label={t('sessions.fullscreen')}>
                     <Expand className="h-4 w-4" />
                   </Button>
                   <Button variant="ghost" size="sm" className="h-8 w-8 p-0 lg:hidden" onClick={stopSession} disabled={isBusy || !selectedSession || selectedSession.status !== 'ready'} title={t('sessions.stopSession')} aria-label={t('sessions.stopSession')}>

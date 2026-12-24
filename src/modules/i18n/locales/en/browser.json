@@ -76,9 +76,16 @@
     "enter": "Enter",
     "tab": "Tab",
     "backspace": "Backspace",
-    "hint": "Click the screenshot to click in the page, or focus it and use the arrow keys (Shift for larger steps) then Enter or Space."
+    "hint": "Click the screenshot to click in the page, scroll over it to scroll the page, or focus it and use the arrow keys (Shift for larger steps) then Enter or Space."
+  },
+  "toolbar": {
+    "back": "Back",
+    "forward": "Forward",
+    "reload": "Reload",
+    "urlPlaceholder": "Page URL, press Enter to open"
   },
   "surface": {
-    "ariaLabel": "Browser screenshot. Use arrow keys to move the pointer, Enter or Space to click."
+    "ariaLabel": "Browser screenshot. Use arrow keys to move the pointer, Enter or Space to click.",
+    "executing": "Working…"
   }
 }

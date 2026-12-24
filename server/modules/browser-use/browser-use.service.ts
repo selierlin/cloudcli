@@ -28,6 +28,8 @@ const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
  */
 const MAX_VIEWPORT_WIDTH = 3840;
 const MAX_VIEWPORT_HEIGHT = 2160;
+/** Upper bound for one user wheel request so a single gesture cannot jump an entire page. */
+const MAX_WHEEL_DELTA = 2000;
 /** Width at which a session is treated as a phone viewport, matching the app's own mobile breakpoint. */
 const MOBILE_VIEWPORT_WIDTH = 768;
 /** One-shot flag: the legacy per-harness direct-write layout has been converged into the MCP catalog. */
@@ -44,7 +46,12 @@ type BrowserUseSession = {
   status: BrowserUseSessionStatus;
   url: string | null;
   title: string | null;
-  screenshotDataUrl: string | null;
+  // Raw JPEG bytes stay server-side; the panel fetches them per version instead
+  // of every session list response carrying a base64 copy of every screenshot.
+  screenshot: Buffer | null;
+  // Monotonic per-session counter so the panel can detect a newer frame without
+  // comparing image contents or timestamps.
+  screenshotVersion: number;
   createdAt: string;
   updatedAt: string;
   lastAction: string | null;
@@ -61,7 +68,17 @@ type BrowserUseSession = {
   } | null;
 };
 
-type PublicBrowserUseSession = Omit<BrowserUseSession, 'ownerId'>;
+type PublicBrowserUseSession = Omit<BrowserUseSession, 'ownerId' | 'screenshot'>;
+
+type BrowserUserInput =
+  | { type: 'click'; x: number; y: number }
+  | { type: 'text'; text: string }
+  | { type: 'key'; key: string }
+  | { type: 'wheel'; deltaX: number; deltaY: number; x?: number; y?: number }
+  | { type: 'navigate'; url: string }
+  | { type: 'back' }
+  | { type: 'forward' }
+  | { type: 'reload' };
 
 type RuntimeHandle = {
   browser?: any;
@@ -425,7 +442,7 @@ function resolveUploadFiles(rawPaths: string[]): string[] {
 }
 
 function publicSession(session: BrowserUseSession): PublicBrowserUseSession {
-  const { ownerId: _ownerId, ...publicFields } = session;
+  const { ownerId: _ownerId, screenshot: _screenshot, ...publicFields } = session;
   return publicFields;
 }
 
@@ -460,16 +477,18 @@ async function expireStaleSessions(now = Date.now()): Promise<void> {
 }
 
 /** Caller must hold the session lock for `session.id`. */
-async function navigateLocked(session: BrowserUseSession, handle: RuntimeHandle, rawUrl: string): Promise<void> {
+async function navigateLocked(session: BrowserUseSession, handle: RuntimeHandle, rawUrl: string): Promise<string> {
   const url = normalizeUrl(rawUrl);
   await handle.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   session.lastAction = `navigate:${url}`;
   session.cursor = null;
+  return url;
 }
 
 async function captureSession(session: BrowserUseSession, page: any): Promise<void> {
   const screenshot = await page.screenshot({ type: 'jpeg', quality: 72, fullPage: false });
-  session.screenshotDataUrl = `data:image/jpeg;base64,${Buffer.from(screenshot).toString('base64')}`;
+  session.screenshot = Buffer.from(screenshot);
+  session.screenshotVersion += 1;
   session.title = await page.title().catch(() => null);
   session.url = page.url() || session.url;
   session.viewport = page.viewportSize?.() || session.viewport;
@@ -715,7 +734,8 @@ export const browserUseService = {
       status: 'unavailable',
       url: null,
       title: null,
-      screenshotDataUrl: null,
+      screenshot: null,
+      screenshotVersion: 0,
       createdAt: now,
       updatedAt: now,
       lastAction: 'create',
@@ -819,6 +839,15 @@ export const browserUseService = {
       throw new Error('Browser session not found.');
     }
     return session;
+  },
+
+  /** Used by the panel screenshot endpoint to serve the latest cached frame for a session. */
+  async getSessionScreenshot(sessionId: string) {
+    const session = await this.getAgentSession(sessionId);
+    if (!session.screenshot) {
+      throw new Error('Browser screenshot is not available.');
+    }
+    return { data: session.screenshot, version: session.screenshotVersion };
   },
 
   async agentNavigate(sessionId: string, rawUrl: string) {
@@ -1079,10 +1108,7 @@ export const browserUseService = {
   },
 
   /** Lets the signed-in user drive an agent-owned session (e.g. to complete a login the agent must not handle). */
-  async userInput(
-    sessionId: string,
-    input: { type: 'click'; x: number; y: number } | { type: 'text'; text: string } | { type: 'key'; key: string },
-  ) {
+  async userInput(sessionId: string, input: BrowserUserInput) {
     return withSessionLock(sessionId, async () => {
       const session = sessions.get(sessionId);
       if (!session || session.ownerId !== AGENT_OWNER_ID) {
@@ -1096,15 +1122,54 @@ export const browserUseService = {
         throw new Error('Browser runtime handle is not available.');
       }
 
-      if (input.type === 'click') {
-        await handle.page.mouse.click(input.x, input.y);
-      } else if (input.type === 'text') {
-        await handle.page.keyboard.type(input.text);
-      } else {
-        await handle.page.keyboard.press(input.key);
+      switch (input.type) {
+        case 'click':
+          await handle.page.mouse.click(input.x, input.y);
+          session.lastAction = 'user_click';
+          break;
+        case 'text':
+          await handle.page.keyboard.type(input.text);
+          session.lastAction = 'user_text';
+          break;
+        case 'key':
+          await handle.page.keyboard.press(input.key);
+          session.lastAction = 'user_key';
+          break;
+        case 'wheel': {
+          // deltaMode can produce large line/page values; clamp so one request
+          // cannot scroll a whole page at once.
+          const clamp = (value: number) => Math.max(-MAX_WHEEL_DELTA, Math.min(MAX_WHEEL_DELTA, Math.round(value)));
+          const deltaX = clamp(input.deltaX);
+          const deltaY = clamp(input.deltaY);
+          if (typeof input.x === 'number' && typeof input.y === 'number') {
+            await handle.page.mouse.move(input.x, input.y);
+          }
+          if (deltaX !== 0 || deltaY !== 0) {
+            await handle.page.mouse.wheel(deltaX, deltaY);
+          }
+          session.lastAction = 'user_wheel';
+          break;
+        }
+        case 'navigate': {
+          const url = await navigateLocked(session, handle, input.url);
+          session.lastAction = `user_navigate:${url}`;
+          break;
+        }
+        case 'back':
+        case 'forward':
+          if (input.type === 'back') {
+            await handle.page.goBack({ waitUntil: 'domcontentloaded', timeout: 30_000 });
+          } else {
+            await handle.page.goForward({ waitUntil: 'domcontentloaded', timeout: 30_000 });
+          }
+          session.lastAction = `user_${input.type}`;
+          break;
+        case 'reload':
+          await handle.page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
+          session.lastAction = 'user_reload';
+          break;
       }
 
-      session.lastAction = `user_${input.type}`;
       session.cursor = null;
       await captureSession(session, handle.page);
       return publicSession(session);

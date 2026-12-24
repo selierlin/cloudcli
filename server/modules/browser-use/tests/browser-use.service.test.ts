@@ -27,3 +27,18 @@ test('resolveViewport rounds and clamps to the supported range', () => {
   assert.deepEqual(resolveViewport(1, 1), { width: 1, height: 1 });
   assert.deepEqual(resolveViewport(-10, -10), { width: 1440, height: 900 });
 });
+
+test('browser screenshot lookup rejects an unknown session', async () => {
+  await assert.rejects(browserUseService.getSessionScreenshot('missing'), /session not found/i);
+});
+
+test('user input for an unknown session rejects before touching browser state', async () => {
+  await assert.rejects(
+    browserUseService.userInput('missing', { type: 'wheel', deltaX: 0, deltaY: 120 }),
+    /session not found/i,
+  );
+  await assert.rejects(
+    browserUseService.userInput('missing', { type: 'back' }),
+    /session not found/i,
+  );
+});

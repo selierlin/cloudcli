@@ -76,9 +76,16 @@
     "enter": "Enter",
     "tab": "Tab",
     "backspace": "Backspace",
-    "hint": "點擊截圖可在頁面中點擊；也可聚焦後用方向鍵移動指標（按住 Shift 移動更快），再按 Enter 或空白鍵。"
+    "hint": "點擊截圖可在頁面中點擊，在截圖上捲動可捲動頁面；也可聚焦後用方向鍵移動指標（按住 Shift 移動更快），再按 Enter 或空白鍵。"
+  },
+  "toolbar": {
+    "back": "上一頁",
+    "forward": "下一頁",
+    "reload": "重新整理",
+    "urlPlaceholder": "頁面網址，按 Enter 開啟"
   },
   "surface": {
-    "ariaLabel": "瀏覽器截圖。用方向鍵移動指標，按 Enter 或空白鍵點擊。"
+    "ariaLabel": "瀏覽器截圖。用方向鍵移動指標，按 Enter 或空白鍵點擊。",
+    "executing": "執行中…"
   }
 }

@@ -845,6 +845,7 @@ export const api = {
   browserUse: {
     status: () => get('/api/browser-use/status'),
     sessions: () => get('/api/browser-use/sessions'),
+    screenshot: (sessionId: string) => get(`/api/browser-use/sessions/${sessionId}/screenshot`),
     stopSession: (sessionId: string) => post(`/api/browser-use/sessions/${sessionId}/stop`),
     deleteSession: (sessionId: string) => del(`/api/browser-use/sessions/${sessionId}`),
     sendInput: (sessionId: string, input: unknown) => post(`/api/browser-use/sessions/${sessionId}/input`, input),
