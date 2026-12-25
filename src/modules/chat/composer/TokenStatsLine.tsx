@@ -108,18 +108,16 @@ function TokenStatsLine({ usage, provider, onShowDetails }: TokenStatsLineProps)
   const { t } = useTranslation();
 
   const usedTokens = reportedTokenUsage(usage);
-  if (!usage || usedTokens <= 0) {
-    return null;
-  }
+  // Account quotas remain accessible before the first turn.
 
-  const contextWindow = reportsContextOccupancy(provider) ? readCount(usage.total) : 0;
+  const contextWindow = reportsContextOccupancy(provider) ? readCount(usage?.total) : 0;
   const contextPercent = contextWindow > 0
     ? Math.min(100, Math.round((usedTokens / contextWindow) * 100))
     : null;
 
   // A provider that reports no cache bucket at all is not a 0% hit; it simply
   // has nothing to say about caching.
-  const reportsCache = usage.cacheReadTokens !== undefined && usage.cacheReadTokens !== null;
+  const reportsCache = usage?.cacheReadTokens != null;
   const promptTokens = reportsCache ? promptTokensOf(usage) : 0;
   const hitPercent = reportsCache && promptTokens > 0
     ? formatHitPercent(readCount(usage.cacheReadTokens), promptTokens)
@@ -138,7 +136,7 @@ function TokenStatsLine({ usage, provider, onShowDetails }: TokenStatsLineProps)
         {contextWindow > 0 && (
           <span className="hidden text-muted-foreground/60 sm:inline"> / {formatTokenCount(contextWindow)}</span>
         )}
-        <span className="hidden text-muted-foreground/60 sm:inline"> {t('chat:misc.tokensLabel', { count: usedTokens })}</span>
+        <span className={usedTokens ? "hidden text-muted-foreground/60 sm:inline" : "text-muted-foreground/60"}> {t('chat:misc.tokensLabel', { count: usedTokens })}</span>
       </span>
 
       {contextPercent !== null && (

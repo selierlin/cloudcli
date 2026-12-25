@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, MoreHorizontal, X } from 'lucide-react';
 
 import { ActionMenu } from '@/shared/ui';
@@ -34,6 +34,10 @@ export default function SessionOptions({ className, ...input }: SessionOptionsPr
   } = input;
   const { actions, providerLabel, canRename, setOptionsOpen } = useSessionOptionActions(input);
   const containerRef = useRef<HTMLDivElement>(null);
+  // The menu renders in a body portal, so focus leaves the row while it is
+  // open. Keep the trigger visible for that span instead of letting the caller's
+  // hover/focus-within reveal hide it from under the open menu.
+  const [menuOpen, setMenuOpen] = useState(false);
 
   // While editing, dismiss only when the click lands outside the rename panel,
   // matching Escape and the cancel button.
@@ -62,7 +66,7 @@ export default function SessionOptions({ className, ...input }: SessionOptionsPr
   };
 
   return (
-    <div ref={containerRef} className={cn('flex items-center gap-1', className)}>
+    <div ref={containerRef} className={cn('flex items-center gap-1', className, menuOpen && 'opacity-100')}>
       {isEditing ? (
         <>
           <input
@@ -111,7 +115,10 @@ export default function SessionOptions({ className, ...input }: SessionOptionsPr
           portal
           variant="ghost"
           size="icon"
-          onOpenChange={setOptionsOpen}
+          onOpenChange={(open) => {
+            setMenuOpen(open);
+            setOptionsOpen(open);
+          }}
           triggerClassName="h-7 w-7 text-muted-foreground opacity-70 hover:bg-muted hover:opacity-100"
           menuClassName="w-[260px] rounded-xl p-1.5 shadow-xl"
           header={(

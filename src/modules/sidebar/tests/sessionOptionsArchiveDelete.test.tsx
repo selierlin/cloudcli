@@ -152,3 +152,25 @@ test('copy actions keep their labels while loading so the menu height stays fixe
   assert.equal(loadedCopyId.hasAttribute('disabled'), false);
   assert.equal(loadedCopyPath.hasAttribute('disabled'), false);
 });
+
+// The menu renders in a body portal, so the row loses focus-within while it is
+// open; the hover/focus-revealed trigger must not fade out from under the menu.
+test('the trigger stays visible while its menu is open', async () => {
+  const { container } = render(
+    <SessionOptions
+      {...optionsProps()}
+      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+    />,
+  );
+  const root = container.firstElementChild as HTMLElement;
+  assert.equal(root.classList.contains('opacity-0'), true);
+
+  await openMenu();
+  assert.equal(root.classList.contains('opacity-0'), false);
+  assert.equal(root.classList.contains('opacity-100'), true);
+
+  await act(async () => {
+    fireEvent.keyDown(document, { key: 'Escape' });
+  });
+  assert.equal(root.classList.contains('opacity-0'), true);
+});

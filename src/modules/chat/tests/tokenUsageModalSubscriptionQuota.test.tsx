@@ -1,19 +1,12 @@
 import assert from 'node:assert/strict';
-import type { ComponentProps } from 'react';
 
+import type { ComponentProps } from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, test, vi } from 'vitest';
 
 import '@/modules/i18n';
 import CommandResultModal from '@/modules/chat/modals/CommandResultModal';
 import type { CommandModalPayload, LLMProvider, ProviderQuota } from '@/shared/types';
-
-/**
- * The token-usage dialog is the single usage entry. For a Codex subscription
- * account it adds the same subscription quota panel the settings account view
- * shows; other providers (and API-key logins with no quota) read none and see
- * only the session token rows.
- */
 
 const quotaResponse = vi.fn();
 
@@ -83,7 +76,8 @@ test('adds the Codex subscription quota section to the token usage dialog', asyn
   const dialog = await screen.findByRole('dialog');
   const sessionDetails = dialog.querySelector('[data-testid="session-token-details"]') as HTMLDetailsElement;
   assert.equal(sessionDetails.open, false);
-  sessionDetails.open = true;
+  const remaining = await screen.findByText(/94% remaining/);
+  assert.equal(sessionDetails.contains(remaining), false);
   const text = dialog.textContent ?? '';
   assert.match(text, /Tokens used/);
   assert.match(text, /Codex subscription quota/);
@@ -93,24 +87,15 @@ test('adds the Codex subscription quota section to the token usage dialog', asyn
   assert.match(text, /7d window.*69% remaining/);
 });
 
-test('other providers read no subscription quota and show no quota section', async () => {
+test('shows account quota independently of the active provider', async () => {
+  respondWith(buildQuota());
   renderModal('claude');
-
-  const dialog = await screen.findByRole('dialog');
-  assert.match(dialog.textContent ?? '', /Tokens used/);
-  assert.doesNotMatch(dialog.textContent ?? '', /Codex subscription quota/);
-  assert.equal(quotaResponse.mock.calls.length, 0);
+  await screen.findByText(/94% remaining/);
+  assert.equal(quotaResponse.mock.calls.length, 1);
 });
 
-test('a codex account that reports no quota drops the section', async () => {
+test('explains when Codex returns no subscription quota', async () => {
   respondWith(null);
-
   renderModal('codex');
-
-  await waitFor(() => {
-    assert.equal(quotaResponse.mock.calls.length, 1);
-  });
-  const dialog = await screen.findByRole('dialog');
-  assert.match(dialog.textContent ?? '', /Tokens used/);
-  assert.doesNotMatch(dialog.textContent ?? '', /Codex subscription quota/);
+  await screen.findByText(/Codex subscription quota unavailable/);
 });

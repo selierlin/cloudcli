@@ -721,6 +721,8 @@
     "clearContextFailed": "无法清除上下文：{{message}}",
     "clearContextUnsupported": "当前提供方不支持清除上下文。",
     "showTokenUsage": "查看 Token 用量",
+    "subscriptionQuotaLoading": "正在从 Codex 读取…",
+    "subscriptionQuotaUnavailable": "暂时无法获取 Codex 订阅额度，请检查 ChatGPT 登录状态或稍后重试。",
     "subscriptionQuotaTitle": "Codex 订阅额度",
     "subscriptionQuotaSubtitle": "账号级滚动额度，跨会话共享。",
     "fallbackCommands": {

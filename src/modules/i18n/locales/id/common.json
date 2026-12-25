@@ -92,10 +92,10 @@
     "loading": "Memuat CloudCLI",
     "settingUpWorkspace": "Menyiapkan workspace...",
     "chooseProject": "Pilih Proyek",
-    "selectProjectDescription": "Pilih proyek dari sidebar untuk mulai coding dengan Claude. Setiap proyek berisi sesi chat dan riwayat file.",
+    "selectProjectDescription": "Pilih proyek dari sidebar untuk mulai coding dengan CloudCLI. Setiap proyek berisi sesi chat dan riwayat file.",
     "tip": "Tips",
     "createProjectMobile": "Ketuk tombol menu di atas untuk mengakses proyek",
-    "createProjectDesktop": "Buat proyek baru dengan mengeklik ikon folder di sidebar",
+    "createProjectDesktop": "Klik + di sidebar untuk membuat proyek baru",
     "newSession": "Sesi Baru",
     "untitledSession": "Sesi Tanpa Judul",
     "projectFiles": "File Proyek"

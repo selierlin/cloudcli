@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type MouseEvent } from 'react';
-import { Check, ChevronRight, Copy, Edit3, Folder, ListChecks, MoreHorizontal, Plus, Star, Trash2, X } from 'lucide-react';
+import { Check, ChevronRight, Copy, Edit3, Folder, FolderOpen, ListChecks, MoreHorizontal, Plus, Star, Trash2, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { ActionMenu, type ActionMenuItem } from '@/shared/ui';
@@ -57,11 +57,6 @@ type SidebarProjectItemProps = {
   t: TFunction;
 };
 
-const getSessionCountDisplay = (project: Project, sessions: SessionWithProvider[]): string => {
-  const total = Number(project.sessionMeta?.total ?? sessions.length);
-  return String(total);
-};
-
 /** Rendered by SidebarProjectList for one project row, including its expand, rename, star and delete controls. */
 function SidebarProjectItem({
   project,
@@ -108,10 +103,25 @@ function SidebarProjectItem({
   // after the projectName → projectId migration.
   const isSelected = selectedProject?.projectId === project.projectId;
   const totalSessionCount = Number(project.sessionMeta?.total ?? sessions.length);
-  const sessionCountDisplay = getSessionCountDisplay(project, sessions);
-  // Both layouts show the tail of the path rather than its head: the last two
-  // segments are what tells two checkouts of the same repo apart.
-  const pathLabel = project.fullPath.length > 25 ? `...${project.fullPath.slice(-22)}` : project.fullPath;
+  const FolderIcon = isExpanded ? FolderOpen : Folder;
+  const projectTitle = (
+    <span className="flex min-w-0 items-center gap-2">
+      <span className="truncate text-sm font-semibold" title={project.fullPath || project.displayName}>
+        {project.displayName}
+      </span>
+      {totalSessionCount > 0 && (
+        <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">
+          {totalSessionCount}
+        </span>
+      )}
+    </span>
+  );
+  // Clip from the start at the available width, keeping the path itself in filesystem order.
+  const metadata = !isExpanded && project.fullPath !== project.displayName && (
+    <span dir="rtl" className="block truncate text-left text-xs text-muted-foreground" title={project.fullPath}>
+      <bdi dir="ltr">{project.fullPath}</bdi>
+    </span>
+  );
   const taskStatus = getTaskIndicatorStatus(project, mcpServerStatus);
   // Batch-manage mode lives here rather than in the session list so the row's
   // aggregate can hide alongside it (D4); the list reads and toggles it through
@@ -130,6 +140,14 @@ function SidebarProjectItem({
   // "Copy path" keeps the menu open and flips its own label, the way the
   // session menus report a copy; closing the menu clears it.
   const [pathCopied, setPathCopied] = useState(false);
+  // The menu renders in a body portal, so the row loses hover/focus-within while
+  // it is open. Pin the desktop action tray open for that span so its trigger
+  // does not collapse from under the menu and shift the title.
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const handleProjectMenuOpenChange = (open: boolean) => {
+    setProjectMenuOpen(open);
+    if (!open) setPathCopied(false);
+  };
 
   useEffect(() => {
     if (!isEditing || !mobileRenameInputRef.current) {
@@ -254,30 +272,30 @@ function SidebarProjectItem({
       // Lets useRevealProjectBlock scroll to this group by id rather than by
       // position, which a filtered or reordered list would invalidate.
       data-project-id={project.projectId}
-      className={cn('md:space-y-1', isDeleting && 'opacity-50 pointer-events-none')}
+      className={isDeleting ? 'opacity-50 pointer-events-none' : undefined}
     >
       {/* The opaque background is what makes this row's `hover:bg-accent/50`
           safe: without it a pinned header turns translucent on hover and the
           sessions scrolling underneath it show through the row. */}
-      <div className="sticky top-0 z-10 bg-background md:group group">
+      <div className="sticky top-0 z-10 bg-background">
         {isCompact && (
         <div className="bg-background">
           <div
             className={cn(
-              'p-3 mx-3 my-1 rounded-lg bg-card border border-border/50 active:scale-[0.98] transition-all duration-150',
-              isSelected && 'bg-primary/5 border-primary/20',
+              'px-2 py-2.5 mx-3 my-1 rounded-lg active:scale-[0.98] transition-all duration-150',
+              isSelected && !selectedSession && 'bg-accent text-accent-foreground',
             )}
             onClick={toggleProject}
           >
-            <div className="flex items-center justify-between">
-              <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
                 <button
                   // The folder is the touch layout's counterpart to the dense
                   // row's leading glyph, and here it is the one favoriting
                   // target: a phone has no hover to reveal a hidden control, so
                   // the button stays visible. Amber when starred — matching the
                   // dense row — muted otherwise.
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-n-gray-500/10 transition-all duration-150 active:scale-90 dark:bg-n-gray-900/30"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-n-gray-500/10 transition-transform active:scale-90 dark:bg-n-gray-900/30"
                   onClick={(event) => {
                     event.stopPropagation();
                     toggleStarProject();
@@ -285,7 +303,7 @@ function SidebarProjectItem({
                   aria-label={isStarred ? t('tooltips.removeFromFavorites') : t('tooltips.addToFavorites')}
                   title={isStarred ? t('tooltips.removeFromFavorites') : t('tooltips.addToFavorites')}
                 >
-                  <Folder
+                  <FolderIcon
                     className={cn(
                       'h-4 w-4 transition-colors',
                       isStarred
@@ -327,7 +345,7 @@ function SidebarProjectItem({
                   ) : (
                     <>
                       <div className="flex min-w-0 flex-1 items-center justify-between">
-                        <h3 className="truncate text-sm font-normal text-foreground">{project.displayName}</h3>
+                        <h3 className="min-w-0">{projectTitle}</h3>
                         {tasksEnabled && (
                           <TaskIndicator
                             status={taskStatus}
@@ -336,17 +354,7 @@ function SidebarProjectItem({
                           />
                         )}
                       </div>
-                      {/* Same second line as the dense row: a bare "9 sessions"
-                          was untranslated English that said nothing the count
-                          alone does not. */}
-                      <p className="truncate text-xs text-muted-foreground">
-                        {totalSessionCount > 0 && <span className="opacity-60">{sessionCountDisplay} · </span>}
-                        {project.fullPath !== project.displayName && (
-                          <span className="opacity-60" title={project.fullPath}>
-                            {pathLabel}
-                          </span>
-                        )}
-                      </p>
+                      {metadata}
                     </>
                   )}
                 </div>
@@ -400,9 +408,7 @@ function SidebarProjectItem({
                         variant="ghost"
                         size="icon"
                         triggerClassName="h-8 w-8 text-muted-foreground"
-                        onOpenChange={(open) => {
-                          if (!open) setPathCopied(false);
-                        }}
+                        onOpenChange={handleProjectMenuOpenChange}
                         items={projectMenuItems}
                       />
                     </div>
@@ -428,11 +434,8 @@ function SidebarProjectItem({
         // button so keyboard users can reach it.
         <div
           className={cn(
-            'group/project sticky top-0 z-10 flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border-b border-border/30 p-2 text-sm font-normal transition-colors hover:bg-accent/50',
-            // A starred row used to wash itself yellow, which said the same
-            // thing as the filled star and added a third row background next to
-            // selected/normal.
-            isSelected ? 'bg-accent text-accent-foreground' : 'bg-background',
+            'group/project sticky top-0 z-10 flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm font-normal transition-colors',
+            isSelected && !selectedSession ? 'bg-muted' : 'bg-background hover:bg-accent/50',
           )}
           onClick={selectAndToggleProject}
         >
@@ -450,10 +453,10 @@ function SidebarProjectItem({
                 toggleStarProject();
               }}
             >
-              <Folder
+              <FolderIcon
                 className={cn(
                   'h-4 w-4 transition-colors',
-                  isStarred ? 'text-amber-500 fill-amber-500' : 'text-muted-foreground',
+                  isStarred ? 'text-amber-500 fill-amber-500' : isSelected ? 'text-primary' : 'text-muted-foreground',
                 )}
               />
             </button>
@@ -486,25 +489,14 @@ function SidebarProjectItem({
                 <button
                   type="button"
                   aria-label={project.displayName}
+                  aria-expanded={isExpanded}
                   className="w-full min-w-0 rounded text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   onClick={(event) => {
                     event.stopPropagation();
                     selectAndToggleProject();
                   }}
                 >
-                  <span className="block truncate text-sm font-normal text-foreground" title={project.displayName}>
-                    {project.displayName}
-                  </span>
-                  <span className="block text-xs text-muted-foreground">
-                    {/* An empty project has nothing to count, and a leading "0"
-                        on nine of the twelve rows reads as broken metadata. */}
-                    {totalSessionCount > 0 && <span className="opacity-60">{sessionCountDisplay} · </span>}
-                    {project.fullPath !== project.displayName && (
-                      <span className="opacity-60" title={project.fullPath}>
-                        {pathLabel}
-                      </span>
-                    )}
-                  </span>
+                  {projectTitle}
                 </button>
               )}
             </div>
@@ -535,44 +527,47 @@ function SidebarProjectItem({
               </>
             ) : (
               <>
-                {/* The "+" replaces the always-visible "New session" button the
-                    expanded list used to carry: starting a session is a
-                    row-level action, so it belongs on the row. */}
-                <button
-                  type="button"
-                  aria-label={t('sessions.newSession')}
-                  title={t('sessions.newSession')}
-                  className="touch:opacity-100 flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring group-hover:opacity-100"
-                  onClick={startNewSession}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-                {/* Rename and delete used to sit here as two always-visible
-                    icons — a third of the row, with the destructive one in red
-                    for every project. One "…" keeps both reachable and stops
-                    the row from advertising its own deletion.
-                    The wrapper swallows the click because the row toggles on
-                    click and ActionMenu has no onClick for its trigger. */}
-                <div onClick={(event) => event.stopPropagation()}>
-                  <ActionMenu
-                    label={t('search.modeMore', 'More')}
-                    // The row is also a button; a generic "More" would give a
-                    // screen reader three identical menu triggers per list.
-                    ariaLabel={`${project.displayName} · ${t('search.modeMore', 'More')}`}
-                    icon={MoreHorizontal}
-                    iconOnly
-                    portal
-                    variant="ghost"
-                    size="icon"
-                    triggerClassName="h-6 w-6 touch:opacity-100 text-muted-foreground opacity-0 transition-opacity hover:bg-accent group-hover:opacity-100 focus-visible:opacity-100"
-                    onOpenChange={(open) => {
-                      if (!open) setPathCopied(false);
-                    }}
-                    items={projectMenuItems}
-                  />
+                <div className={cn(
+                  'flex w-0 items-center gap-1 overflow-hidden focus-within:w-auto focus-within:overflow-visible group-hover/project:w-auto [@media(hover:none)]:w-auto',
+                  projectMenuOpen && 'w-auto overflow-visible',
+                )}>
+                  {/* The "+" replaces the always-visible "New session" button the
+                      expanded list used to carry: starting a session is a
+                      row-level action, so it belongs on the row. */}
+                  <button
+                    type="button"
+                    aria-label={t('sessions.newSession')}
+                    title={t('sessions.newSession')}
+                    className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    onClick={startNewSession}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                  {/* Rename and delete used to sit here as two always-visible
+                      icons — a third of the row, with the destructive one in red
+                      for every project. One "…" keeps both reachable and stops
+                      the row from advertising its own deletion.
+                      The wrapper swallows the click because the row toggles on
+                      click and ActionMenu has no onClick for its trigger. */}
+                  <div onClick={(event) => event.stopPropagation()}>
+                    <ActionMenu
+                      label={t('search.modeMore', 'More')}
+                      // The row is also a button; a generic "More" would give a
+                      // screen reader three identical menu triggers per list.
+                      ariaLabel={`${project.displayName} · ${t('search.modeMore', 'More')}`}
+                      icon={MoreHorizontal}
+                      iconOnly
+                      portal
+                      variant="ghost"
+                      size="icon"
+                      triggerClassName="h-6 w-6 text-muted-foreground hover:bg-accent"
+                      onOpenChange={handleProjectMenuOpenChange}
+                      items={projectMenuItems}
+                    />
+                  </div>
                 </div>
                 <ChevronRight className={cn(
-                  'mr-1.5 h-4 w-4 text-muted-foreground transition-all duration-200 group-hover:text-foreground',
+                  'mr-1.5 h-4 w-4 text-muted-foreground transition-all duration-200 group-hover/project:text-foreground',
                   isExpanded && 'rotate-90',
                 )} />
               </>

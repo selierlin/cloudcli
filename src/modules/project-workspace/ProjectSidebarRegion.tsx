@@ -159,20 +159,28 @@ function ProjectSidebarRegion({
   }
 
   return (
+    // Closing stages the exit: the panel slides out opaque (150ms), then the
+    // scrim fades from 100ms, and only at 250ms does the overlay go invisible
+    // and drop pointer events. Fading the whole overlay (panel included) on
+    // close made the drawer look like it vanished instead of sliding back.
     <div
-      className={`fixed inset-0 z-50 flex transition-all duration-150 ease-out ${
-        sidebarOpen ? 'visible opacity-100' : 'invisible opacity-0'
+      className={`fixed inset-0 z-50 flex transition-[visibility] duration-0 ${
+        sidebarOpen
+          ? 'pointer-events-auto visible delay-0'
+          : 'pointer-events-none invisible delay-[250ms]'
       }`}
     >
       <button
-        className="fixed inset-0 bg-background/60 backdrop-blur-sm transition-opacity duration-150 ease-out"
+        className={`fixed inset-0 bg-background/60 backdrop-blur-sm transition-opacity duration-150 ease-out ${
+          sidebarOpen ? 'opacity-100' : 'opacity-0 delay-100'
+        }`}
         onClick={handleBackdropClick}
         onTouchStart={handleBackdropTouch}
         aria-label={t('versionUpdate.ariaLabels.closeSidebar')}
       />
       <div
-        className={`relative h-full w-[85vw] max-w-sm transform border-r border-border/40 bg-card transition-transform duration-150 ease-out sm:w-80 ${
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        className={`relative h-full w-[85vw] max-w-sm transform border-r border-border/40 bg-card transition-transform duration-150 sm:w-80 ${
+          sidebarOpen ? 'translate-x-0 ease-out' : '-translate-x-full ease-in'
         }`}
         onClick={(event) => event.stopPropagation()}
         onTouchStart={(event) => {

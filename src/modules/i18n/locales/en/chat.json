@@ -779,6 +779,8 @@
     "cancelEditing": "Cancel editing",
     "userDeniedTool": "User denied tool use",
     "showTokenUsage": "Show token usage",
+    "subscriptionQuotaLoading": "Reading directly from Codex…",
+    "subscriptionQuotaUnavailable": "Codex subscription quota unavailable. Check your ChatGPT sign-in or try again later.",
     "subscriptionQuotaTitle": "Codex subscription quota",
     "subscriptionQuotaSubtitle": "Account-wide rolling limits shared across sessions.",
     "fallbackCommands": {

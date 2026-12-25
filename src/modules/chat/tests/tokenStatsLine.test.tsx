@@ -27,9 +27,13 @@ const renderLine = (
 };
 
 describe('TokenStatsLine', () => {
-  it('renders nothing until a provider reports usage', () => {
-    assert.equal(renderLine(null).text, '');
-    assert.equal(renderLine({ total: 200_000 }).text, '');
+  it('keeps the quota entry clickable before the first turn', () => {
+    const open = vi.fn();
+    const line = renderLine(null, 'codex', open);
+    assert.equal(line.text, '0 tokens');
+    fireEvent.click(line.container.querySelector('button')!);
+    assert.equal(open.mock.calls.length, 1);
+    assert.equal(renderLine({ total: 200_000 }).text, '0 / 200K tokens·0%');
   });
 
   it('carries a count that rounds up into the next unit', () => {

@@ -107,10 +107,10 @@
     "loading": "Načítání CloudCLI",
     "settingUpWorkspace": "Připravuje se váš pracovní prostor...",
     "chooseProject": "Vyberte projekt",
-    "selectProjectDescription": "Vyberte projekt v postranním panelu a začněte programovat s asistentem Claude. Každý projekt obsahuje vaše relace chatu a historii souborů.",
+    "selectProjectDescription": "Vyberte projekt v postranním panelu a začněte programovat s asistentem CloudCLI. Každý projekt obsahuje vaše relace chatu a historii souborů.",
     "tip": "Tip",
     "createProjectMobile": "Projekty otevřete klepnutím na tlačítko nabídky nahoře",
-    "createProjectDesktop": "Nový projekt vytvoříte kliknutím na ikonu složky v postranním panelu",
+    "createProjectDesktop": "Nový projekt vytvoříte kliknutím na + v postranním panelu",
     "newSession": "Nová relace",
     "untitledSession": "Relace bez názvu",
     "projectFiles": "Soubory projektu"

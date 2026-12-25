@@ -124,6 +124,7 @@ test('a selected row keeps its left-edge activity marker but drops the unread on
     selected: true,
   });
 
+  assert.equal(container.querySelector('a')?.getAttribute('aria-current'), 'page');
   // Opening a session clears the unread channel, but must not hide that the
   // session is still working — the chat view's own ActivityIndicator lives
   // inside the composer, so the left-edge spinner stays lit.
@@ -156,11 +157,11 @@ test('the action level draws an amber capsule and the notice level a blue dot', 
   assert.ok(!dot.className.includes('animate-pulse'), 'the notice dot is static');
 });
 
-test('an unread row bolds its title, a read one does not', () => {
+test('unread titles use medium weight and read titles use normal weight', () => {
   const read = renderRow({ isProcessing: false, hasBackgroundWork: false });
-  assert.ok(read.container.querySelector('.truncate.text-sm')?.className.includes('font-normal'));
+  assert.ok(read.container.querySelector('.truncate[title]')?.className.includes('font-normal'));
   read.unmount();
 
   const unread = renderRow({ isProcessing: false, hasBackgroundWork: false, attentionLevel: 'notice' });
-  assert.ok(unread.container.querySelector('.truncate.text-sm')?.className.includes('font-bold'));
+  assert.ok(unread.container.querySelector('.truncate[title]')?.className.includes('font-medium'));
 });

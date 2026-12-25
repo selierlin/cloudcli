@@ -285,7 +285,7 @@ export default function SidebarProjectSessions({
     >
     <div className="overflow-hidden">
     <div
-      className="ml-3 space-y-1 border-l border-border pl-3"
+      className="ml-3 space-y-1 border-l border-border pl-3 md:ml-5"
       data-testid="project-session-list"
       onDragOver={handleListDragOver}
       onDragLeave={handleListDragLeave}

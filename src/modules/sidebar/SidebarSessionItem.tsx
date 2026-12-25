@@ -3,7 +3,7 @@ import type { DragEvent } from 'react';
 import { Check, MoreHorizontal, Pin } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
-import { Badge, LLMProviderLogo, Tooltip, buttonVariants } from '@/shared/ui';
+import { LLMProviderLogo, Tooltip, buttonVariants } from '@/shared/ui';
 import { cn, formatCompactAge } from '@/shared/utils';
 import { SESSION_OWNERSHIP_DRAG_MIME } from '@/shared/constants';
 import type { LLMProvider, Project, ProjectSession, SessionAttentionLevel, SessionWithProvider } from '@/shared/types';
@@ -100,9 +100,18 @@ function SidebarSessionItem({
   const isSelected = selectedSession?.id === session.id;
   const compactSessionAge = formatCompactAge(sessionView.sessionTime, currentTime);
   const [isMobileOptionsOpen, setIsMobileOptionsOpen] = useState(false);
-  // Unread is a channel of its own on the row's right edge; bolding the title
+  // Unread is a channel of its own on the row's right edge; emphasizing the title
   // echoes it there so the left edge stays free for the activity indicator.
   const isUnread = Boolean(attentionLevel) && !isSelected;
+  const titleClassName = cn(
+    'min-w-0 truncate text-[13px] leading-5',
+    isSelected || isUnread ? 'font-medium text-foreground' : 'font-normal text-foreground/75',
+  );
+  // The inset marker leaves the outer ring available for drag targets.
+  const selectedRowClassName = isSelected && cn(
+    'relative bg-primary/10 text-foreground hover:bg-primary/10 dark:bg-primary/20 dark:hover:bg-primary/20',
+    'before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-primary',
+  );
   // A pen beside the unread dot: the scope holds input the user wrote but never
   // sent. Survives opening the session, unlike the dot.
   const hasDraft = useDraftScopes().has(session.id);
@@ -215,7 +224,7 @@ function SidebarSessionItem({
       <ActivitySlot
         isProcessing={isProcessing}
         hasBackgroundWork={hasBackgroundWork}
-        className="left-0 -translate-x-1"
+        className="left-0 md:-left-3"
         t={t}
       />
 
@@ -223,16 +232,10 @@ function SidebarSessionItem({
       <div>
         <div
           className={cn(
-            // py-1.5 trims the touch layout to ~52px without going as low as
-            // the desktop row's 48px.
-            'px-2 py-1.5 mx-3 my-0.5 rounded-md bg-card border active:scale-[0.98] transition-all duration-150 relative',
-            isSelected
-              ? 'border-primary/40 shadow-[inset_3px_0_0_0_hsl(var(--primary))]'
-              : '',
-            !isSelected && isProcessing
-              ? 'border-border/60 bg-muted/20'
-              : 'border-border/30',
+            'relative mx-3 my-0.5 rounded-md px-2 py-1.5 transition-colors active:scale-[0.98]',
+            selectedRowClassName,
           )}
+          aria-current={isSelected ? 'page' : undefined}
           onClick={selectMobileSession}
         >
           <div className={cn('flex items-center gap-2', isManaging && isProcessing && 'cursor-not-allowed opacity-60')}>
@@ -254,14 +257,14 @@ function SidebarSessionItem({
                 {isBatchSelected && <Check className="h-3 w-3" />}
               </span>
             )}
-            <div className="rounded-md flex items-center justify-center flex-shrink-0 w-6 h-6">
-              <LLMProviderLogo provider={session.__provider} className="h-5 w-5" />
+            <div className="flex h-4 w-4 shrink-0 items-center justify-center">
+              <LLMProviderLogo provider={session.__provider} className="!h-3.5 !w-3.5" />
             </div>
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <div
-                  className={cn('min-w-0 truncate text-sm text-foreground', isUnread ? 'font-bold' : 'font-normal')}
+                  className={titleClassName}
                   title={sessionView.sessionName}
                 >
                   {sessionView.sessionName}
@@ -281,13 +284,6 @@ function SidebarSessionItem({
                   <DraftSlot hasDraft={hasDraft} isSelected={isSelected} t={t} />
                   <AttentionSlot level={attentionLevel} isSelected={isSelected} t={t} />
                 </span>
-              </div>
-              <div className="mt-0.5 flex items-center">
-                {sessionView.messageCount > 0 && (
-                  <Badge variant="secondary" className="px-1 py-0 text-xs">
-                    {sessionView.messageCount}
-                  </Badge>
-                )}
               </div>
             </div>
 
@@ -340,26 +336,18 @@ function SidebarSessionItem({
       {!isCompact && (
       <div>
         <a
+          aria-current={isSelected ? 'page' : undefined}
           href={`/session/${session.id}`}
           className={cn(
             buttonVariants({ variant: 'ghost' }),
-            // py-1 keeps a row with a message badge at ~48px, matching the
-            // Conversations feed's ordinary row; a row without one stays
-            // shorter rather than being padded out to the same box.
-            'h-auto w-full justify-start rounded-md border bg-card px-2 py-1 text-left font-normal transition-all duration-150',
-            isManaging ? 'pr-2' : 'pr-11',
-            isSelected
-              ? 'border-primary/40 shadow-[inset_3px_0_0_0_hsl(var(--primary))]'
-              : 'border-border/30',
-            !isSelected && isProcessing
-              ? 'border-border/60 bg-muted/20 hover:bg-muted/25'
-              : 'hover:bg-accent',
+            'h-8 w-full justify-start rounded-md px-2 py-1 text-left font-normal transition-colors',
+            selectedRowClassName,
             isManaging && isProcessing && 'cursor-not-allowed opacity-60',
             // The row is the drag source, so the pointer carries the move; the
             // fade is the only affordance, and only while a drag is live.
             isDragging && 'opacity-50',
             // A ring, not a border or a background, so it can mark the row under
-            // a drag without colliding with the selected/running border above.
+            // a drag without colliding with the selected/running background above.
             isDropHighlighted && 'ring-2 ring-inset ring-primary/60',
           )}
           draggable={canDragSession}
@@ -403,13 +391,13 @@ function SidebarSessionItem({
                 {isBatchSelected && <Check className="h-3 w-3" />}
               </span>
             )}
-            <div className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md">
-              <LLMProviderLogo provider={session.__provider} className="h-5 w-5" />
+            <div className="flex h-4 w-4 shrink-0 items-center justify-center">
+              <LLMProviderLogo provider={session.__provider} className="!h-3.5 !w-3.5" />
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <div
-                  className={cn('min-w-0 truncate text-sm text-foreground', isUnread ? 'font-bold' : 'font-normal')}
+                  className={titleClassName}
                   title={sessionView.sessionName}
                   onDoubleClick={(event) => {
                     if (isManaging || isEditing || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -423,30 +411,24 @@ function SidebarSessionItem({
                 <span className="ml-auto flex flex-shrink-0 items-center gap-1.5">
                   <DraftSlot hasDraft={hasDraft} isSelected={isSelected} t={t} />
                   <AttentionSlot level={attentionLevel} isSelected={isSelected} t={t} />
-                  {compactSessionAge && (isUnread || hasDraft) && <span className="text-[11px] text-muted-foreground/40">·</span>}
-                  {compactSessionAge && (
-                    <span
-                      className={cn(
-                        'text-[11px] text-muted-foreground transition-opacity duration-200',
-                        isEditing ? 'opacity-0' : 'group-hover:opacity-0',
-                      )}
-                    >
-                      {compactSessionAge}
-                    </span>
-                  )}
                   {session.isPinned ? (
                     <Tooltip content={t('sessions.pinnedSession')} position="top">
                       <span className="flex h-4 w-4 flex-shrink-0 items-center justify-center text-muted-foreground">
                         <Pin className="!h-3 !w-3 fill-current" aria-hidden="true" />
                       </span>
                     </Tooltip>
-                  ) : (
-                    <span className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
-                  )}
+                  ) : null}
+                  {/* The age and actions share one slot so status icons stay visible. */}
+                  <span
+                    className={cn(
+                      'min-w-7 text-right text-[11px] tabular-nums text-muted-foreground',
+                      isEditing && 'invisible',
+                      !isManaging && 'group-hover:invisible group-focus-within:invisible [@media(hover:none)]:invisible',
+                    )}
+                  >
+                    {compactSessionAge}
+                  </span>
                 </span>
-              </div>
-              <div className="mt-0.5 flex items-center">
-                {sessionView.messageCount > 0 && <Badge variant="secondary" className="px-1 py-0 text-xs">{sessionView.messageCount}</Badge>}
               </div>
             </div>
           </div>
@@ -454,7 +436,10 @@ function SidebarSessionItem({
 
         {!isManaging && (
           <SessionOptions
-            className="absolute right-2 top-1/2 -translate-y-1/2 transform transition-all duration-200"
+            className={cn(
+              'absolute right-2 top-1/2 -translate-y-1/2',
+              !isEditing && 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100',
+            )}
             sessionId={session.id}
             sessionName={sessionView.sessionName}
             provider={session.__provider}

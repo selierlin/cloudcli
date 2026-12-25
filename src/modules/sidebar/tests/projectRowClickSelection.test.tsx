@@ -35,7 +35,7 @@ const PROJECT = {
   projectId: 'project-2',
   name: 'project-2',
   displayName: 'project two',
-  fullPath: '/repo/two',
+  fullPath: '/workspace/long parent directory/项目/two',
   sessions: [],
   sessionMeta: { total: 0 },
 } as unknown as Project;
@@ -124,6 +124,7 @@ test('clicking an already open group collapses it without moving the selection',
 
 test('clicking the group that is already open and selected still collapses it', () => {
   const { row, onProjectSelect, onToggleProject } = renderRow({ isExpanded: true, isSelected: true });
+  assert.equal(row.getAttribute('aria-expanded'), 'true');
 
   fireEvent.click(row);
 
@@ -145,4 +146,25 @@ test('the new-session control does not also toggle the group', () => {
   assert.equal(onNewSession.mock.calls.length, 1);
   assert.equal(onToggleProject.mock.calls.length, 0);
   assert.equal(onProjectSelect.mock.calls.length, 0);
+});
+
+test.each([false, true])('desktop project keeps its path on hover in a single row (expanded %s)', (isExpanded) => {
+  const { row } = renderRow({ isExpanded, isSelected: isExpanded });
+  assert.equal(row.getAttribute('aria-expanded'), String(isExpanded));
+  assert.equal(row.querySelector('[title="' + PROJECT.fullPath + '"]')?.textContent, PROJECT.displayName);
+  assert.equal(row.textContent?.includes(PROJECT.fullPath), false);
+});
+
+// The menu renders in a body portal, so the row loses hover/focus-within while
+// it is open; the tray still has to stay expanded from under the menu.
+test('the project menu pins the hover-only actions tray open until it closes', () => {
+  const { getByRole } = renderRow({ isExpanded: false, isSelected: false });
+  const tray = getByRole('button', { name: 'sessions.newSession' }).parentElement as HTMLElement;
+  assert.equal(tray.classList.contains('w-auto'), false);
+
+  fireEvent.click(getByRole('button', { name: 'project two · search.modeMore' }));
+  assert.equal(tray.classList.contains('w-auto'), true);
+
+  fireEvent.keyDown(document, { key: 'Escape' });
+  assert.equal(tray.classList.contains('w-auto'), false);
 });

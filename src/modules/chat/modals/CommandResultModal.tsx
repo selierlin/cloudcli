@@ -427,11 +427,10 @@ function ModelsContent({
   );
 }
 
-function CostContent({ data, activeProvider }: { data: CostCommandData; activeProvider: LLMProvider }) {
+function CostContent({ data }: { data: CostCommandData }) {
   const { t } = useTranslation();
-  const { quota } = useProviderQuota(activeProvider === 'codex' ? 'codex' : null);
-  // Rendered only when the account reports one: an API-key login has no
-  // subscription windows, so the section stays absent rather than empty.
+  // The Codex account is shared across sessions, regardless of the selected agent.
+  const { quota, loading } = useProviderQuota('codex');
   const subscriptionQuota = quota && (quota.windows.length > 0 || quota.credits) ? quota : null;
   const used = Number(data.tokenUsage?.used ?? 0);
   const total = Number(data.tokenUsage?.total ?? 0);
@@ -523,21 +522,24 @@ function CostContent({ data, activeProvider }: { data: CostCommandData; activePr
         </div>
       </div>
 
-      {subscriptionQuota && (
-        <section className="space-y-2">
-          <div>
-            <h3 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-              {t('chat:misc.subscriptionQuotaTitle')}
-            </h3>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {t('chat:misc.subscriptionQuotaSubtitle')}
-            </p>
-          </div>
-          <ProviderQuotaPanel quota={subscriptionQuota} />
-        </section>
-      )}
         </div>
       </details>
+
+      <section className="space-y-2">
+        <h3 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+          {t('chat:misc.subscriptionQuotaTitle')}
+        </h3>
+        {subscriptionQuota ? (
+          <>
+            <p className="text-xs text-muted-foreground">{t('chat:misc.subscriptionQuotaSubtitle')}</p>
+            <ProviderQuotaPanel quota={subscriptionQuota} />
+          </>
+        ) : (
+          <p role="status" className="text-xs text-muted-foreground">
+            {loading ? t('chat:misc.subscriptionQuotaLoading') : t('chat:misc.subscriptionQuotaUnavailable')}
+          </p>
+        )}
+      </section>
       <MagpieUsagePanel />
     </div>
   );
@@ -687,7 +689,7 @@ function CommandResultModal({
             />
           )}
           {payload?.kind === 'cost' && (
-            <CostContent data={payload.data as CostCommandData} activeProvider={activeProvider} />
+            <CostContent data={payload.data as CostCommandData} />
           )}
           {payload?.kind === 'status' && <StatusContent data={payload.data as StatusCommandData} />}
         </div>
