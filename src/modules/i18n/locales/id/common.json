@@ -92,7 +92,7 @@
     "loading": "Memuat CloudCLI",
     "settingUpWorkspace": "Menyiapkan workspace...",
     "chooseProject": "Pilih Proyek",
-    "selectProjectDescription": "Pilih proyek dari sidebar untuk mulai coding dengan CloudCLI. Setiap proyek berisi sesi chat dan riwayat file.",
+    "selectProjectDescription": "Pilih proyek dari sidebar untuk melihat sesi chat dan riwayat filenya.",
     "tip": "Tips",
     "createProjectMobile": "Ketuk tombol menu di atas untuk mengakses proyek",
     "createProjectDesktop": "Klik + di sidebar untuk membuat proyek baru",

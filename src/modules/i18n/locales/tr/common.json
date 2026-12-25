@@ -92,7 +92,7 @@
     "loading": "CloudCLI Yükleniyor",
     "settingUpWorkspace": "Çalışma alanın hazırlanıyor...",
     "chooseProject": "Projeni Seç",
-    "selectProjectDescription": "CloudCLI ile kodlamaya başlamak için kenar çubuğundan bir proje seç. Her proje kendi sohbet oturumlarını ve dosya geçmişini içerir.",
+    "selectProjectDescription": "Sohbet oturumlarını ve dosya geçmişini görmek için kenar çubuğundan bir proje seç.",
     "tip": "İpucu",
     "createProjectDesktop": "Yeni bir proje oluşturmak için kenar çubuğunda + simgesine tıkla",
     "openProjectList": "Proje Listesini Aç",

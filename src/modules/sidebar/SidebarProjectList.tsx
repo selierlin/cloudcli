@@ -72,7 +72,7 @@ export default function SidebarProjectList({
   const showProjects = !isLoading && projects.length > 0 && filteredProjects.length > 0;
 
   return (
-      <div ref={listRef} className="pb-safe-area-inset-bottom space-y-2">
+      <div ref={listRef} className="space-y-2 pb-safe-area-inset-bottom">
         {!showProjects
           ? state
           : filteredProjects.map((project) => {

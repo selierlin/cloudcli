@@ -92,7 +92,7 @@
     "loading": "CloudCLI wird geladen",
     "settingUpWorkspace": "Arbeitsbereich wird eingerichtet...",
     "chooseProject": "Projekt auswählen",
-    "selectProjectDescription": "Wähl ein Projekt aus der Seitenleiste, um mit CloudCLI zu programmieren. Jedes Projekt enthält deine Chat-Sitzungen und den Dateiverlauf.",
+    "selectProjectDescription": "Wähl ein Projekt aus der Seitenleiste, um seine Chat-Sitzungen und den Dateiverlauf zu sehen.",
     "tip": "Tipp",
     "createProjectDesktop": "Klicke in der Seitenleiste auf +, um ein neues Projekt zu erstellen",
     "openProjectList": "Projektliste öffnen",

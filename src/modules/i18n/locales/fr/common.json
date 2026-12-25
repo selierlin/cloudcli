@@ -92,7 +92,7 @@
     "loading": "Chargement de CloudCLI",
     "settingUpWorkspace": "Préparation de votre espace de travail...",
     "chooseProject": "Choisissez votre projet",
-    "selectProjectDescription": "Sélectionnez un projet dans la barre latérale pour commencer à coder avec CloudCLI. Chaque projet contient vos sessions de chat et l'historique des fichiers.",
+    "selectProjectDescription": "Sélectionnez un projet dans la barre latérale pour voir ses sessions de chat et l'historique des fichiers.",
     "tip": "Astuce",
     "createProjectDesktop": "Cliquez sur + dans la barre latérale pour créer un projet",
     "openProjectList": "Ouvrir la liste des projets",

@@ -98,7 +98,7 @@
     "loading": "CloudCLI を読み込んでいます",
     "settingUpWorkspace": "ワークスペースを準備しています...",
     "chooseProject": "プロジェクトを選択",
-    "selectProjectDescription": "サイドバーからプロジェクトを選択して、CloudCLIとコーディングを始めましょう。各プロジェクトにはチャットセッションとファイル履歴が含まれています。",
+    "selectProjectDescription": "サイドバーからプロジェクトを選択して、チャットセッションとファイル履歴を表示します。",
     "tip": "ヒント",
     "createProjectDesktop": "サイドバーの「+」をクリックしてプロジェクトを作成できます",
     "openProjectList": "プロジェクト一覧を開く",

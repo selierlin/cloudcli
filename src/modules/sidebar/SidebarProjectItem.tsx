@@ -272,7 +272,7 @@ function SidebarProjectItem({
       // Lets useRevealProjectBlock scroll to this group by id rather than by
       // position, which a filtered or reordered list would invalidate.
       data-project-id={project.projectId}
-      className={isDeleting ? 'opacity-50 pointer-events-none' : undefined}
+      className={isDeleting ? 'pointer-events-none opacity-50' : undefined}
     >
       {/* The opaque background is what makes this row's `hover:bg-accent/50`
           safe: without it a pinned header turns translucent on hover and the
