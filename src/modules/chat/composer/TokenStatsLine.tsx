@@ -101,6 +101,8 @@ const formatHitPercent = (hitTokens: number, promptTokens: number) => {
  * context occupancy, its cache-hit rate and a way into the full breakdown. It
  * stays a compact reading because the number is read in passing; clicking it
  * opens the same details a dedicated button used to hide behind one more click.
+ * Below sm only the used count is visible, matching the former
+ * TokenUsageSummary's mobile reading without crowding the composer tools.
  */
 function TokenStatsLine({ usage, provider, onShowDetails }: TokenStatsLineProps) {
   const { t } = useTranslation();
@@ -134,23 +136,23 @@ function TokenStatsLine({ usage, provider, onShowDetails }: TokenStatsLineProps)
       <span className="shrink-0 tabular-nums">
         {formatTokenCount(usedTokens)}
         {contextWindow > 0 && (
-          <span className="text-muted-foreground/60"> / {formatTokenCount(contextWindow)}</span>
+          <span className="hidden text-muted-foreground/60 sm:inline"> / {formatTokenCount(contextWindow)}</span>
         )}
-        <span className="text-muted-foreground/60"> {t('chat:misc.tokensLabel', { count: usedTokens })}</span>
+        <span className="hidden text-muted-foreground/60 sm:inline"> {t('chat:misc.tokensLabel', { count: usedTokens })}</span>
       </span>
 
       {contextPercent !== null && (
-        <>
+        <span className="hidden items-center gap-1.5 sm:inline-flex">
           <span aria-hidden className="shrink-0 text-muted-foreground/40">·</span>
           <span className="shrink-0 tabular-nums">{contextPercent}%</span>
-        </>
+        </span>
       )}
 
       {hitPercent !== null && (
-        <>
+        <span className="hidden min-w-0 items-center gap-1.5 sm:inline-flex">
           <span aria-hidden className="shrink-0 text-muted-foreground/40">·</span>
           <span className="min-w-0 truncate">{t('chat:misc.cacheHitRate', { percent: hitPercent })}</span>
-        </>
+        </span>
       )}
     </button>
   );

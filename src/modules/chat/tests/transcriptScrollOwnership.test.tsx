@@ -987,6 +987,90 @@ describe('search jump ownership', () => {
     );
     assert.equal(frameCallbacks.size, 0, 'and must not leave a landing loop armed');
   });
+
+  it('hands the viewport to the reader once a jump lands off the tail', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(30)]]);
+    const store = createStore(messages, { hasMore: true, total: 500 });
+    const searchSession = {
+      id: SESSION_A,
+      __searchTargetSnippet: 'message 12',
+      __searchTargetTimestamp: '2026-01-01T00:00:12.000Z',
+    } as unknown as ProjectSession;
+
+    const { result, rerender } = await renderChatSessionState({ session: searchSession, store });
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    await act(async () => {
+      rerender({ session: searchSession, isActive: true });
+    });
+    const targetRow = createScrollAwareRow(container, 1000, 50, '2026-01-01T00:00:12.000Z');
+    container.element.appendChild(targetRow);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    drainSettleLoop();
+    assert.equal(container.element.scrollTop, 775, 'the jump lands on the row');
+    assert.equal(
+      result.current.isUserScrolledUp,
+      true,
+      'the reader asked for this row, so the follow must stand down',
+    );
+
+    // Dragging down toward the tail to read on, then lifting the finger partway:
+    // the lift must not resume the follow and pull the viewport to the bottom.
+    container.writes.length = 0;
+    await act(async () => {
+      container.element.dispatchEvent(new TouchEvent('touchstart'));
+      container.element.scrollTop = 900;
+      container.writes.length = 0;
+      container.element.dispatchEvent(new TouchEvent('touchmove'));
+      container.element.dispatchEvent(new Event('scroll'));
+      await Promise.resolve();
+    });
+    assert.deepEqual(container.writes, [], 'the drag owns the viewport');
+    await act(async () => {
+      container.element.dispatchEvent(new TouchEvent('touchend'));
+    });
+    assert.deepEqual(
+      container.writes,
+      [],
+      'a lift after the jump must leave the reader where the drag stopped',
+    );
+  });
+
+  it('restores the follow when a jump lands back on the tail from a latched viewport', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(30)]]);
+    const store = createStore(messages, { hasMore: true, total: 500 });
+    const searchSession = {
+      id: SESSION_A,
+      __searchTargetSnippet: 'message 29',
+      __searchTargetTimestamp: '2026-01-01T00:00:29.000Z',
+    } as unknown as ProjectSession;
+
+    const { result, rerender } = await renderChatSessionState({ session: searchSession, store });
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    await act(async () => {
+      rerender({ session: searchSession, isActive: true });
+      result.current.setIsUserScrolledUp(true);
+    });
+    const targetRow = createScrollAwareRow(container, 4850, 50, '2026-01-01T00:00:29.000Z');
+    container.element.appendChild(targetRow);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    drainSettleLoop();
+    // jsdom does not clamp writes, so the restored follow may write past the
+    // real maximum; the viewport is on the tail either way.
+    assert.ok(container.element.scrollTop >= 4500, 'the jump lands on the tail');
+    assert.equal(
+      result.current.isUserScrolledUp,
+      false,
+      'a landing on the tail hands the viewport back to the follow',
+    );
+  });
 });
 
 describe('paging at the top of the loaded window', () => {

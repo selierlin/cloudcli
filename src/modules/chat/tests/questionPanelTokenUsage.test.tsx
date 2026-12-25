@@ -148,3 +148,15 @@ test('question pending: the input is gone but the token usage stays and opens th
 
   assert.equal(onShowTokenUsage.mock.calls.length, 1, 'clicking it opens the token breakdown');
 });
+
+test('token usage stays visible in the native mobile shell', () => {
+  const capacitor = window as unknown as { Capacitor?: unknown };
+  capacitor.Capacitor = { isNativePlatform: () => true };
+  try {
+    render(<UiPreferencesProvider><ChatComposer {...props({})} /></UiPreferencesProvider>);
+
+    assert.equal(tokenUsageButtons().length, 1, 'the mobile app no longer hides the token entry');
+  } finally {
+    delete capacitor.Capacitor;
+  }
+});

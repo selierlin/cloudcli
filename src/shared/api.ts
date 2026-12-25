@@ -8,6 +8,7 @@ import { IS_PLATFORM } from '@/shared/utils';
 import { readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
 import type {
   McpTestConnectionInput,
+  MagpieUsagePeriod,
   ScheduledTaskInput,
   SessionMessagesRequestOptions,
   ShareTitleSeed,
@@ -535,6 +536,8 @@ export const api = {
 
   // Provider (coding agent) endpoints — models, capabilities, sessions, MCP, skills.
   providers: {
+    magpieUsage: (period: MagpieUsagePeriod, refresh = false, signal?: AbortSignal) =>
+      get('/api/providers/magpie/usage' + query({ period, refresh }), { signal }),
     capabilities: () => get('/api/providers/capabilities'),
     available: () => get('/api/providers/available'),
     authStatus: (provider: string) =>

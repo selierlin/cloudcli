@@ -102,3 +102,22 @@ test('command prefix follows the /skill:name syntax', async () => {
     assert.equal(skills[0].command, '/skill:alpha');
   });
 });
+
+test('discovers .agents/skills in ancestor folders up to the nearest git root', async () => {
+  await withIsolatedSkills(async (root) => {
+    const repo = path.join(root, 'repo');
+    const workspace = path.join(repo, 'packages', 'app');
+    await mkdir(path.join(repo, '.git'), { recursive: true });
+    await mkdir(path.join(workspace, '.agents', 'skills', 'local'), { recursive: true });
+    await writeFile(path.join(workspace, '.agents', 'skills', 'local', 'SKILL.md'), skillMd('local', 'Local skill'));
+    await mkdir(path.join(repo, 'packages', '.agents', 'skills', 'middle'), { recursive: true });
+    await writeFile(path.join(repo, 'packages', '.agents', 'skills', 'middle', 'SKILL.md'), skillMd('middle', 'Middle skill'));
+    await mkdir(path.join(repo, '.agents', 'skills', 'top'), { recursive: true });
+    await writeFile(path.join(repo, '.agents', 'skills', 'top', 'SKILL.md'), skillMd('top', 'Top skill'));
+
+    const skills = await new PiSkillsProvider().listSkills({ workspacePath: workspace });
+    const commands = skills.map((skill) => skill.command).sort();
+    assert.deepEqual(commands, ['/skill:local', '/skill:middle', '/skill:top']);
+    assert.ok(skills.every((skill) => skill.scope === 'repo'));
+  });
+});

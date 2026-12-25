@@ -6,7 +6,7 @@ import { SkillsProvider } from '@/modules/providers/shared/skills/skills.provide
 import type { ProviderSkill, ProviderSkillListOptions, ProviderSkillSource } from '@/shared/types.js';
 import {
   addUniqueProviderSkillSource,
-  findTopmostGitRoot,
+  findNearestGitRoot,
   readProviderSkillMarkdownDefinitionFromContent,
 } from '@/shared/utils.js';
 import { getPiAgentDir } from '@/modules/providers/list/pi/pi-models.provider.js';
@@ -76,7 +76,7 @@ export class PiSkillsProvider extends SkillsProvider {
   protected async getSkillSources(workspacePath: string): Promise<ProviderSkillSource[]> {
     const sources: ProviderSkillSource[] = [];
     const seenRootDirs = new Set<string>();
-    const repoRoot = await findTopmostGitRoot(workspacePath);
+    const repoRoot = await findNearestGitRoot(workspacePath);
 
     // User roots always load.
     addUniqueProviderSkillSource(sources, seenRootDirs, {
@@ -101,21 +101,29 @@ export class PiSkillsProvider extends SkillsProvider {
       recursive: true,
       commandForSkill: piSkillCommand,
     });
-    addUniqueProviderSkillSource(sources, seenRootDirs, {
-      scope: 'repo',
-      rootDir: path.join(workspacePath, '.agents', 'skills'),
-      recursive: true,
-      commandForSkill: piSkillCommand,
-    });
-
-    // Pi also walks `.agents/skills` from the cwd up to the topmost git root.
-    if (repoRoot && repoRoot !== workspacePath) {
-      addUniqueProviderSkillSource(sources, seenRootDirs, {
-        scope: 'repo',
-        rootDir: path.join(repoRoot, '.agents', 'skills'),
-        recursive: true,
-        commandForSkill: piSkillCommand,
-      });
+    // Pi walks `.agents/skills` from the cwd upward, stopping at the nearest
+    // git root (or the filesystem root outside a repo). `~/.agents/skills` is
+    // skipped here because the user source above already lists it.
+    const userAgentsSkillsDir = path.resolve(os.homedir(), '.agents', 'skills');
+    let walkDir = path.resolve(workspacePath);
+    while (true) {
+      const rootDir = path.join(walkDir, '.agents', 'skills');
+      if (rootDir !== userAgentsSkillsDir) {
+        addUniqueProviderSkillSource(sources, seenRootDirs, {
+          scope: 'repo',
+          rootDir,
+          recursive: true,
+          commandForSkill: piSkillCommand,
+        });
+      }
+      if (repoRoot && walkDir === path.resolve(repoRoot)) {
+        break;
+      }
+      const parentDir = path.dirname(walkDir);
+      if (parentDir === walkDir) {
+        break;
+      }
+      walkDir = parentDir;
     }
 
     return sources;

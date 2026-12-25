@@ -4,6 +4,7 @@ import {
   Activity,
   BadgeCheck,
   CircleHelp,
+  ChevronDown,
   Coins,
   Cpu,
   Gauge,
@@ -18,7 +19,8 @@ import {
   X,
 } from 'lucide-react';
 
-import { Badge, Button, Dialog, DialogContent, DialogTitle, Input } from '@/shared/ui';
+import { useProviderQuota } from '@/shared/hooks/useProviderQuota';
+import { Badge, Button, Dialog, DialogContent, DialogTitle, Input, ProviderQuotaPanel } from '@/shared/ui';
 import type {
   LLMProvider,
   ProviderModelActions,
@@ -26,6 +28,7 @@ import type {
   ProviderModelsDefinition,CommandModalPayload,CostCommandData,HelpCommandData,ModelCommandData,StatusCommandData
 } from '@/shared/types';
 import ModelLibraryPanel from '@/modules/chat/modals/ModelLibraryPanel';
+import { MagpieUsagePanel } from '@/modules/chat/modals/MagpieUsagePanel';
 
 type CommandResultModalProps = {
   payload: CommandModalPayload | null;
@@ -424,7 +427,12 @@ function ModelsContent({
   );
 }
 
-function CostContent({ data }: { data: CostCommandData }) {
+function CostContent({ data, activeProvider }: { data: CostCommandData; activeProvider: LLMProvider }) {
+  const { t } = useTranslation();
+  const { quota } = useProviderQuota(activeProvider === 'codex' ? 'codex' : null);
+  // Rendered only when the account reports one: an API-key login has no
+  // subscription windows, so the section stays absent rather than empty.
+  const subscriptionQuota = quota && (quota.windows.length > 0 || quota.credits) ? quota : null;
   const used = Number(data.tokenUsage?.used ?? 0);
   const total = Number(data.tokenUsage?.total ?? 0);
   const model = data.model || 'Unknown';
@@ -468,7 +476,19 @@ function CostContent({ data }: { data: CostCommandData }) {
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="h-full space-y-4 overflow-y-auto pr-1">
+      <details className="group/session rounded-xl border border-border/70" data-testid="session-token-details">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2.5 [&::-webkit-details-marker]:hidden">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-foreground">{t('chat:magpieUsage.currentSession')}</p>
+            <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{provider} · {model}</p>
+          </div>
+          <span className="flex shrink-0 items-center gap-2 text-sm font-semibold tabular-nums text-foreground">
+            {formatNumber(used)}<span className="text-[11px] font-normal text-muted-foreground">Token</span>
+            <ChevronDown className="h-3.5 w-3.5 text-muted-foreground transition-transform group-open/session:rotate-180" />
+          </span>
+        </summary>
+        <div className="space-y-3 border-t border-border/60 p-3">
       <div className="overflow-hidden rounded-2xl border border-border/70 bg-background/75">
         {usageRows.map((row) => {
           const Icon = row.icon;
@@ -502,6 +522,23 @@ function CostContent({ data }: { data: CostCommandData }) {
           </div>
         </div>
       </div>
+
+      {subscriptionQuota && (
+        <section className="space-y-2">
+          <div>
+            <h3 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+              {t('chat:misc.subscriptionQuotaTitle')}
+            </h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t('chat:misc.subscriptionQuotaSubtitle')}
+            </p>
+          </div>
+          <ProviderQuotaPanel quota={subscriptionQuota} />
+        </section>
+      )}
+        </div>
+      </details>
+      <MagpieUsagePanel />
     </div>
   );
 }
@@ -595,7 +632,7 @@ function CommandResultModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex h-[min(92dvh,48rem)] w-[calc(100vw-1rem)] max-w-5xl flex-col overflow-hidden rounded-3xl border-border/80 bg-popover/95 p-0 shadow-2xl backdrop-blur-xl sm:w-[min(94vw,64rem)]">
+      <DialogContent className={'flex w-[calc(100vw-1rem)] max-w-5xl flex-col overflow-hidden rounded-3xl border-border/80 bg-popover/95 p-0 shadow-2xl backdrop-blur-xl ' + (kind === 'cost' ? 'h-[min(92dvh,54rem)] sm:w-[min(94vw,48rem)]' : 'h-[min(92dvh,48rem)] sm:w-[min(94vw,64rem)]')}>
         <DialogTitle>{activeMeta?.title || t('chat:misc.modalMeta.commandResult')}</DialogTitle>
 
         <div
@@ -649,7 +686,9 @@ function CommandResultModal({
               onSelectProviderModel={onSelectProviderModel}
             />
           )}
-          {payload?.kind === 'cost' && <CostContent data={payload.data as CostCommandData} />}
+          {payload?.kind === 'cost' && (
+            <CostContent data={payload.data as CostCommandData} activeProvider={activeProvider} />
+          )}
           {payload?.kind === 'status' && <StatusContent data={payload.data as StatusCommandData} />}
         </div>
 

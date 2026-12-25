@@ -29,6 +29,7 @@ export { Dialog, DialogTrigger, DialogContent, DialogTitle } from '@/shared/ui/D
 export { Input } from '@/shared/ui/Input';
 export { LLMProviderLogo } from '@/shared/ui/LLMProviderLogo';
 export { PillBar, Pill } from '@/shared/ui/PillBar';
+export { ProviderQuotaPanel } from '@/shared/ui/ProviderQuotaPanel';
 export { ScrollArea } from '@/shared/ui/ScrollArea';
 export { Select } from '@/shared/ui/Select';
 export { default as SettingsToggle } from '@/shared/ui/SettingsToggle';

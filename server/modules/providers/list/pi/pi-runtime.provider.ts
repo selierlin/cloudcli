@@ -1,4 +1,6 @@
+import crypto from 'node:crypto';
 import { promises as fsp } from 'node:fs';
+import path from 'node:path';
 
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
 import { reportUnknownProviderEvent } from '@/modules/providers/services/unknown-provider-events.service.js';
@@ -24,6 +26,7 @@ import {
 } from '@/shared/utils.js';
 
 import { getPiCommand } from './pi-auth.provider.js';
+import { getPiAgentDir } from './pi-models.provider.js';
 import { PiRpcConnection, type PiRpcExitInfo } from './pi-rpc-connection.js';
 import {
   PiRpcConnectionPool,
@@ -131,6 +134,7 @@ export const piRuntime: IProviderRuntime = {
     let resolvedModel: string | undefined;
     let workingDir: string;
     let providerSessionId: string | null;
+    let mcpDigest: string;
     try {
       resolvedModel = await context.resolveResumeModel(appSessionId, options.model);
       workingDir = typeof options.cwd === 'string' && options.cwd
@@ -139,6 +143,7 @@ export const piRuntime: IProviderRuntime = {
           ? options.projectPath
           : process.cwd();
       providerSessionId = context.resolveProviderSessionId(appSessionId);
+      mcpDigest = await readPiMcpConfigDigest(workingDir);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       writer.send(createNormalizedMessage({
@@ -169,6 +174,7 @@ export const piRuntime: IProviderRuntime = {
         effort: options.effort,
         permissionMode: options.permissionMode,
         workingDir,
+        mcpDigest,
       };
       const signature = buildLaunchSignature(launch);
 
@@ -273,7 +279,32 @@ type PiLaunch = {
   effort: unknown;
   permissionMode: unknown;
   workingDir: string;
+  /** Digest of the MCP files Pi reads at process start; a change rebuilds the pooled process. */
+  mcpDigest: string;
 };
+
+/**
+ * Digest of the MCP config files Pi reads when a process starts: the user's
+ * `<agentDir>/mcp.json` and the project's `.pi/mcp.json` (when present).
+ * Pi loads MCP servers once per process, so the digest goes into the launch
+ * signature: an edit changes it, `acquire` replaces the process on the next
+ * turn, and the replacement resumes the session with `--session` and the new
+ * servers instead of keeping the old tool list.
+ */
+async function readPiMcpConfigDigest(workingDir: string): Promise<string> {
+  const files = [
+    path.join(getPiAgentDir(), 'mcp.json'),
+    path.join(workingDir, '.pi', 'mcp.json'),
+  ];
+  const contents = await Promise.all(files.map(async (file) => {
+    try {
+      return await fsp.readFile(file, 'utf8');
+    } catch {
+      return '';
+    }
+  }));
+  return crypto.createHash('sha256').update(JSON.stringify(contents)).digest('hex');
+}
 
 /** What one turn sends: the prompt text plus native image blocks. */
 type PiPromptPayload = {
@@ -294,6 +325,7 @@ function buildLaunchSignature(launch: PiLaunch): string {
     typeof launch.effort === 'string' && launch.effort !== 'default' ? launch.effort : null,
     launch.permissionMode === 'readonly' ? 'readonly' : 'default',
     launch.workingDir,
+    launch.mcpDigest,
   ]);
 }
 

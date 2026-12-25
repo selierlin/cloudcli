@@ -1595,6 +1595,71 @@ export type ProviderAuthStatusMap = Record<LLMProvider, ProviderAuthStatus>;
 
 // ---------------------------
 
+//----------------- MAGPIE USAGE AND QUOTAS ------------
+
+/** Calendar period selected in the token dialog; interpreted in the Magpie server's timezone. */
+export type MagpieUsagePeriod = 'today' | '7d' | '30d';
+
+/** One vendor quota window. Null percentages mean text, wallet, unlimited or an unread reset, never zero allowance. Amount is consumption, balance is headroom, and timestamps retain Magpie's RFC 3339 format. */
+export type MagpieQuotaWindow = {
+  name: string;
+  usedPercent: number | null;
+  remainingPercent: number | null;
+  amount: number | null;
+  limit: number | null;
+  unit: string | null;
+  balance: number | null;
+  display: string | null;
+  unlimited: boolean;
+  aside: boolean;
+  resetsAt: string | null;
+  notReadSince: string | null;
+};
+
+/** Account-level reading returned by Magpie. A failed refresh can retain a snapshot from readAt; account labels are masked and ids are fingerprints, never credentials. */
+export type MagpieAccountQuota = {
+  id: string;
+  label: string | null;
+  plan: string | null;
+  balance: string | null;
+  readAt: string | null;
+  error: string | null;
+  stale: boolean;
+  last: boolean;
+  windows: MagpieQuotaWindow[];
+};
+
+/** One upstream supplier, independent of CloudCLI's agent type. Usage is the selected period's request ledger; quotas are account snapshots and creditTotals only sum independent, counted windows. */
+export type MagpieProviderUsage = {
+  id: string;
+  name: string;
+  usage: {
+    calls: number;
+    tokens: number;
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    costUsd: number;
+    unpriced: number;
+    credits: number | null;
+  } | null;
+  accounts: MagpieAccountQuota[];
+  creditTotals: { name: string; unit: string; used: number; limit: number; remaining: number; accountCount: number }[];
+};
+
+/** Compact snapshot for the token dialog. Independent usage/ quota failures retain the other section; available=false means the configured gateway did not identify itself as Magpie. fetchedAt is retrieval time, not the vendor's reading time. */
+export type MagpieUsageSnapshot = {
+  available: boolean;
+  period: MagpieUsagePeriod;
+  fetchedAt: number;
+  usageError: string | null;
+  quotaError: string | null;
+  providers: MagpieProviderUsage[];
+};
+
+// ---------------------------
+
 //----------------- PROVIDER QUOTA ------------
 
 /** One rolling rate-limit window reported by a provider account; `usedPercent` is consumption of that window, not a billed amount, so it matches the figure the provider's own CLI shows its user. */

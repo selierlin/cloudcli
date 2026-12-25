@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -360,6 +360,53 @@ test('a second turn reuses the session process instead of spawning another', asy
   await piRuntime.run('Two', { sessionId: 'app-1', projectPath: process.cwd() }, makeWriter(second), makeContext(new Map()));
   assert.equal(second.some((entry) => entry.kind === 'session_created'), false);
   assert.equal(second.find((entry) => entry.kind === 'complete')?.exitCode, 0);
+});
+
+test('editing a Pi MCP config rebuilds the pooled process on the next turn', async () => {
+  const agentDir = await mkdtemp(path.join(os.tmpdir(), 'pi-agent-'));
+  const projectDir = await mkdtemp(path.join(os.tmpdir(), 'pi-project-'));
+  const mcpFile = path.join(agentDir, 'mcp.json');
+  const projectMcpFile = path.join(projectDir, '.pi', 'mcp.json');
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  process.env.PI_COMMAND = MOCK_CLI;
+  process.env.MOCK_MODE = 'success';
+  await writeFile(mcpFile, JSON.stringify({ mcpServers: { a: { command: 'x' } } }));
+
+  try {
+    const sessions = new Map<string, string | null>([['app-mcp', 'existing-uuid']]);
+    await withArgsFile(async (argsFile) => {
+      await piRuntime.run('One', { sessionId: 'app-mcp', projectPath: projectDir }, makeWriter([]), makeContext(sessions));
+      assert.ok(await readArgs(argsFile));
+
+      // Same config: the process is reused, so no new process writes the args file.
+      await rm(argsFile, { force: true });
+      await piRuntime.run('Two', { sessionId: 'app-mcp', projectPath: projectDir }, makeWriter([]), makeContext(sessions));
+      await assert.rejects(readArgs(argsFile));
+
+      // Editing the user-level mcp.json must rebuild the process and resume the session.
+      await writeFile(mcpFile, JSON.stringify({ mcpServers: { a: { command: 'x' }, b: { url: 'http://localhost:1/mcp' } } }));
+      const third: Captured[] = [];
+      await piRuntime.run('Three', { sessionId: 'app-mcp', projectPath: projectDir }, makeWriter(third), makeContext(sessions));
+      const userArgs = await readArgs(argsFile);
+      assert.ok(userArgs.includes('--session'));
+      assert.ok(userArgs.includes('existing-uuid'));
+      assert.equal(third.find((entry) => entry.kind === 'complete')?.exitCode, 0);
+
+      // A project `.pi/mcp.json` edit is part of the same signature.
+      await rm(argsFile, { force: true });
+      await mkdir(path.dirname(projectMcpFile), { recursive: true });
+      await writeFile(projectMcpFile, JSON.stringify({ mcpServers: { c: { command: 'y' } } }));
+      const fourth: Captured[] = [];
+      await piRuntime.run('Four', { sessionId: 'app-mcp', projectPath: projectDir }, makeWriter(fourth), makeContext(sessions));
+      const projectArgs = await readArgs(argsFile);
+      assert.ok(projectArgs.includes('--session'));
+      assert.equal(fourth.find((entry) => entry.kind === 'complete')?.exitCode, 0);
+    });
+  } finally {
+    delete process.env.PI_CODING_AGENT_DIR;
+    await rm(agentDir, { recursive: true, force: true });
+    await rm(projectDir, { recursive: true, force: true });
+  }
 });
 
 test('steer queues a message into the running turn and settles its echo', async () => {

@@ -1195,6 +1195,31 @@ export async function findTopmostGitRoot(startPath: string): Promise<string | nu
 }
 
 /**
+ * Finds the nearest git worktree root visible from a starting directory.
+ *
+ * Pi and OMP project skill discovery walks upward from the launch folder only
+ * as far as the first `.git` marker, unlike {@link findTopmostGitRoot} which
+ * keeps climbing through nested worktrees. Used by the Pi and OMP skills
+ * providers so their ancestor walk stops where the CLIs stop.
+ */
+export async function findNearestGitRoot(startPath: string): Promise<string | null> {
+  let currentPath = path.resolve(startPath);
+
+  while (true) {
+    if (await hasGitMarker(currentPath)) {
+      return currentPath;
+    }
+
+    const parentPath = path.dirname(currentPath);
+    if (parentPath === currentPath) {
+      return null;
+    }
+
+    currentPath = parentPath;
+  }
+}
+
+/**
  * Adds one provider skill source after normalizing and de-duplicating its root.
  *
  * Provider skill lookup rules often point at overlapping folders (for example a

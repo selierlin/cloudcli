@@ -45,6 +45,8 @@ import { sideQuestionStore, useSideQuestions } from '@/modules/chat/hooks/useSid
 import { mergeSideQuestions } from '@/modules/chat/utils/sideQuestions';
 
 const INITIAL_VISIBLE_MESSAGES = 100;
+/** Gap to the tail still counted as reading the bottom. */
+const NEAR_TAIL_GAP_PX = 50;
 const MAX_INITIAL_FILL_STEPS = 8;
 /** Bounded wait for the opening pane and its first rows to lay out. */
 const INITIAL_FILL_LAYOUT_WAIT_FRAMES = 30;
@@ -741,38 +743,6 @@ export function useChatSessionState({
     }
     anchorSettleRef.current = null;
   }, []);
-  /**
-   * Claims the viewport for one scripted landing. A newer claim (the next hit,
-   * a different jump) or a cancel stands the older loop down on its next frame,
-   * so only one landing ever writes.
-   */
-  const claimTranscriptJump = useCallback((): TranscriptJumpClaim => {
-    jumpGenerationRef.current += 1;
-    const generation = jumpGenerationRef.current;
-    jumpActiveRef.current = true;
-    return {
-      canContinue: () => jumpGenerationRef.current === generation,
-      release: () => {
-        if (jumpGenerationRef.current === generation) jumpActiveRef.current = false;
-      },
-    };
-  }, []);
-  /**
-   * Drops a jump's claim on the viewport. Called when the reader asks for the
-   * tail, when the session changes, and when the jump itself has landed.
-   */
-  const cancelTranscriptJump = useCallback(() => {
-    jumpGenerationRef.current += 1;
-    jumpActiveRef.current = false;
-  }, []);
-  // Bound automatic work even if whole pages collapse into one process summary.
-  const initialFillStepsRef = useRef(MAX_INITIAL_FILL_STEPS);
-  const pendingInitialScrollRef = useRef(true);
-  const scrollPositionRef = useRef({ height: 0, top: 0 });
-  const loadAllFinishedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const loadAllOverlayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastLoadedSessionKeyRef = useRef<string | null>(null);
-
   const setIsUserScrolledUp = useCallback((next: boolean) => {
     isUserScrolledUpRef.current = next;
     if (next) {
@@ -791,6 +761,50 @@ export function useChatSessionState({
     }
     setIsUserScrolledUpState(next);
   }, []);
+  /**
+   * Claims the viewport for one scripted landing. A newer claim (the next hit,
+   * a different jump) or a cancel stands the older loop down on its next frame,
+   * so only one landing ever writes.
+   */
+  const claimTranscriptJump = useCallback((): TranscriptJumpClaim => {
+    jumpGenerationRef.current += 1;
+    const generation = jumpGenerationRef.current;
+    jumpActiveRef.current = true;
+    return {
+      canContinue: () => jumpGenerationRef.current === generation,
+      release: () => {
+        if (jumpGenerationRef.current !== generation) return;
+        jumpActiveRef.current = false;
+        // A landing away from the tail is the reader asking for that row, not
+        // for the newest one. Leaving the latch clear would hand the very next
+        // finger lift or layout commit to the follow, which would drag the
+        // viewport straight back to the bottom under them. A landing back on
+        // the tail restores the follow an upward scroll had latched off, or
+        // the reader would sit at the bottom while new rows never scroll.
+        const container = scrollContainerRef.current;
+        if (!container) return;
+        const gap = container.scrollHeight - container.scrollTop - container.clientHeight;
+        if (gap >= NEAR_TAIL_GAP_PX) setIsUserScrolledUp(true);
+        else if (isUserScrolledUpRef.current) setIsUserScrolledUp(false);
+      },
+    };
+  }, [setIsUserScrolledUp]);
+  /**
+   * Drops a jump's claim on the viewport. Called when the reader asks for the
+   * tail, when the session changes, and when the jump itself has landed.
+   */
+  const cancelTranscriptJump = useCallback(() => {
+    jumpGenerationRef.current += 1;
+    jumpActiveRef.current = false;
+  }, []);
+  // Bound automatic work even if whole pages collapse into one process summary.
+  const initialFillStepsRef = useRef(MAX_INITIAL_FILL_STEPS);
+  const pendingInitialScrollRef = useRef(true);
+  const scrollPositionRef = useRef({ height: 0, top: 0 });
+  const loadAllFinishedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadAllOverlayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastLoadedSessionKeyRef = useRef<string | null>(null);
+
   /**
    * Tracks the last processed value from `useProjectsState.newSessionTrigger`.
    *
@@ -1428,7 +1442,7 @@ export function useChatSessionState({
     const container = scrollContainerRef.current;
     if (!container) return false;
     const { scrollTop, scrollHeight, clientHeight } = container;
-    return scrollHeight - scrollTop - clientHeight < 50;
+    return scrollHeight - scrollTop - clientHeight < NEAR_TAIL_GAP_PX;
   }, []);
 
   /**

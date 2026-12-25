@@ -10,6 +10,7 @@ import { providerCliService } from '@/modules/providers/services/provider-cli.se
 import { providerMcpService } from '@/modules/providers/services/mcp.service.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { providerQuotaService } from '@/modules/providers/services/provider-quota.service.js';
+import { magpieUsageService } from '@/modules/providers/services/magpie-usage.service.js';
 import { providerSettingsSourceService } from '@/modules/providers/services/provider-settings-source.service.js';
 import { providerTokenUsageService } from '@/modules/providers/services/provider-token-usage.service.js';
 import { providerSkillsService } from '@/modules/providers/services/skills.service.js';
@@ -982,6 +983,22 @@ router.get(
   asyncHandler(async (_req: Request, res: Response) => {
     const providers = await providerAuthService.listInstalledProviders();
     res.json(createApiSuccessResponse({ providers }));
+  }),
+);
+
+/** Magpie suppliers are independent of the agent running the current session. */
+router.get(
+  '/magpie/usage',
+  asyncHandler(async (req: Request, res: Response) => {
+    const period = req.query.period ?? 'today';
+    if (period !== 'today' && period !== '7d' && period !== '30d') {
+      throw new AppError('period must be today, 7d or 30d.', { code: 'INVALID_MAGPIE_PERIOD', statusCode: 400 });
+    }
+    const refresh = req.query.refresh;
+    if (refresh !== undefined && refresh !== 'true' && refresh !== 'false') {
+      throw new AppError('refresh must be true or false.', { code: 'INVALID_MAGPIE_REFRESH', statusCode: 400 });
+    }
+    res.json(createApiSuccessResponse(await magpieUsageService.getUsage(period, refresh === 'true')));
   }),
 );
 
