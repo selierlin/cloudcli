@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Download, Loader2, Share2Icon } from 'lucide-react';
+import { ChevronRight, FileCode2, FileText, Download, Loader2, Share2Icon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -8,7 +8,7 @@ import {
   ShareTranscriptDialog,
   type TranscriptExportFormat,
 } from '@/modules/chat';
-import { SETTING_ROW_CLASS } from '@/shared/constants';
+import { SETTING_GROUP_CLASS, SETTING_ROW_CLASS } from '@/shared/constants';
 import { afterNextPaint } from '@/shared/utils';
 import type { ChatMessage, LLMProvider, Project } from '@/shared/types';
 
@@ -122,25 +122,25 @@ export default function QuickSettingsExportSection({
   const showSizeHint = messages.length >= 400 || estimatedBytes >= 512 * 1024;
 
   return (
-    <div className="space-y-1">
+    <div className={SETTING_GROUP_CLASS}>
       <button
         type="button"
         onClick={onToggle}
-        className={`${SETTING_ROW_CLASS} w-full cursor-pointer`}
+        aria-expanded={isOpen}
+        className={`${SETTING_ROW_CLASS} w-full text-left font-medium`}
       >
         <span className="flex items-center gap-2 text-sm text-foreground">
           <Download className="h-4 w-4 text-muted-foreground" />
           {t('quickSettings.export.title')}
         </span>
-        {isOpen ? (
-          <ChevronDown className="h-4 w-4 text-muted-foreground" />
-        ) : (
-          <ChevronRight className="h-4 w-4 text-muted-foreground" />
-        )}
+        <ChevronRight
+          aria-hidden
+          className={`h-4 w-4 shrink-0 text-muted-foreground motion-safe:transition-transform ${isOpen ? 'rotate-90' : ''}`}
+        />
       </button>
 
       {isOpen && (
-        <div className="space-y-1 pl-6">
+        <div className="divide-y divide-border/70 [&>p]:px-3 [&>p]:py-2">
           {tooLarge ? (
             // A refusal is an answer: the phone will not take the payload, so
             // offering the rows would only fail again. Say why instead.
@@ -148,8 +148,8 @@ export default function QuickSettingsExportSection({
               {t('quickSettings.export.tooLarge')}
             </p>
           ) : isLoading ? (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
+              <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />
               {t('quickSettings.export.loading')}
             </div>
           ) : messages.length === 0 ? (
@@ -171,15 +171,22 @@ export default function QuickSettingsExportSection({
                   onClick={() => { void handleExport(format.id); }}
                   disabled={isBusy}
                   aria-busy={pendingFormat === format.id}
-                  className={`${SETTING_ROW_CLASS} w-full ${isBusy ? 'cursor-default opacity-60' : 'cursor-pointer'}`}
+                  className={`${SETTING_ROW_CLASS} w-full text-left`}
                 >
                   {pendingFormat === format.id ? (
                     <span className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />
                       {t('quickSettings.export.generating', { format: format.label })}
                     </span>
                   ) : (
-                    <span className="text-sm text-foreground">{format.label}</span>
+                    <span className="flex items-center gap-2 text-sm text-foreground">
+                      {format.id === 'markdown' ? (
+                        <FileText aria-hidden className="h-4 w-4 text-muted-foreground" />
+                      ) : (
+                        <FileCode2 aria-hidden className="h-4 w-4 text-muted-foreground" />
+                      )}
+                      {format.label}
+                    </span>
                   )}
                 </button>
               ))}
@@ -187,10 +194,10 @@ export default function QuickSettingsExportSection({
                 type="button"
                 onClick={() => setShareOpen(true)}
                 disabled={isBusy}
-                className={`${SETTING_ROW_CLASS} w-full ${isBusy ? 'cursor-default opacity-60' : 'cursor-pointer'}`}
+                className={`${SETTING_ROW_CLASS} w-full text-left`}
               >
                 <span className="flex items-center gap-2 text-sm text-foreground">
-                  <Share2Icon className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                  <Share2Icon className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
                   {t('quickSettings.export.share')}
                 </span>
               </button>

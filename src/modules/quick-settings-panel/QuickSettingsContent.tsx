@@ -49,7 +49,7 @@ type QuickSettingsContentProps = {
  * every control identical and aligned on both edges at any panel width.
  */
 const SELECT_ROW_CLASS =
-  'flex flex-col gap-2 rounded-lg border border-transparent bg-muted/60 p-3 transition-colors hover:border-border hover:bg-accent';
+  'flex flex-col gap-1.5 px-3 py-2.5 hover:bg-muted/50 focus-within:bg-muted/50 motion-safe:transition-colors';
 
 type SelectRowProps = {
   icon: typeof Palette;
@@ -67,7 +67,7 @@ function SelectRow({ icon: Icon, label, value, onChange, children }: SelectRowPr
         <Icon className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
         {label}
       </span>
-      <Select className="w-full" value={value} onChange={(event) => onChange(event.target.value)}>
+      <Select className="w-full [&>select]:py-1.5" value={value} onChange={(event) => onChange(event.target.value)}>
         {children}
       </Select>
     </label>
@@ -119,11 +119,11 @@ export default function QuickSettingsContent({
   };
 
   return (
-    <div ref={autoHideScrollbarRef} className="flex-1 space-y-6 overflow-y-auto overflow-x-hidden bg-background p-4">
+    <div ref={autoHideScrollbarRef} className="flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-3 py-4">
       <QuickSettingsSection title={t('quickSettings.sections.appearance')}>
-        <div className={SETTING_ROW_CLASS}>
+        <div className={`${SETTING_ROW_CLASS} flex-wrap`}>
           <span className="flex items-center gap-2 text-sm text-foreground">
-            <SunMoon className="h-4 w-4 text-muted-foreground" />
+            <SunMoon className="h-4 w-4 shrink-0 text-muted-foreground" />
             {t('quickSettings.theme')}
           </span>
           <ThemeModeSelector />
@@ -171,7 +171,7 @@ export default function QuickSettingsContent({
               </span>
               <ChatFontNameField />
             </label>
-            <ChatFontHelp className="rounded-lg border border-border/60 bg-muted/40 px-3 py-2" />
+            <ChatFontHelp className="bg-muted/40 px-3 py-2" />
           </>
         )}
         <SelectRow
@@ -194,7 +194,7 @@ export default function QuickSettingsContent({
 
       <QuickSettingsSection title={t('quickSettings.sections.experimental')}>
         <div className={SETTING_ROW_CLASS}>
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5 pr-3">
+          <span className="flex min-w-0 flex-1 flex-col gap-1 [overflow-wrap:anywhere]">
             <span className="flex items-center gap-2 text-sm text-foreground">
               <FlaskConical className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
               {t('quickSettings.experimental.cursorPaging.label')}

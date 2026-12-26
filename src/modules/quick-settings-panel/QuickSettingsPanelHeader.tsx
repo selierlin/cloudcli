@@ -20,12 +20,12 @@ export default function QuickSettingsPanelHeader({
   const pinLabel = isPinned ? t('quickSettings.unpin') : t('quickSettings.pin');
 
   return (
-    <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/40 p-4">
-      <h3 className="flex items-center gap-2 text-lg font-semibold text-foreground">
-        <Settings2 className="h-5 w-5 text-muted-foreground" />
-        {t('quickSettings.title')}
+    <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-3">
+      <h3 className="flex min-w-0 items-center gap-2 pl-1 text-base font-semibold text-foreground">
+        <Settings2 className="h-4 w-4 shrink-0 text-primary" />
+        <span className="truncate">{t('quickSettings.title')}</span>
       </h3>
-      <div className="flex items-center gap-1">
+      <div className="flex shrink-0 items-center gap-1">
         {canPin && (
           <button
             type="button"
@@ -33,7 +33,7 @@ export default function QuickSettingsPanelHeader({
             aria-pressed={isPinned}
             aria-label={pinLabel}
             title={pinLabel}
-            className={`rounded-md p-1.5 transition-colors hover:bg-accent ${isPinned ? 'text-foreground' : 'text-muted-foreground'}`}
+            className={`rounded-lg p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-safe:transition-colors ${isPinned ? 'bg-primary text-primary-foreground hover:bg-primary/90' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}
           >
             {isPinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
           </button>
@@ -45,7 +45,7 @@ export default function QuickSettingsPanelHeader({
             onClick={onClose}
             aria-label={t('quickSettings.close')}
             title={t('quickSettings.close')}
-            className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-safe:transition-colors"
           >
             <X className="h-4 w-4" />
           </button>

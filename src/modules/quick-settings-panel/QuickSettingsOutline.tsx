@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Loader2, MessageSquare } from 'lucide-react';
+import { MessageSquare } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { useAutoHideScrollbar } from '@/shared/hooks/useAutoHideScrollbar';
@@ -16,6 +16,7 @@ function formatTime(date: Date): string {
   return new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(date);
 }
 
+/** Used by QuickSettingsPanelView to navigate the session in reverse chronological order. */
 export default function QuickSettingsOutline({
   items,
   isLoading,
@@ -29,23 +30,31 @@ export default function QuickSettingsOutline({
 
   if (isLoading) {
     return (
-      <div className="flex flex-1 items-center justify-center p-6">
-        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      <div aria-busy="true" className="flex-1 overflow-hidden p-3 motion-safe:animate-pulse">
+        {['w-4/5', 'w-full', 'w-2/3', 'w-3/4'].map((width) => (
+          <div key={width} aria-hidden className="flex gap-3 px-2 py-2.5">
+            <span className="mt-1 h-2 w-2 rounded-full bg-muted" />
+            <div className="flex-1 space-y-2">
+              <div className="h-2.5 w-14 rounded bg-muted" />
+              <div className={`h-3.5 rounded bg-muted ${width}`} />
+            </div>
+          </div>
+        ))}
       </div>
     );
   }
 
   if (rows.length === 0) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-        <MessageSquare className="h-6 w-6 text-muted-foreground" />
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+        <MessageSquare className="h-11 w-11 rounded-full bg-muted p-3 text-muted-foreground" />
         <p className="text-sm text-muted-foreground">{t('quickSettings.outline.empty')}</p>
       </div>
     );
   }
 
   return (
-    <div ref={autoHideScrollbarRef} className="flex-1 space-y-1 overflow-y-auto overflow-x-hidden p-2">
+    <div ref={autoHideScrollbarRef} className="flex-1 overflow-y-auto overflow-x-hidden p-3">
       {rows.map((item, index) => {
         // Server snippet is already capped at 80 chars; this slice is a
         // defensive safety net preserving the old jump contract exactly.
@@ -68,10 +77,15 @@ export default function QuickSettingsOutline({
               }
             }}
             title={label}
-            className="flex w-full flex-col gap-0.5 rounded-lg border border-transparent px-3 py-2 text-left transition-colors hover:border-border hover:bg-accent"
+            className="group relative flex w-full flex-col gap-1 rounded-lg py-2.5 pl-7 pr-2 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-safe:transition-colors"
           >
-            <span className="text-sm text-foreground">{label}</span>
-            {time && <span className="text-xs text-muted-foreground">{time}</span>}
+            <span aria-hidden className="absolute bottom-0 left-3 top-0 w-px bg-border group-first:top-[18px] group-last:bottom-[calc(100%-18px)]" />
+            <span
+              aria-hidden
+              className="absolute left-2 top-3.5 h-2 w-2 rounded-full border border-muted-foreground bg-background group-first:border-primary group-first:bg-primary group-hover:border-primary group-hover:bg-primary group-focus-visible:bg-primary"
+            />
+            {time && <time dateTime={timestamp} className="font-mono text-xs tabular-nums text-muted-foreground">{time}</time>}
+            <span className="line-clamp-3 text-sm text-foreground [overflow-wrap:anywhere]">{label}</span>
           </button>
         );
       })}

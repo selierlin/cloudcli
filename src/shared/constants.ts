@@ -263,12 +263,13 @@ export const MCP_CATALOG_FORM_PROVIDER: McpProvider = 'codex';
 
 //----------------- QUICK SETTINGS PANEL ROWS ------------
 
-/**
- * Class list for one row in the quick settings panel. Shared so plain rows and the clickable
- * toggle row (which appends `cursor-pointer`) stay visually identical.
- */
+/** Bordered groups in the preferences, export and MCP lists. */
+export const SETTING_GROUP_CLASS =
+  'divide-y divide-border/70 overflow-hidden rounded-xl border border-border bg-card';
+
+/** Shared spacing and interaction feedback for rows inside a drawer group. */
 export const SETTING_ROW_CLASS =
-  'flex items-center justify-between p-3 rounded-lg bg-muted/60 hover:bg-accent transition-colors border border-transparent hover:border-border';
+  'flex items-center justify-between gap-2 px-3 py-2.5 motion-safe:transition-colors hover:bg-muted/50 focus-within:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent';
 
 // ---------------------------
 

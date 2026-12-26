@@ -3,6 +3,7 @@ import { ListTree, Plug, Settings2 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { Pill, PillBar } from '@/shared/ui';
 import type { QuickSettingsTab } from '@/shared/types';
 import { getQuickSettingsTabId, getQuickSettingsTabPanelId } from '@/shared/utils';
 
@@ -43,13 +44,15 @@ export default function QuickSettingsTabs({ activeTab, onSelectTab }: QuickSetti
   };
 
   return (
-    <div role="tablist" aria-label={t('quickSettings.title')} className="flex border-b border-border">
+    <PillBar role="tablist" aria-label={t('quickSettings.title')} className="mx-3 mb-1 shrink-0 [container-type:inline-size]">
       {TABS.map(({ id, labelKey, icon: Icon }) => {
         const isActive = id === activeTab;
         return (
-          <button
+          <Pill
             key={id}
-            type="button"
+            isActive={isActive}
+            title={t(labelKey)}
+            aria-label={t(labelKey)}
             role="tab"
             id={getQuickSettingsTabId(id)}
             aria-selected={isActive}
@@ -58,17 +61,13 @@ export default function QuickSettingsTabs({ activeTab, onSelectTab }: QuickSetti
             tabIndex={isActive ? 0 : -1}
             onClick={() => onSelectTab(id)}
             onKeyDown={handleKeyDown}
-            className={`-mb-px flex min-w-0 flex-auto items-center justify-center gap-1 border-b-2 px-1 py-2 text-sm font-medium transition-colors ${
-              isActive
-                ? 'border-primary text-foreground'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
-            }`}
+            className="min-w-0 flex-auto shrink justify-center px-1 text-xs motion-reduce:transition-none"
           >
-            <Icon className="h-4 w-4 shrink-0" />
-            <span className="truncate" title={t(labelKey)}>{t(labelKey)}</span>
-          </button>
+            <Icon aria-hidden className={`h-4 w-4 shrink-0 ${isActive ? 'text-primary' : ''}`} />
+            <span className="hidden truncate [@container(min-width:260px)]:block">{t(labelKey)}</span>
+          </Pill>
         );
       })}
-    </div>
+    </PillBar>
   );
 }

@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 
+import { SETTING_GROUP_CLASS } from '@/shared/constants';
+
 type QuickSettingsSectionProps = {
   title: string;
   children: ReactNode;
@@ -14,10 +16,10 @@ export default function QuickSettingsSection({
 }: QuickSettingsSectionProps) {
   return (
     <div className={`space-y-2 ${className}`}>
-      <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+      <h4 className="px-1 text-xs font-semibold text-muted-foreground">
         {title}
       </h4>
-      {children}
+      <div className={SETTING_GROUP_CLASS}>{children}</div>
     </div>
   );
 }
