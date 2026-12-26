@@ -13,7 +13,7 @@ export default function ChatSettingsTab() {
   const setPreference = useSetUiPreference();
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <SettingsSection title={t('quickSettings.sections.toolDisplay')}>
         <SettingsCard divided>
           <SettingsRow

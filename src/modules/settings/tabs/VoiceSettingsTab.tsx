@@ -55,7 +55,7 @@ export default function VoiceSettingsTab() {
   const voiceOutputEnabled = preferences.voiceOutputEnabled;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <SettingsSection title={t('voiceSettings.title')} description={t('voiceSettings.description')}>
         <div className="space-y-3">
           <VoiceToggleRow

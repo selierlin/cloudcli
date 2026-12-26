@@ -55,7 +55,7 @@ export default function LanguageSelector({ compact = false }: LanguageSelectorPr
   // rather than importing it: the settings module already imports this selector,
   // so reaching back into it would make the two barrels import each other.
   return (
-    <div className="flex items-center justify-between gap-4 px-4 py-4">
+    <div className="flex flex-col items-stretch gap-2 px-4 py-3 focus-within:bg-muted/50 hover:bg-muted/50 motion-safe:transition-colors sm:flex-row sm:items-center sm:justify-between sm:gap-4">
       <div className="min-w-0 flex-1">
         <div className="text-sm font-medium text-foreground">
           {t('account.languageLabel')}
@@ -64,7 +64,7 @@ export default function LanguageSelector({ compact = false }: LanguageSelectorPr
           {t('account.languageDescription')}
         </div>
       </div>
-      <div className="flex-shrink-0">
+      <div className="w-full flex-shrink-0 sm:w-auto">
         <Select
           className="w-full sm:w-40"
           value={i18n.language}

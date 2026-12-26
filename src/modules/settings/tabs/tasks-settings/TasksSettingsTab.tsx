@@ -17,7 +17,7 @@ export default function TasksSettingsTab() {
   } = useTasksSettings();
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <SettingsSection title={t('mainTabs.tasks')}>
         {isCheckingInstallation ? (
           <SettingsCard className="p-4">

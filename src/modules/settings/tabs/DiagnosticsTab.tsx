@@ -25,7 +25,7 @@ export default function DiagnosticsTab() {
   const enabled = useSyncExternalStore(subscribeDiagnosticsEnabled, isDiagnosticsEnabled);
 
   return (
-    <div className="space-y-6 md:space-y-8">
+    <div className="space-y-6">
       <div className="space-y-4">
         <div className="flex items-center gap-3">
           <Activity className="h-5 w-5 text-blue-600" />

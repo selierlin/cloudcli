@@ -4,7 +4,6 @@ import { ChevronDown } from 'lucide-react';
 
 import { readTokenSnapshot } from '@/shared/tokenSnapshot';
 import type { TokenSnapshot } from '@/shared/tokenSnapshot';
-import { Button } from '@/shared/ui';
 import { cn } from '@/shared/utils';
 import SettingsCard from '@/modules/settings/SettingsCard';
 import SettingsSection from '@/modules/settings/SettingsSection';
@@ -37,69 +36,72 @@ export default function TokenPreviewSection() {
   return (
     <SettingsSection title={t('tokenPreview.title')} description={t('tokenPreview.description')}>
       <SettingsCard>
-        <div className="p-4">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-expanded={snapshot !== null}
-            onClick={toggle}
-          >
-            {t(snapshot === null ? 'tokenPreview.open' : 'tokenPreview.close')}
-            <ChevronDown
-              aria-hidden="true"
-              className={cn('transition-transform duration-200', snapshot !== null && 'rotate-180')}
-            />
-          </Button>
+        <button
+          type="button"
+          aria-expanded={snapshot !== null}
+          onClick={toggle}
+          className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-sm font-medium text-foreground focus-within:bg-muted/50 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-safe:transition-colors"
+        >
+          {t(snapshot === null ? 'tokenPreview.open' : 'tokenPreview.close')}
+          <ChevronDown
+            aria-hidden="true"
+            className={cn(
+              'h-4 w-4 shrink-0 text-muted-foreground motion-safe:transition-transform',
+              snapshot !== null && 'rotate-180',
+            )}
+          />
+        </button>
 
-          {snapshot !== null && (
-            <div className="mt-4 space-y-6">
-              {snapshot.groups.map((group) => (
-                <div key={group.id}>
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    {t(group.id === 'semantic' ? 'tokenPreview.semanticGroup' : 'tokenPreview.familyGroup', {
-                      family: group.id,
-                    })}
-                    <span className="ml-2 font-normal normal-case">{group.entries.length}</span>
-                  </h4>
-                  <ul className="mt-2 divide-y divide-border rounded-lg border border-border">
-                    {group.entries.map((entry) => (
-                      <li key={entry.name} className="flex items-center gap-3 px-3 py-1.5">
-                        <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
-                          {entry.name}
+        {snapshot !== null && (
+          <div className="space-y-6 border-t border-border/70 px-4 py-4">
+            {snapshot.groups.map((group) => (
+              <div key={group.id}>
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  {t(group.id === 'semantic' ? 'tokenPreview.semanticGroup' : 'tokenPreview.familyGroup', {
+                    family: group.id,
+                  })}
+                  <span className="ml-2 font-normal normal-case">{group.entries.length}</span>
+                </h4>
+                <ul className="mt-2 divide-y divide-border/70 overflow-hidden rounded-lg border border-border">
+                  {group.entries.map((entry) => (
+                    <li
+                      key={entry.name}
+                      className="grid grid-cols-2 gap-x-3 gap-y-1.5 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center"
+                    >
+                      <span className="col-span-2 min-w-0 truncate font-mono text-xs text-foreground sm:col-span-1">
+                        {entry.name}
+                      </span>
+                      <span className="flex min-w-0 items-center gap-1.5" data-appearance-column="light">
+                        <span
+                          aria-hidden
+                          data-token-swatch={entry.name}
+                          data-scope="light"
+                          className="h-4 w-4 shrink-0 rounded border border-border"
+                          style={entry.lightSwatch ? { background: entry.lightSwatch } : undefined}
+                        />
+                        <span className="min-w-0 truncate font-mono text-xs text-muted-foreground sm:w-36">
+                          {entry.light}
                         </span>
-                        <span className="flex items-center gap-1.5" data-appearance-column="light">
-                          <span
-                            aria-hidden
-                            data-token-swatch={entry.name}
-                            data-scope="light"
-                            className="h-4 w-4 shrink-0 rounded border border-border"
-                            style={entry.lightSwatch ? { background: entry.lightSwatch } : undefined}
-                          />
-                          <span className="w-36 truncate font-mono text-xs text-muted-foreground">
-                            {entry.light}
-                          </span>
+                      </span>
+                      <span className="flex min-w-0 items-center gap-1.5" data-appearance-column="dark">
+                        <span
+                          aria-hidden
+                          data-token-swatch={entry.name}
+                          data-scope="dark"
+                          className="h-4 w-4 shrink-0 rounded border border-border"
+                          style={entry.darkSwatch ? { background: entry.darkSwatch } : undefined}
+                        />
+                        <span className="min-w-0 truncate font-mono text-xs text-muted-foreground sm:w-36">
+                          {entry.dark}
                         </span>
-                        <span className="flex items-center gap-1.5" data-appearance-column="dark">
-                          <span
-                            aria-hidden
-                            data-token-swatch={entry.name}
-                            data-scope="dark"
-                            className="h-4 w-4 shrink-0 rounded border border-border"
-                            style={entry.darkSwatch ? { background: entry.darkSwatch } : undefined}
-                          />
-                          <span className="w-36 truncate font-mono text-xs text-muted-foreground">
-                            {entry.dark}
-                          </span>
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        )}
       </SettingsCard>
     </SettingsSection>
   );

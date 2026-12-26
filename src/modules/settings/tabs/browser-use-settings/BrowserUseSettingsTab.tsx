@@ -69,7 +69,7 @@ export default function BrowserUseSettingsTab() {
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <SettingsSection
         title={t('browser.title')}
         description={t('browser.description')}

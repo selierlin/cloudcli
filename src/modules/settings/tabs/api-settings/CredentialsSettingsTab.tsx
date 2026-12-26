@@ -48,7 +48,7 @@ export default function CredentialsSettingsTab() {
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {newlyCreatedKey && (
         <NewApiKeyAlert
           apiKey={newlyCreatedKey}

@@ -58,7 +58,7 @@ export default function NotificationsSettingsTab({
   const isNativeShell = isCapacitorNativeShell();
 
   return (
-    <div className="space-y-6 md:space-y-8">
+    <div className="space-y-6">
       <div className="space-y-4">
         <div className="flex items-center gap-3">
           <Bell className="h-5 w-5 text-blue-600" />

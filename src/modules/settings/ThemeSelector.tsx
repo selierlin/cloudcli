@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import type { KeyboardEvent } from 'react';
+import { Check, ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { useTheme } from '@/shared/context/ThemeContext';
@@ -87,6 +88,24 @@ function ThemeSelector({ ariaLabel }: ThemeSelectorProps) {
   const visibleUserOptions = userGroupExpanded
     ? userOptions
     : userOptions.filter((option) => option.id === selectedId);
+  const hasActiveOption = [...builtinOptions, ...visibleUserOptions].some(
+    (option) => option.id === selectedId,
+  );
+  // Roving tab stop: the chosen option, or the first built-in one when the pick
+  // is not among the visible rows, so the radio group stays reachable by Tab.
+  const tabStopId = hasActiveOption ? selectedId : (builtinOptions[0]?.id ?? null);
+
+  const handleOptionKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(event.key)) return;
+    const radios = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    const currentIndex = radios.indexOf(document.activeElement as HTMLButtonElement);
+    if (currentIndex < 0) return;
+    event.preventDefault();
+    const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
+    const next = radios[(currentIndex + step + radios.length) % radios.length];
+    next.focus();
+    next.click();
+  };
 
   // A paste's report has its own moment (right after the paste), and showing
   // it here as well would read as the same problem twice.
@@ -110,13 +129,15 @@ function ThemeSelector({ ariaLabel }: ThemeSelectorProps) {
             type="button"
             role="radio"
             aria-checked={isActive}
+            tabIndex={option.id === tabStopId ? 0 : -1}
+            title={option.label}
             onClick={() => setThemeId(option.id)}
             className={cn(
-              'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-sm transition-colors duration-200',
+              'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-sm transition-colors duration-200 motion-reduce:transition-none',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
               isActive
-                ? 'border-primary bg-background text-foreground shadow-sm'
-                : 'border-border text-muted-foreground hover:text-foreground',
+                ? 'border-primary bg-primary/5 text-foreground shadow-sm'
+                : 'border-border text-muted-foreground hover:bg-muted/50 hover:text-foreground',
             )}
           >
             <div className="flex min-w-0 flex-1 flex-col">
@@ -128,6 +149,7 @@ function ThemeSelector({ ariaLabel }: ThemeSelectorProps) {
                 <span className="truncate text-[11px] text-muted-foreground">{provenance}</span>
               )}
             </div>
+            {isActive && <Check aria-hidden="true" className="hidden h-3.5 w-3.5 flex-shrink-0 text-primary sm:block" />}
             {option.coverage && (
               <span className="flex-shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium leading-4">
                 {t(`themeSelector.coverage.${option.coverage}`)}
@@ -144,6 +166,7 @@ function ThemeSelector({ ariaLabel }: ThemeSelectorProps) {
       <div
         role="radiogroup"
         aria-label={ariaLabel ?? t('themeSelector.label')}
+        onKeyDown={handleOptionKeyDown}
         className="space-y-3"
       >
         <div className="space-y-1.5">

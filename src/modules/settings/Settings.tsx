@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { Settings2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { ProviderLoginModal } from '@/modules/provider-auth';
@@ -214,6 +214,18 @@ function Settings({ isOpen, onClose, projects = [], initialTab = null }: Setting
   // A click only counts as "outside" when it both started and ended on the backdrop:
   // releasing on the backdrop after selecting text inside the panel must not close it.
   const backdropMouseDownRef = useRef(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  // Move focus into the dialog when it opens and give it back on close so
+  // keyboard users land inside the panel instead of on the trigger behind it.
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRef.current?.focus();
+    return () => {
+      previouslyFocused?.focus?.();
+    };
+  }, [isOpen]);
 
   const handleBackdropMouseDown = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     backdropMouseDownRef.current = event.target === event.currentTarget;
@@ -248,14 +260,19 @@ function Settings({ isOpen, onClose, projects = [], initialTab = null }: Setting
     >
       {/* Marked as a modal dialog so layers underneath, like the code editor, leave its Escape alone. */}
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={t('title')}
-        className="flex h-full w-full flex-col overflow-hidden border border-border bg-background shadow-2xl md:h-[90vh] md:max-w-4xl md:rounded-xl"
+        tabIndex={-1}
+        className="flex h-full w-full flex-col overflow-hidden border border-border bg-background shadow-2xl outline-none md:h-[90vh] md:max-w-4xl md:rounded-xl"
       >
         {/* Header */}
         <div className="flex flex-shrink-0 items-center justify-between border-b border-border px-4 py-3 md:px-5">
-          <h2 className="text-base font-semibold text-foreground">{t('title')}</h2>
+          <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold text-foreground">
+            <Settings2 aria-hidden className="h-4 w-4 shrink-0 text-primary" />
+            <span className="truncate">{t('title')}</span>
+          </h2>
           <div className="flex items-center gap-2">
             {saveStatus === 'success' && (
               <span className="animate-in fade-in text-xs text-muted-foreground">{t('saveStatus.success')}</span>
@@ -264,9 +281,11 @@ function Settings({ isOpen, onClose, projects = [], initialTab = null }: Setting
               variant="ghost"
               size="sm"
               onClick={onClose}
+              aria-label={t('buttons.close', { ns: 'common' })}
+              title={t('buttons.close', { ns: 'common' })}
               className="h-10 w-10 touch-manipulation p-0 text-muted-foreground hover:text-foreground active:bg-accent/50"
             >
-              <X className="h-5 w-5" />
+              <X aria-hidden className="h-5 w-5" />
             </Button>
           </div>
         </div>
@@ -286,14 +305,17 @@ function Settings({ isOpen, onClose, projects = [], initialTab = null }: Setting
                 // row ("Technical details") was clipped by the page's edge.
                 activeTab === 'agents'
                   ? 'settings-content-enter flex h-full min-h-0 min-w-0 flex-col overflow-x-hidden pt-4'
-                  : 'settings-content-enter min-w-0 space-y-6 overflow-x-hidden p-4 md:space-y-8 md:p-6'
+                  // Bottom padding includes the base spacing on top of the
+                  // keyboard/safe-area reserve, so the last card never sits flush
+                  // against the dialog edge once that reserve is zero.
+                  : 'settings-content-enter min-w-0 space-y-6 overflow-x-hidden p-4 pb-[calc(1rem_+_env(safe-area-inset-bottom,0px)_+_var(--keyboard-height,0px))] md:space-y-8 md:p-6 md:pb-[calc(1.5rem_+_env(safe-area-inset-bottom,0px)_+_var(--keyboard-height,0px))]'
               }
-              style={{
-                // Reserve room below the last row for the on-screen keyboard and
-                // home-indicator safe area so bottom inputs can always be scrolled
-                // into view (mirrors the shell/TerminalShortcutsPanel handling).
-                paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + var(--keyboard-height, 0px))',
-              }}
+              style={
+                // The agents tab keeps its own layout, so its bottom reserve stays inline.
+                activeTab === 'agents'
+                  ? { paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + var(--keyboard-height, 0px))' }
+                  : undefined
+              }
             >
               {activeTab === 'appearance' && (
                 <AppearanceSettingsTab

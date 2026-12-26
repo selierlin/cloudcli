@@ -51,8 +51,8 @@ export default function AppearanceSettingsTab({
   const setPreference = useSetUiPreference();
 
   return (
-    <div className="space-y-8">
-      <SettingsSection title={t('themeMode.label')}>
+    <div className="space-y-6">
+      <SettingsSection title={t('mainTabs.appearance')}>
         <SettingsCard divided>
           <SettingsRow
             label={t('themeMode.label')}
@@ -78,7 +78,7 @@ export default function AppearanceSettingsTab({
 
       <TokenPreviewSection />
 
-      <SettingsSection title={t('mainTabs.appearance')}>
+      <SettingsSection title={t('account.language')}>
         <SettingsCard>
           <LanguageSelector />
         </SettingsCard>
@@ -137,6 +137,7 @@ export default function AppearanceSettingsTab({
           <SettingsRow
             label={t('appearanceSettings.codeEditor.fontSize.label')}
             description={t('appearanceSettings.codeEditor.fontSize.description')}
+            stackOnMobile
           >
             <Select
               className={SELECT_CLASS}
@@ -162,6 +163,7 @@ export default function AppearanceSettingsTab({
           <SettingsRow
             label={t('appearanceSettings.fontSettings.uiFontSize.label')}
             description={t('appearanceSettings.fontSettings.uiFontSize.description')}
+            stackOnMobile
           >
             <Select
               className={SELECT_CLASS}
@@ -177,6 +179,7 @@ export default function AppearanceSettingsTab({
           <SettingsRow
             label={t('appearanceSettings.fontSettings.terminalFontSize.label')}
             description={t('appearanceSettings.fontSettings.terminalFontSize.description')}
+            stackOnMobile
           >
             <Select
               className={SELECT_CLASS}
@@ -192,6 +195,7 @@ export default function AppearanceSettingsTab({
           <SettingsRow
             label={t('appearanceSettings.fontSettings.terminalFontFamily.label')}
             description={t('appearanceSettings.fontSettings.terminalFontFamily.description')}
+            stackOnMobile
           >
             <Select
               className={SELECT_CLASS}
@@ -211,6 +215,7 @@ export default function AppearanceSettingsTab({
           <SettingsRow
             label={t('appearanceSettings.fontSettings.fontFamily.label')}
             description={t('appearanceSettings.fontSettings.fontFamily.description')}
+            stackOnMobile
           >
             <Select
               className={SELECT_CLASS}
@@ -231,6 +236,7 @@ export default function AppearanceSettingsTab({
           <SettingsRow
             label={t('appearanceSettings.fontSettings.codeFontSize.label')}
             description={t('appearanceSettings.fontSettings.codeFontSize.description')}
+            stackOnMobile
           >
             <Select
               className={SELECT_CLASS}
@@ -246,6 +252,7 @@ export default function AppearanceSettingsTab({
           <SettingsRow
             label={t('appearanceSettings.fontSettings.codeFontFamily.label')}
             description={t('appearanceSettings.fontSettings.codeFontFamily.description')}
+            stackOnMobile
           >
             <Select
               className={SELECT_CLASS}

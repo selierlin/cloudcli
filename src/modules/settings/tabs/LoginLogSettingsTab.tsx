@@ -48,7 +48,7 @@ export default function LoginLogSettingsTab() {
   const pageCount = Math.max(1, Math.ceil(total / limit));
 
   return (
-    <div className="space-y-6 md:space-y-8">
+    <div className="space-y-6">
       <SettingsSection
         title={t('loginLog.devices.title', { defaultValue: 'Signed-in devices' })}
         description={t('loginLog.devices.description', {

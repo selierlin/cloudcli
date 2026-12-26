@@ -107,7 +107,7 @@ export default function UserThemesSection() {
     setWarnings(result.warnings);
   };
 
-  const rowClass = 'flex items-center justify-between gap-2 py-1';
+  const rowClass = 'flex items-center justify-between gap-2 py-2';
   const badgeClass =
     'flex-shrink-0 rounded-full border border-border px-1.5 py-px text-[10px] font-medium leading-4 text-muted-foreground';
   const actionClass =
@@ -120,9 +120,11 @@ export default function UserThemesSection() {
           <div className="text-sm font-medium text-foreground">{t('userThemes.pastes.title')}</div>
           <p className="mt-0.5 text-sm text-muted-foreground">{t('userThemes.pastes.hint')}</p>
           {pastedThemes.length === 0 ? (
-            <p className="mt-2 text-sm text-muted-foreground">{t('userThemes.pastes.empty')}</p>
+            <p className="mt-2 rounded-lg border border-dashed border-border bg-muted/30 px-4 py-5 text-center text-sm text-muted-foreground">
+              {t('userThemes.pastes.empty')}
+            </p>
           ) : (
-            <ul className="mt-2">
+            <ul className="mt-2 divide-y divide-border/70">
               {pastedThemes.map((theme) => (
                 <li key={theme.id} className={rowClass}>
                   <span className="flex min-w-0 items-center gap-2">

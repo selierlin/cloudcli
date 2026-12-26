@@ -21,7 +21,7 @@ export default function GitSettingsTab() {
   } = useGitSettings();
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <SettingsSection
         title={t('git.title')}
         description={t('git.description')}
