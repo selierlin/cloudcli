@@ -188,6 +188,18 @@
     "installRuntimeError": "Failed to install browser runtime"
   },
   "notifications": {
+    "local": {
+      "title": "System notifications (local)",
+      "description": "Get completion and approval alerts while the app is running. Alerts stop when iOS suspends the app.",
+      "enable": "Enable",
+      "disable": "Disable",
+      "test": "Send test notification",
+      "testBody": "Local notifications are working.",
+      "denied": "Allow CloudCLI notifications in iOS Settings.",
+      "failed": "Check notification permissions in iOS Settings and update the app.",
+      "finished": "Reply complete",
+      "attention": "Confirmation required"
+    },
     "title": "Notifications",
     "description": "Control which notification events you receive.",
     "webPush": {

@@ -832,3 +832,68 @@ export function getLocalizedPluginText(
     description: t('description', { defaultValue: description, fallbackLng: false }),
   };
 }
+
+// ---------------------------
+//----------------- iOS LOCAL NOTIFICATIONS ------------
+/** Per-server opt-in, independent of the system-wide permission. */
+const LOCAL_NOTIFICATION_KEY = 'iosLocalNotificationsEnabled';
+
+/** Native bridge methods exposed by CloudLocalNotificationsPlugin. */
+type LocalNotificationPlugin = {
+  requestPermission(): Promise<{ granted: boolean }>;
+  checkPermission(): Promise<{ granted: boolean }>;
+  show(options: {
+    title: string;
+    body: string;
+    sessionId?: string;
+    url?: string;
+    badge?: number;
+    incrementBadge?: boolean;
+    interruptionLevel?: 'timeSensitive';
+  }): Promise<void>;
+  getBadge(): Promise<{ badge: number }>;
+  setBadge(options: { badge: number }): Promise<void>;
+  clearBadge(): Promise<void>;
+};
+
+/** Reuse the bridge proxy for this WebView across realtime events. */
+let localNotificationPlugin: LocalNotificationPlugin | undefined;
+
+/** Access the notification and badge methods only inside the native shell. */
+export function localNotifications(): LocalNotificationPlugin | undefined {
+  if (!isCapacitorNativeShell()) return undefined;
+  localNotificationPlugin ??= (window as unknown as { Capacitor: { registerPlugin(name: string): LocalNotificationPlugin } })
+    .Capacitor.registerPlugin('CloudLocalNotifications');
+  return localNotificationPlugin;
+}
+
+/** Read the local opt-in without prompting or accessing browser storage outside iOS. */
+export function localNotificationsEnabled(): boolean {
+  try {
+    return isCapacitorNativeShell() && localStorage.getItem(LOCAL_NOTIFICATION_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+/** Only a settings interaction may request authorization. */
+export async function setLocalNotificationsEnabled(enabled: boolean): Promise<boolean> {
+  if (!isCapacitorNativeShell()) return false;
+  const granted = enabled && Boolean((await localNotifications()?.requestPermission())?.granted);
+  localStorage.setItem(LOCAL_NOTIFICATION_KEY, String(granted));
+  return granted;
+}
+
+/** Report delivery failures without interrupting chat or prompting for permission. */
+export async function showLocalNotification(options: Parameters<LocalNotificationPlugin['show']>[0]): Promise<boolean> {
+  if (!localNotificationsEnabled()) return false;
+  try {
+    const plugin = localNotifications();
+    if (!plugin || !(await plugin.checkPermission()).granted) return false;
+    await plugin.show(options);
+    return true;
+  } catch (error) {
+    console.warn('Local notification failed', error);
+    return false;
+  }
+}

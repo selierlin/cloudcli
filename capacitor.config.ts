@@ -18,6 +18,8 @@ const config: CapacitorConfig = {
   appId: 'ai.cloudcli.mobile',
   appName: 'CloudCLI',
   webDir: 'mobile/www',
+  // AppDelegate owns local notification callbacks across all cached bridges.
+  ios: { handleApplicationNotifications: false },
   plugins: {
     Keyboard: {
       // 键盘插件默认 ResizeNative 会自己缩放 WebView，与 App 内已有的

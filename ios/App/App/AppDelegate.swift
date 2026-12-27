@@ -1,8 +1,9 @@
 import UIKit
+import UserNotifications
 import Capacitor
 
 @UIApplicationMain
-class AppDelegate: UIResponder, UIApplicationDelegate {
+class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
 
     var window: UIWindow?
 
@@ -12,7 +13,23 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // 本 App 没有任何依赖摇动的功能，全局禁用可避免误摇丢草稿。该属性覆盖整个 App，
         // 对 WKWebView 的 web 内容同样生效。
         application.applicationSupportsShakeToEdit = false
+        UNUserNotificationCenter.current().delegate = self
         return true
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        DispatchQueue.main.async {
+            defer { completionHandler() }
+            guard let target = notificationTarget(response) else { return }
+            let scene = response.targetScene ?? UIApplication.shared.connectedScenes.first
+            (scene?.delegate as? SceneDelegate)?.openTarget(target)
+        }
     }
 
     func applicationWillResignActive(_ application: UIApplication) {

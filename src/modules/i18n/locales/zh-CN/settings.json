@@ -191,6 +191,18 @@
     "installRuntimeError": "安装浏览器运行时失败"
   },
   "notifications": {
+    "local": {
+      "title": "系统通知（本地通知）",
+      "description": "应用运行时提醒你回复已完成或需要确认。iOS 挂起应用后将停止提醒。",
+      "enable": "开启",
+      "disable": "关闭",
+      "test": "发送测试通知",
+      "testBody": "本地通知工作正常。",
+      "denied": "请在 iOS 设置中允许 CloudCLI 发送通知。",
+      "failed": "请检查 iOS 通知权限并确认已安装新版客户端。",
+      "finished": "回复已完成",
+      "attention": "需要确认"
+    },
     "title": "通知",
     "description": "控制你希望接收的通知事件。",
     "webPush": {

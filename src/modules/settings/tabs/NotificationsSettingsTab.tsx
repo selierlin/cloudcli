@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Bell, BellOff, BellRing, Loader2, Play, Vibrate, Volume2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -5,7 +6,7 @@ import NotificationWebhookCard from '@/modules/settings/tabs/NotificationWebhook
 import { Button } from '@/shared/ui';
 import { useSetUiPreference, useUiPreferences } from '@/shared/context/UiPreferencesContext';
 import { speakNotificationText } from '@/shared/spokenSessionNames';
-import { IS_PLATFORM, isCapacitorNativeShell, playChatCompletionSound, triggerNotificationHaptic } from '@/shared/utils';
+import { localNotificationsEnabled, setLocalNotificationsEnabled, showLocalNotification, IS_PLATFORM, isCapacitorNativeShell, playChatCompletionSound, triggerNotificationHaptic } from '@/shared/utils';
 import type { NotificationPreferencesState } from '@/shared/types';
 import type { WebPushError } from '@/modules/settings/hooks/useWebPush';
 import BarkSettingsCard from '@/modules/settings/tabs/notifications-settings/BarkSettingsCard';
@@ -66,6 +67,8 @@ export default function NotificationsSettingsTab({
         </div>
         <p className="text-sm text-muted-foreground">{t('notifications.description')}</p>
       </div>
+
+      {isNativeShell && <LocalNotificationCard />}
 
       {isDesktop ? (
         <div className="space-y-4 rounded-lg border border-border bg-card p-4">
@@ -360,6 +363,49 @@ export default function NotificationsSettingsTab({
       <NotificationWebhookCard />
       {/* Hosted instances run in the cloud: there is no computer of the user's to keep awake. */}
       {!IS_PLATFORM && <KeepAwakeSettingsCard />}
+    </div>
+  );
+}
+
+function LocalNotificationCard() {
+  const { t } = useTranslation('settings');
+  // Reflect the persisted preference after the authorization dialog closes.
+  const [enabled, setEnabled] = useState(localNotificationsEnabled);
+  // Keep permission and delivery failures visible next to the controls.
+  const [error, setError] = useState('');
+
+  async function toggle() {
+    try {
+      const granted = await setLocalNotificationsEnabled(!enabled);
+      setError(!enabled && !granted ? t('notifications.local.denied') : '');
+      setEnabled(granted);
+    } catch (cause) {
+      console.warn('Local notification setup failed', cause);
+      setError(t('notifications.local.failed'));
+    }
+  }
+
+  async function testNotification() {
+    const sent = await showLocalNotification({
+      title: 'CloudCLI',
+      body: t('notifications.local.testBody'),
+    });
+    setError(sent ? '' : t('notifications.local.failed'));
+  }
+
+  return (
+    <div className="space-y-3 rounded-lg border border-border bg-card p-4">
+      <h4 className="font-medium text-foreground">{t('notifications.local.title')}</h4>
+      <p className="text-sm text-muted-foreground">{t('notifications.local.description')}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" onClick={toggle}>
+          {enabled ? t('notifications.local.disable') : t('notifications.local.enable')}
+        </Button>
+        <Button type="button" variant="outline" disabled={!enabled} onClick={testNotification}>
+          {t('notifications.local.test')}
+        </Button>
+      </div>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </div>
   );
 }

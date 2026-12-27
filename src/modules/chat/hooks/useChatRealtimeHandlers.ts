@@ -3,8 +3,9 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
 import type { ServerEvent,MarkSessionIdle,MarkSessionProcessing,PendingPermissionRequest,ProjectSession,LLMProvider,NormalizedMessage,GetSessionActivity,MarkSessionBackground,SideQuestionEvent,SteerOutcome } from '@/shared/types';
 import { showCompletionIndicator, showFailureIndicator } from '@/shared/favicon';
-import { triggerNotificationHaptic } from '@/shared/utils';
-import { playSessionNotification } from '@/shared/spokenSessionNames';
+import { i18n } from '@/modules/i18n';
+import { localNotificationsEnabled, showLocalNotification, triggerNotificationHaptic } from '@/shared/utils';
+import { getSpokenSessionName, playSessionNotification } from '@/shared/spokenSessionNames';
 import { noteServerTime, serverNowIso } from '@/shared/serverClock';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import type { StreamingBufferRegistry } from '@/modules/chat/utils/streamingBufferRegistry';
@@ -572,6 +573,19 @@ export function useChatRealtimeHandlers({
         onSteerOutcome?.(sid, msg.id, 'delivered');
       }
 
+      const notifyLocally = (event: 'finished' | 'attention') => {
+        if (!sid || !localNotificationsEnabled()) return;
+        const session = selectedSession?.id === sid ? selectedSession : null;
+        void showLocalNotification({
+          title: i18n.t(`settings:notifications.local.${event}`),
+          body: getSpokenSessionName(sid) || session?.title || session?.name || session?.summary || 'CloudCLI',
+          sessionId: sid,
+          url: `${window.location.origin}/session/${encodeURIComponent(sid)}`,
+          incrementBadge: event === 'finished',
+          interruptionLevel: event === 'attention' ? 'timeSensitive' : undefined,
+        });
+      };
+
       // --- UI side effects for specific kinds ---
       switch (msg.kind) {
         case 'complete': {
@@ -621,6 +635,7 @@ export function useChatRealtimeHandlers({
           if (msg.success !== false) {
             showCompletionIndicator();
             void playSessionNotification({ event: 'finished', sessionId: soundSessionId });
+            notifyLocally('finished');
             // 震动是 iOS 客户端的声音替代/补充，浏览器与桌面端在此为 no-op。
             void triggerNotificationHaptic();
           } else {
@@ -645,6 +660,7 @@ export function useChatRealtimeHandlers({
           if (!msg.requestId) break;
           if (isActionablePermissionRequest({ toolName: msg.toolName })) {
             void playSessionNotification({ event: 'attention', sessionId: soundSessionId });
+            notifyLocally('attention');
             // 需要处理的请求用 warning 触感，与「完成」的 success 触感区分开。
             void triggerNotificationHaptic({ type: 'warning' });
           }

@@ -113,7 +113,7 @@ const toSpeakableName = (name: string): string => {
  * "<project>, <session>" for a loaded session; the project alone when the session has
  * no name of its own or shares the project's; '' when the session is not loaded.
  */
-const getSpokenSessionName = (sessionId: string): string => {
+export const getSpokenSessionName = (sessionId: string): string => {
   for (const project of projectsForSpokenNames) {
     const session = project.sessions?.find((candidate) => candidate.id === sessionId);
     if (!session) {

@@ -317,6 +317,7 @@ final class CloudCLIBridgeViewController: CAPBridgeViewController {
         // intentionally a no-op here. This app-local plugin must be registered as
         // an instance to be exported to the JavaScript bridge.
         bridge?.registerPluginInstance(WebCachePlugin())
+        bridge?.registerPluginInstance(CloudLocalNotificationsPlugin())
         bridge?.registerPluginInstance(ServerSessionPlugin())
         bridge?.registerPluginInstance(HapticsPlugin())
         bridge?.registerPluginInstance(TailTapPlugin())
