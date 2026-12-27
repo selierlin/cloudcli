@@ -110,6 +110,8 @@ type ChatComposerProps = {
   onClearInput?: () => void;
   /** False until the capability matrix has loaded, or for a provider it does not list; passed through to the send menu and the background-send dialog so neither offers a side question that would be refused. */
   supportsSideQuestions?: boolean;
+  /** Whether the hint line should name the Option/Alt+Enter side-question shortcut; gated on the provider's capability and an existing session. Kept apart from `supportsSideQuestions`, which stays false here to keep D17's single btw-drawer entry. */
+  sideQuestionShortcutAvailable?: boolean;
   /** Whether the provider can take a message into a running turn; gates the send menu's Steer row the same way `supportsSideQuestions` gates its row. */
   supportsSteering?: boolean;
   /** Messages sent into the running turn that the agent has not read yet, each shown as a card above the composer until its echo lands in the transcript. */
@@ -209,6 +211,7 @@ export default function ChatComposer({
   hasInput,
   onClearInput,
   supportsSideQuestions,
+  sideQuestionShortcutAvailable = false,
   supportsSteering = false,
   pendingSteers = NO_PENDING_STEERS,
   attachedFiles,
@@ -350,6 +353,12 @@ export default function ChatComposer({
     : sendByCtrlEnter
       ? t('input.hintText.ctrlEnter')
       : t('input.hintText.enter');
+  // The inline side question has no visible entry while D17 hides the send
+  // menu's row, so the hint line is where the shortcut gets named — desktop
+  // only, since a touch keyboard has no Alt+Enter.
+  const sideQuestionHint = sideQuestionShortcutAvailable
+    ? t('input.hintText.sideQuestion', { defaultValue: 'Alt+Enter for a side question' })
+    : null;
   // With an empty composer during a turn the green button is the one-tap Stop,
   // so it says so to screen readers as it did before the send menu existed.
   const submitAriaLabel =
@@ -609,13 +618,17 @@ export default function ChatComposer({
               )}
 
               {hasAnyInput && onClearInput && (
-                <PromptInputButton
-                  tooltip={{ content: t('input.clearInput', { defaultValue: 'Clear input' }) }}
-                  onClick={onClearInput}
-                  className="hidden sm:flex"
-                >
-                  <XIcon />
-                </PromptInputButton>
+                // Hide the wrapper, not just the button: PromptInputButton's
+                // Tooltip wrapper would stay a zero-width flex item and its
+                // gap would push the right-hand controls onto a second row.
+                <div className="hidden sm:block">
+                  <PromptInputButton
+                    tooltip={{ content: t('input.clearInput', { defaultValue: 'Clear input' }) }}
+                    onClick={onClearInput}
+                  >
+                    <XIcon />
+                  </PromptInputButton>
+                </div>
               )}
 
             </PromptInputTools>
@@ -735,7 +748,17 @@ export default function ChatComposer({
                   : 'opacity-0'
               }`}
             >
-              {parkedSendLabel ?? submitHint}
+              {parkedSendLabel ?? (
+                <>
+                  {submitHint}
+                  {sideQuestionHint && (
+                    <span className="hidden [@media(hover:hover)_and_(pointer:fine)]:inline">
+                      {' • '}
+                      {sideQuestionHint}
+                    </span>
+                  )}
+                </>
+              )}
             </div>
           </PromptInputFooter>
         </PromptInput>

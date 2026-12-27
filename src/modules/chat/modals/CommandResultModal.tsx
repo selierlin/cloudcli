@@ -8,6 +8,7 @@ import {
   Coins,
   Cpu,
   Gauge,
+  Keyboard,
   Package,
   Plus,
   Search,
@@ -37,6 +38,8 @@ type CommandResultModalProps = {
   providerModelActions: ProviderModelActions;
   activeProvider: LLMProvider;
   activeProviderModel: string;
+  /** Whether the provider supports side questions and the session exists, so the help modal can name the Option/Alt+Enter shortcut; mirrors the composer hint. */
+  sideQuestionShortcutAvailable?: boolean;
   /** Whether a pick for this provider is saved on the composer's session, as onSelectProviderModel decides. */
   savesPickOnSession: (provider: LLMProvider) => boolean;
   /** Saves on the session the composer shows, if any, else only as the default. */
@@ -145,7 +148,13 @@ function SearchField({
   );
 }
 
-function HelpContent({ data }: { data: HelpCommandData }) {
+function HelpContent({
+  data,
+  sideQuestionShortcutAvailable = false,
+}: {
+  data: HelpCommandData;
+  sideQuestionShortcutAvailable?: boolean;
+}) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const commands = (Array.isArray(data.commands) && data.commands.length > 0
@@ -165,6 +174,22 @@ function HelpContent({ data }: { data: HelpCommandData }) {
       return haystack.includes(normalized);
     });
   }, [commands, query, t]);
+
+  const sideQuestionLabel = t('chat:misc.helpShortcuts.sideQuestion', { defaultValue: 'Side question' });
+  const shortcutRows = [
+    { keys: 'Enter / Ctrl+Enter', label: t('chat:misc.helpShortcuts.send', { defaultValue: 'Send' }), className: 'flex' },
+    { keys: 'Shift+Enter', label: t('chat:misc.helpShortcuts.newLine', { defaultValue: 'New line' }), className: 'flex' },
+    { keys: 'Tab', label: t('chat:misc.helpShortcuts.changeMode', { defaultValue: 'Change mode' }), className: 'flex' },
+    { keys: '/', label: t('chat:misc.helpShortcuts.slashCommands', { defaultValue: 'Slash commands' }), className: 'flex' },
+    // Hover-capable desktops use the keyboard shortcut; touch devices reach the
+    // same inline side question by typing `/btw <question>` in the composer.
+    ...(sideQuestionShortcutAvailable
+      ? [
+          { keys: 'Alt+Enter', label: sideQuestionLabel, className: 'hidden [@media(hover:hover)_and_(pointer:fine)]:flex' },
+          { keys: '/btw', label: sideQuestionLabel, className: 'hidden [@media(hover:none)]:flex' },
+        ]
+      : []),
+  ];
 
   return (
     <div className="grid h-full min-h-0 gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
@@ -204,6 +229,25 @@ function HelpContent({ data }: { data: HelpCommandData }) {
       </div>
 
       <aside className="space-y-3">
+        <div className="rounded-2xl border border-border/70 bg-muted/20 p-4">
+          <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-foreground">
+            <Keyboard className="h-4 w-4 text-primary" />
+            {t('chat:misc.helpShortcuts.title', { defaultValue: 'Shortcuts' })}
+          </div>
+          <dl className="space-y-2 text-sm text-muted-foreground">
+            {shortcutRows.map((row) => (
+              <div key={row.keys} className={`items-center justify-between gap-3 ${row.className}`}>
+                <dt>
+                  <kbd className="rounded border border-border/60 px-1.5 py-0.5 font-mono text-xs text-foreground">
+                    {row.keys}
+                  </kbd>
+                </dt>
+                <dd className="truncate">{row.label}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+
         <div className="rounded-2xl border border-border/70 bg-muted/20 p-4">
           <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-foreground">
             <TerminalSquare className="h-4 w-4 text-primary" />
@@ -430,7 +474,9 @@ function ModelsContent({
 function CostContent({ data }: { data: CostCommandData }) {
   const { t } = useTranslation();
   // The Codex account is shared across sessions, regardless of the selected agent.
-  const { quota, loading } = useProviderQuota('codex');
+  // Opening the dialog asks for a fresh snapshot so a minute-old cached value
+  // is not shown; the Magpie panel's refresh button refreshes this one too.
+  const { quota, loading, refresh: refreshQuota } = useProviderQuota('codex', { refreshOnMount: true });
   const subscriptionQuota = quota && (quota.windows.length > 0 || quota.credits) ? quota : null;
   const used = Number(data.tokenUsage?.used ?? 0);
   const total = Number(data.tokenUsage?.total ?? 0);
@@ -531,7 +577,14 @@ function CostContent({ data }: { data: CostCommandData }) {
         </h3>
         {subscriptionQuota ? (
           <>
-            <p className="text-xs text-muted-foreground">{t('chat:misc.subscriptionQuotaSubtitle')}</p>
+            <p className="text-xs text-muted-foreground">
+              {t('chat:misc.subscriptionQuotaSubtitle')}
+              {subscriptionQuota.accountEmail && (
+                <span className="ml-1.5 break-all text-muted-foreground/80">
+                  {t('chat:misc.subscriptionQuotaAccount', { account: subscriptionQuota.accountEmail })}
+                </span>
+              )}
+            </p>
             <ProviderQuotaPanel quota={subscriptionQuota} />
           </>
         ) : (
@@ -540,7 +593,7 @@ function CostContent({ data }: { data: CostCommandData }) {
           </p>
         )}
       </section>
-      <MagpieUsagePanel />
+      <MagpieUsagePanel onRefresh={refreshQuota} />
     </div>
   );
 }
@@ -594,6 +647,7 @@ function CommandResultModal({
   providerModelActions,
   activeProvider,
   activeProviderModel,
+  sideQuestionShortcutAvailable = false,
   savesPickOnSession,
   onSelectProviderModel,
 }: CommandResultModalProps) {
@@ -676,7 +730,12 @@ function CommandResultModal({
         </div>
 
         <div className="settings-content-enter min-h-0 flex-1 overflow-hidden px-4 py-4 sm:px-6 sm:py-5">
-          {payload?.kind === 'help' && <HelpContent data={payload.data as HelpCommandData} />}
+          {payload?.kind === 'help' && (
+            <HelpContent
+              data={payload.data as HelpCommandData}
+              sideQuestionShortcutAvailable={sideQuestionShortcutAvailable}
+            />
+          )}
           {payload?.kind === 'models' && (
             <ModelsContent
               data={payload.data as ModelCommandData}

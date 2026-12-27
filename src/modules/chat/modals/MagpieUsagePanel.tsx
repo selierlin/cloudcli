@@ -131,8 +131,8 @@ function SupplierRow({ provider }: { provider: MagpieProviderUsage }) {
   );
 }
 
-/** Used by CommandResultModal's token dialog to compare Magpie suppliers' consumption and remaining quota before opening account details. */
-export function MagpieUsagePanel() {
+/** Used by CommandResultModal's token dialog to compare Magpie suppliers' consumption and remaining quota before opening account details; `onRefresh` lets that dialog refresh its Codex subscription quota alongside this panel. */
+export function MagpieUsagePanel({ onRefresh }: { onRefresh?: () => void }) {
   const { t, i18n } = useTranslation();
   // The selected calendar period controls the request ledger, while quota remains a current account snapshot.
   const [period, setPeriod] = useState<MagpieUsagePeriod>('today');
@@ -148,7 +148,7 @@ export function MagpieUsagePanel() {
           <div className="flex rounded-lg bg-muted/60 p-0.5" role="group" aria-label={t('chat:magpieUsage.period')}>
             {(['today', '7d', '30d'] as const).map(value => <Button key={value} size="sm" className="h-7 px-2.5 text-xs" variant={period === value ? 'secondary' : 'ghost'} aria-pressed={period === value} onClick={() => setPeriod(value)}>{t('chat:magpieUsage.periods.' + value)}</Button>)}
           </div>
-          <Button size="icon" className="h-7 w-7" variant="ghost" disabled={loading} onClick={refresh} aria-label={t('chat:magpieUsage.refresh')}>
+          <Button size="icon" className="h-7 w-7" variant="ghost" disabled={loading} onClick={() => { refresh(); onRefresh?.(); }} aria-label={t('chat:magpieUsage.refresh')}>
             {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
           </Button>
         </div>

@@ -257,6 +257,7 @@
     "hintText": {
       "ctrlEnter": "Ctrl+Enter to send • Shift+Enter for new line • Tab to change modes • / for slash commands",
       "enter": "Enter to send • Shift+Enter for new line • Tab to change modes • / for slash commands",
+      "sideQuestion": "Alt+Enter for a side question",
       "queue": "Enter to queue your next message",
       "appendQueued": "Enter to add to the queued message"
     },
@@ -783,6 +784,7 @@
     "subscriptionQuotaUnavailable": "Codex subscription quota unavailable. Check your ChatGPT sign-in or try again later.",
     "subscriptionQuotaTitle": "Codex subscription quota",
     "subscriptionQuotaSubtitle": "Account-wide rolling limits shared across sessions.",
+    "subscriptionQuotaAccount": "Local CLI account {{account}}",
     "fallbackCommands": {
       "models": "Browse available models for the active provider.",
       "cost": "Review token usage for the active session.",
@@ -790,6 +792,14 @@
       "memory": "Open the project CLAUDE.md memory file.",
       "config": "Open settings and configuration.",
       "help": "Show command documentation and syntax."
+    },
+    "helpShortcuts": {
+      "title": "Shortcuts",
+      "send": "Send",
+      "newLine": "New line",
+      "changeMode": "Change mode",
+      "slashCommands": "Slash commands",
+      "sideQuestion": "Side question"
     },
     "modalMeta": {
       "helpEyebrow": "Command center",

@@ -31,31 +31,42 @@ export function useBottomEdgeResizeCompensation(
     if (!container || typeof ResizeObserver === 'undefined') return undefined;
 
     let previousHeight = container.clientHeight;
+    // WebKit can clamp scrollTop when safe-area padding disappears, then
+    // report a different height after the keyboard animation has started.
+    // Ignore scroll events from that intermediate layout until resize runs.
+    let pinnedContentHeight: number | null = null;
+    const rememberTail = () => {
+      if (container.clientHeight !== previousHeight) return;
+      const contentHeight = container.scrollHeight;
+      pinnedContentHeight = contentHeight - previousHeight - container.scrollTop <= 1
+        ? contentHeight
+        : null;
+    };
+    rememberTail();
+    container.addEventListener('scroll', rememberTail);
     const observer = new ResizeObserver(() => {
       const height = container.clientHeight;
       const delta = height - previousHeight;
-      // A pane that grew while already pinned to the tail owes nothing: the
-      // browser clamps `scrollTop` to the new maximum itself, and that clamp is
-      // the same correction written by hand below. Paying for it twice drags
-      // the transcript down by the delta and leaves it there — measured 34 px
-      // every time the keyboard rose, because the composer's safe-area padding
-      // collapses (the pane grows 34) a frame before the keyboard takes the
-      // rest. A shrink never clamps, so it is always paid in full.
-      const maxScrollTop = container.scrollHeight - height;
+      const contentHeight = container.scrollHeight;
+      const maxScrollTop = contentHeight - height;
       const clampedToTail = delta > 0 && container.scrollTop >= maxScrollTop - 1;
       if (delta !== 0 && previousHeight > 0 && height > 0 && !clampedToTail) {
-        // A shrink (negative delta) scrolls down by the same amount the bottom
-        // edge rose, keeping the former bottom rows above it; a grow scrolls
-        // back up symmetrically. The browser clamps the write to the
-        // scrollable range, which is exact except at scrollTop 0 (short
-        // transcripts cannot scroll at all).
-        writeTranscriptScroll(container, { source: 'bottomEdge', target: container.scrollTop - delta });
+        // A streaming answer can grow independently of the pane. Leave
+        // following new content to the transcript's existing scroll owner.
+        const target = pinnedContentHeight === contentHeight
+          ? maxScrollTop
+          : container.scrollTop - delta;
+        writeTranscriptScroll(container, { source: 'bottomEdge', target });
         noteScrollWrite('bottomEdge', container);
         programmaticScrollTopRef.current = container.scrollTop;
       }
       previousHeight = height;
+      rememberTail();
     });
     observer.observe(container);
-    return () => observer.disconnect();
+    return () => {
+      container.removeEventListener('scroll', rememberTail);
+      observer.disconnect();
+    };
   }, [programmaticScrollTopRef, scrollContainerRef]);
 }

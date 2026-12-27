@@ -33,6 +33,7 @@ const buildQuota = (): ProviderQuota => ({
     { usedPercent: 6, windowMinutes: 300, resetsAt: Math.floor(Date.now() / 1000) + 3600 },
     { usedPercent: 31, windowMinutes: 10080, resetsAt: Math.floor(Date.now() / 1000) + 259_200 },
   ],
+  accountEmail: 'user@example.com',
   planType: 'plus',
   credits: null,
   creditsUsed: null,

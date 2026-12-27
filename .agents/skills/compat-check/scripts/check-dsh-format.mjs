@@ -36,6 +36,7 @@ const KNOWN_NOT_READ_TYPES = new Map([
   ['sandbox/mode', '执行环境元数据'], ['approval/policy', '审批策略元数据'],
   ['permission/preset', '权限预设元数据'], ['session/title', '会话标题元数据'],
   ['session/title-llm-request', '标题生成 LLM 请求元数据'],
+  ['web/deepseek-search-llm-request', 'DeepSeek 搜索内部请求记录，不渲染为对话'],
   ['session/end-seed', '种子阶段结束生命周期'], ['model/selection', '模型选择元数据'],
   ['system/message', '系统提示词（role: system，非用户输入）'],
   ['developer/message', '开发者指令与工具增删（非用户输入）'],

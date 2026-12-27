@@ -42,19 +42,23 @@ export const providerQuotaService = {
    * Returns the account's quota as the provider reports it, or null when the
    * provider has no readable quota source or the read failed.
    *
+   * `refresh` skips the cache so a user-opened dialog (or an explicit refresh
+   * button) shows the provider's current reading instead of a snapshot up to
+   * a minute old; concurrent callers still join a read already in flight.
+   *
    * Failures answer null deliberately: a provider that is signed out, blocked
    * by the network, or simply does not report quota should leave the settings
    * page without that panel rather than show an error where the rest of the
    * page is fine. Failures are not cached, so the next visit retries.
    */
-  async getProviderQuota(provider: LLMProvider): Promise<ProviderQuota | null> {
+  async getProviderQuota(provider: LLMProvider, refresh = false): Promise<ProviderQuota | null> {
     const readQuota = quotaReaders[provider];
     if (!readQuota) {
       return null;
     }
 
     const cached = cache.get(provider);
-    if (cached && cached.expiresAt > Date.now()) {
+    if (!refresh && cached && cached.expiresAt > Date.now()) {
       return cached.value;
     }
 

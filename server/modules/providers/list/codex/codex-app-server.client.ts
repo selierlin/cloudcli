@@ -912,7 +912,13 @@ export const codexAppServer = {
    */
   async readQuota(): Promise<ProviderQuota> {
     return withAppServer(async ({ call }) => {
-      const result = await call('account/rateLimits/read', {}) as
+      const [limitsResult, accountResult] = await Promise.all([
+        call('account/rateLimits/read', {}),
+        // Only used to label which CLI login the windows belong to; an older
+        // app-server that lacks it must not hide the quota itself.
+        call('account/read', {}).catch(() => undefined),
+      ]);
+      const result = limitsResult as
         | { rateLimits?: CodexAccountRateLimits | null }
         | undefined;
 
@@ -938,6 +944,7 @@ export const codexAppServer = {
       return {
         provider: 'codex',
         windows,
+        accountEmail: readOptionalString(readObjectRecord(readObjectRecord(accountResult)?.account)?.email) ?? null,
         planType: typeof snapshot.planType === 'string' ? snapshot.planType : null,
         credits,
         // Codex reports a balance without the capacity behind it, so the

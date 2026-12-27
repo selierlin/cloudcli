@@ -727,6 +727,7 @@
       "remaining": "剩余 {{percent}}%",
       "resetsAt": "重置时间 {{time}}",
       "resetsIn": "{{duration}}后",
+      "updatedAt": "更新于 {{time}}",
       "credits": "剩余积分 {{balance}}",
       "creditsUsage": "已用 {{used}} / 共 {{total}}",
       "plan": {

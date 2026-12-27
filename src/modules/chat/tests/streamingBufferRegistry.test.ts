@@ -106,6 +106,20 @@ test('uses the watchdog when animation frames do not run', () => {
   assert.equal(frameCallbacks.size, 0, 'watchdog cancels the pending frame');
 });
 
+test('carries the first delta timestamp per channel and keeps it across later deltas', () => {
+  const registry = create();
+
+  registry.append('s1', 'A', 'codex', 'text', '2026-01-01T00:00:01.000Z');
+  registry.append('s1', 'B', 'codex', 'text', '2026-01-01T00:00:03.000Z');
+  registry.append('s1', '想', 'codex', 'thinking', '2026-01-01T00:00:00.500Z');
+  runNextFrame(0);
+
+  assert.deepEqual(flushCalls[0].updates, [
+    { channel: 'thinking', text: '想', timestamp: '2026-01-01T00:00:00.500Z' },
+    { channel: 'text', text: 'AB', timestamp: '2026-01-01T00:00:01.000Z' },
+  ]);
+});
+
 test('publishes only channels changed since the previous batch', () => {
   const registry = create();
 

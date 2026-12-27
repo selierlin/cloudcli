@@ -309,3 +309,31 @@ test('a dropped session starts its next segment from an empty row', () => {
     [{ channel: 'text', text: 'second' }],
   ]);
 });
+
+test('DSH snapshots keep growing the same message across background publishes and a view switch', () => {
+  visibleSessions.delete('s1');
+  const pacer = create();
+  pacer.append('s1', '标题', 'dsh', 'text', 'm1');
+  vi.advanceTimersByTime(200);
+  pacer.append('s1', '标题和正文', 'dsh', 'text', 'm1');
+  vi.advanceTimersByTime(200);
+  assert.equal(lastText(), '标题和正文');
+
+  visibleSessions.add('s1');
+  pacer.flushNow('s1');
+  pacer.append('s1', '标题和正文。', 'dsh', 'text', 'm1');
+  pacer.flushNow('s1');
+  assert.equal(lastText(), '标题和正文。');
+});
+
+test('flushing queued segments keeps only the last message open for cumulative updates', () => {
+  const pacer = create();
+  const first = 'A'.repeat(300);
+  pacer.append('s1', first, 'dsh', 'thinking', 'm1');
+  pacer.append('s1', 'B', 'dsh', 'thinking', 'm2');
+  pacer.append('s1', 'C', 'dsh', 'thinking', 'm3');
+  pacer.flushNow('s1');
+  pacer.append('s1', 'CD', 'dsh', 'thinking', 'm3');
+  pacer.flushNow('s1');
+  assert.equal(lastText(), first + 'BCD');
+});

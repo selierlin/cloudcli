@@ -249,9 +249,9 @@ async function requestSessionHistoryPage(
 }
 
 /**
- * Compute merged messages: server + realtime, deduped by id and adjacent
- * assistant echo (same trimmed text), so finalized stream rows do not stack
- * on top of the persisted copy before realtime is cleared.
+ * Compute merged messages: server + realtime, deduped by id and by the same
+ * echo rules a refresh applies, so a live or replayed stream row never stacks
+ * on top of the persisted copy already in the page.
  */
 function readMessageTime(m: NormalizedMessage): number | null {
   const time = Date.parse(m.timestamp);
@@ -366,6 +366,16 @@ function findServerTurnRangeByOrdinal(
  */
 const ECHO_CLOCK_TOLERANCE_MS = 5_000;
 
+function isWithinEchoClockTolerance(
+  message: NormalizedMessage,
+  serverMessage: NormalizedMessage,
+): boolean {
+  const messageTime = readMessageTime(message);
+  if (messageTime === null) return true;
+  const serverTime = readMessageTime(serverMessage);
+  return serverTime === null || serverTime >= messageTime - ECHO_CLOCK_TOLERANCE_MS;
+}
+
 function findContentEchoInSameTurnOnServer(
   message: NormalizedMessage,
   serverMessages: NormalizedMessage[],
@@ -393,18 +403,19 @@ function findContentEchoInSameTurnOnServer(
     if (serverMessages.some((serverMessage) => serverMessage.kind === 'text' && serverMessage.role === 'user')) {
       return undefined;
     }
-    const messageTime = readMessageTime(message);
-    return serverMessages.find((serverMessage) => {
-      if (!matchesEcho(serverMessage)) return false;
-      if (messageTime === null) return true;
-      const serverTime = readMessageTime(serverMessage);
-      return serverTime === null || serverTime >= messageTime - ECHO_CLOCK_TOLERANCE_MS;
-    });
+    return serverMessages.find((serverMessage) => (
+      matchesEcho(serverMessage) && isWithinEchoClockTolerance(message, serverMessage)
+    ));
   }
 
+  // The clock guard also applies inside a turn: a provider can emit an earlier
+  // assistant message with the same short text, and the live reply must not be
+  // retired by it before its own persisted copy exists.
   return serverMessages
     .slice(turnRange.start + 1, turnRange.end)
-    .find(matchesEcho);
+    .find((serverMessage) => (
+      matchesEcho(serverMessage) && isWithinEchoClockTolerance(message, serverMessage)
+    ));
 }
 
 function isAssistantTextEchoedInSameTurnOnServer(
@@ -620,14 +631,9 @@ function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[
     return dedupeAdjacentAssistantEchoes(realtime);
   }
 
-  const serverIds = new Set(server.map((message) => message.id));
-  const reconciledRealtime = removeOptimisticUserEchoes(server, realtime);
-  const extra = reconciledRealtime.filter((message) => {
-    if (serverIds.has(message.id)) {
-      return false;
-    }
-    return true;
-  });
+  // Prune on every merge, not only after a history fetch: a live or replayed
+  // row can arrive after the REST page already holds its persisted copy.
+  const extra = pruneRealtimeSupersededByServer(server, realtime);
 
   if (extra.length === 0) {
     return dedupeAdjacentAssistantEchoes(server);
@@ -1566,13 +1572,19 @@ export function useSessionStore(
         streamingSegmentSequenceRef.current.set(sequenceKey, sequence);
         segmentId = `stream-segment:${sequenceKey}:${sequence}`;
       }
+      const eventTimestamp = typeof update.timestamp === 'string'
+        && Number.isFinite(Date.parse(update.timestamp))
+        ? update.timestamp
+        : null;
       const msg: NormalizedMessage = {
         id: streamId,
         segmentId,
         sessionId,
         // Each row freezes its own first timestamp. Existing rows stay in
         // place; new rows append in batch order even when timestamps match.
-        timestamp: idx >= 0 ? next[idx].timestamp : serverNowIso(),
+        // A replayed delta carries its original server time so the finalized
+        // row lands beside its persisted copy instead of at "now".
+        timestamp: idx >= 0 ? next[idx].timestamp : eventTimestamp ?? serverNowIso(),
         provider: msgProvider,
         kind: 'stream_delta',
         streamChannel: update.channel,

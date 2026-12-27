@@ -502,7 +502,10 @@ export function useChatRealtimeHandlers({
         // its own row, anything else is the reply. Absent means reply, for
         // providers that only stream text.
         const channel = msg.streamChannel === 'thinking' ? 'thinking' : 'text';
-        streamBuffers.append(sid, text, msg.provider as LLMProvider, channel);
+        const eventTimestamp = typeof msg.timestamp === 'string' && msg.timestamp
+          ? msg.timestamp
+          : undefined;
+        streamBuffers.append(sid, text, msg.provider as LLMProvider, channel, eventTimestamp);
         return;
       }
 

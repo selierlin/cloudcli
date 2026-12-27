@@ -1384,6 +1384,8 @@ export type ProviderQuota = {
   provider: LLMProvider;
   /** Rolling windows ordered shortest first, so index 0 is the burst window. */
   windows: ProviderQuotaWindow[];
+  /** Email of the local account this snapshot belongs to, or null when the provider does not report one; lets the UI distinguish one CLI login from a gateway's multi-account pool. */
+  accountEmail: string | null;
   /** Plan the account is on as named by the provider, or null when unreported. */
   planType: string | null;
   /** Prepaid credit balance, or null when the account has no credits to show. */

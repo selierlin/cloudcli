@@ -1006,7 +1006,11 @@ router.get(
   '/:provider/quota',
   asyncHandler(async (req: Request, res: Response) => {
     const provider = parseProvider(req.params.provider);
-    const quota = await providerQuotaService.getProviderQuota(provider);
+    const refresh = req.query.refresh;
+    if (refresh !== undefined && refresh !== 'true' && refresh !== 'false') {
+      throw new AppError('refresh must be true or false.', { code: 'INVALID_QUOTA_REFRESH', statusCode: 400 });
+    }
+    const quota = await providerQuotaService.getProviderQuota(provider, refresh === 'true');
     res.json(createApiSuccessResponse({ quota }));
   }),
 );

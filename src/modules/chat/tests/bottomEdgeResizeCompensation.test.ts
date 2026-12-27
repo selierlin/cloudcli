@@ -198,6 +198,36 @@ describe('useBottomEdgeResizeCompensation', () => {
     expect(container.currentScrollTop()).toBe(2802);
   });
 
+  it('keeps the tail when WebKit clamps before the first animated resize report', () => {
+    const container = createContainer(3000, 500);
+    container.setScrollTop(2500);
+    renderWithContainer(container.element);
+
+    // Padding collapses by 34px, but the shell has already moved 19px
+    // by the time WebKit reports the first frame.
+    container.setScrollTop(2466);
+    container.setClientHeight(515);
+    container.element.dispatchEvent(new Event('scroll'));
+    fireContainerResize();
+    expect(container.currentScrollTop()).toBe(2485);
+
+    container.setClientHeight(198);
+    fireContainerResize();
+    expect(container.currentScrollTop()).toBe(2802);
+  });
+
+  it('respects a reader who left the tail before the keyboard opened', () => {
+    const container = createContainer(3000, 500);
+    container.setScrollTop(2500);
+    renderWithContainer(container.element);
+
+    container.setScrollTop(2400);
+    container.element.dispatchEvent(new Event('scroll'));
+    container.setClientHeight(515);
+    fireContainerResize();
+    expect(container.currentScrollTop()).toBe(2385);
+  });
+
   it('records each write, so the ownership rule can tell it from a pull', () => {
     const container = createContainer(3000, 800);
     container.setScrollTop(1000);

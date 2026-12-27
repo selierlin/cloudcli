@@ -19,6 +19,7 @@ const quotaSnapshot: ProviderQuota = {
     { usedPercent: 6, windowMinutes: 300, resetsAt: 1_789_619_168 },
     { usedPercent: 31, windowMinutes: 10_080, resetsAt: 1_790_140_809 },
   ],
+  accountEmail: 'user@example.com',
   planType: 'plus',
   credits: null,
   creditsUsed: null,
@@ -85,6 +86,31 @@ test('a second read inside the cache window reuses the first answer', { concurre
       assert.deepEqual(first, quotaSnapshot);
       assert.deepEqual(second, quotaSnapshot);
       assert.equal(calls.length, 1);
+    },
+  );
+});
+
+test('a refresh read bypasses the cache and replaces the snapshot', { concurrency: false }, async () => {
+  resetProviderQuotaCacheForTests();
+
+  const fresherSnapshot: ProviderQuota = {
+    ...quotaSnapshot,
+    windows: [{ usedPercent: 42, windowMinutes: 300, resetsAt: 1_789_619_168 }],
+    fetchedAt: quotaSnapshot.fetchedAt + 1_000,
+  };
+  let reads = 0;
+
+  await withStubbedCodexQuota(
+    async () => (++reads === 1 ? quotaSnapshot : fresherSnapshot),
+    async (calls) => {
+      const cached = await providerQuotaService.getProviderQuota('codex');
+      const refreshed = await providerQuotaService.getProviderQuota('codex', true);
+      const afterRefresh = await providerQuotaService.getProviderQuota('codex');
+
+      assert.deepEqual(cached, quotaSnapshot);
+      assert.deepEqual(refreshed, fresherSnapshot);
+      assert.deepEqual(afterRefresh, fresherSnapshot);
+      assert.equal(calls.length, 2);
     },
   );
 });

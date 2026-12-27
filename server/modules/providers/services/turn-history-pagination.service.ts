@@ -161,25 +161,19 @@ function findSeekWindowStart(
   return seekIndex;
 }
 
-/** Keeps an interior seek hit visible when its containing Turn cannot fit whole. */
-function createOversizedSeekWindow(
+// Grow a contiguous page from a complete set of Turns or from an oversized
+// Turn's hit. Only the latter may exceed the budget for immediately adjacent rows.
+function expandSeekWindow(
   messages: NormalizedMessage[],
-  seekIndex: number,
+  initial: { start: number; endExclusive: number; pageBytes: number },
   turnStart: number,
   turnEnd: number,
   beforeTurns: number,
   afterTurns: number,
   byteBudget: number,
+  oversizedHit?: number,
 ): { start: number; endExclusive: number; pageBytes: number } {
-  // A tool result is not independently renderable: the client attaches it to
-  // its tool-use row. Keep that pair together even when it makes the byte
-  // budget soft, just as one oversized normalized message is already allowed.
-  let start = findSeekWindowStart(messages, seekIndex, turnStart);
-  // Where the window starts before it grows. A paired tool-use already gives
-  // the hit a row above it, so only a hit with nothing there gets a free row.
-  const pairStart = start;
-  let endExclusive = seekIndex + 1;
-  let pageBytes = serializedBytes(messages, start, endExclusive);
+  let { start, endExclusive, pageBytes } = initial;
 
   // Give each side half of the remaining budget before either may spend what
   // is left. One side alone must not empty the page: a hit that has no row
@@ -202,7 +196,7 @@ function createOversizedSeekWindow(
   let afterTakenRows = 0;
   // A paired tool-use already fills the row above the hit, so that side gets
   // no free row; the trailing side gets one unless it is the hit itself.
-  const aboveRowIsFree = pairStart === seekIndex;
+  const aboveRowIsFree = start === oversizedHit;
 
   const takeAfter = (limit: number) => {
     while (endExclusive < messages.length) {
@@ -212,10 +206,8 @@ function createOversizedSeekWindow(
         afterBoundary = findTurnEndAfter(messages, afterBoundary);
       }
       const messageBytes = serializedBytes(messages, endExclusive, endExclusive + 1);
-      // The row touching the hit is taken even when it alone overruns the
-      // budget: a side with no row at all cannot be scrolled past, so the hit
-      // would be pinned to that edge. Later rows still respect the budget.
-      if (afterTakenRows > 0 && pageBytes + messageBytes > limit) return;
+      const rowIsFree = oversizedHit !== undefined && afterTakenRows === 0;
+      if (!rowIsFree && pageBytes + messageBytes > limit) return;
       endExclusive += 1;
       pageBytes += messageBytes;
       afterTakenRows += 1;
@@ -228,12 +220,17 @@ function createOversizedSeekWindow(
         beforeTurnsLeft -= 1;
         beforeBoundary = findTurnStartBefore(messages, beforeBoundary);
       }
-      const messageBytes = serializedBytes(messages, start - 1, start);
-      const rowIsFree = aboveRowIsFree && beforeTakenRows === 0;
+      // Do not start a partial neighbour on a result without its tool call.
+      // The oversized hit's first adjacent row may overrun the budget, but a
+      // tool pair counts as two messages, so it stays budget-checked.
+      const nextStart = findSeekWindowStart(messages, start - 1, beforeBoundary);
+      const addedRows = start - nextStart;
+      const messageBytes = serializedBytes(messages, nextStart, start);
+      const rowIsFree = aboveRowIsFree && beforeTakenRows === 0 && addedRows === 1;
       if (!rowIsFree && pageBytes + messageBytes > limit) return;
-      start -= 1;
+      start = nextStart;
       pageBytes += messageBytes;
-      beforeTakenRows += 1;
+      beforeTakenRows += addedRows;
     }
   };
 
@@ -297,7 +294,12 @@ function createSeekTurnWindow(
   takeAfter(byteBudget);
   takeBefore(byteBudget);
 
-  return { start, endExclusive, pageBytes };
+  // Whole neighbours have priority. Spend the remaining bytes on the facing
+  // edges of Turns that did not fit, without crossing the requested bounds.
+  return expandSeekWindow(
+    messages, { start, endExclusive, pageBytes }, start, endExclusive,
+    beforeTurns - beforeTaken, afterTurns - afterTaken, byteBudget,
+  );
 }
 
 type TurnPageCut = {
@@ -366,32 +368,23 @@ function cutTurnPage({
   const seekTurnEnd = seekIndex === null
     ? null
     : findTurnEndAfter(snapshotMessages, seekIndex);
-  const oversizedSeekWindow = seekIndex !== null
-    && seekTurnStart !== null
-    && seekTurnEnd !== null
-    && serializedBytes(snapshotMessages, seekTurnStart, seekTurnEnd) > byteBudget
-    ? createOversizedSeekWindow(
-        snapshotMessages,
-        seekIndex,
-        seekTurnStart,
-        seekTurnEnd,
-        seek?.beforeTurns ?? 0,
-        seek?.afterTurns ?? 0,
-        byteBudget,
-      )
-    : null;
-
-  if (oversizedSeekWindow) {
-    ({ start, endExclusive, pageBytes } = oversizedSeekWindow);
-  } else if (seekIndex !== null && seekTurnStart !== null && seekTurnEnd !== null) {
-    ({ start, endExclusive, pageBytes } = createSeekTurnWindow(
-      snapshotMessages,
-      seekTurnStart,
-      seekTurnEnd,
-      seek?.beforeTurns ?? 0,
-      seek?.afterTurns ?? 0,
-      byteBudget,
-    ));
+  if (seekIndex !== null && seekTurnStart !== null && seekTurnEnd !== null) {
+    const before = seek?.beforeTurns ?? 0;
+    const after = seek?.afterTurns ?? 0;
+    if (serializedBytes(snapshotMessages, seekTurnStart, seekTurnEnd) > byteBudget) {
+      // A tool result needs its tool-use row to render even if the pair alone exceeds the budget.
+      start = findSeekWindowStart(snapshotMessages, seekIndex, seekTurnStart);
+      endExclusive = seekIndex + 1;
+      pageBytes = serializedBytes(snapshotMessages, start, endExclusive);
+      ({ start, endExclusive, pageBytes } = expandSeekWindow(
+        snapshotMessages, { start, endExclusive, pageBytes }, seekTurnStart, seekTurnEnd,
+        before, after, byteBudget, seekIndex,
+      ));
+    } else {
+      ({ start, endExclusive, pageBytes } = createSeekTurnWindow(
+        snapshotMessages, seekTurnStart, seekTurnEnd, before, after, byteBudget,
+      ));
+    }
   } else if (decoded?.direction === 'newer' && boundaryIndex !== null) {
     start = boundaryIndex;
     endExclusive = start;

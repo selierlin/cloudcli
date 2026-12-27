@@ -262,6 +262,77 @@ describe('streamed reply echo', () => {
     assert.equal(replies[0]?.segmentId, 'stream-segment:session-1:text:1');
   });
 
+  it('retires replayed stream rows whose persisted copies are already loaded', async () => {
+    const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
+    const view = renderHook(() => useSessionStore());
+
+    // History arrives first (REST page), then a running-run replay delivers
+    // the same reply as stream deltas; no further refresh will run.
+    mockHistory([
+      {
+        id: 'hist-user',
+        kind: 'text',
+        role: 'user',
+        provider: 'codex',
+        sessionId: 'session-1',
+        content: '出发',
+        timestamp: '2026-01-01T00:00:01.000Z',
+      } as NormalizedMessage,
+      {
+        id: 'hist-thinking',
+        kind: 'thinking',
+        provider: 'codex',
+        sessionId: 'session-1',
+        content: '先想想',
+        timestamp: '2026-01-01T00:00:01.600Z',
+      } as NormalizedMessage,
+      {
+        id: 'hist-reply',
+        kind: 'text',
+        role: 'assistant',
+        provider: 'codex',
+        sessionId: 'session-1',
+        content: '正文X',
+        timestamp: '2026-01-01T00:00:02.000Z',
+      } as NormalizedMessage,
+    ]);
+    await act(async () => {
+      await view.result.current.fetchFromServer('session-1', {
+        pageMode: 'turns',
+        canRequest: () => true,
+      });
+    });
+
+    act(() => {
+      view.result.current.updateStreamingBatch('session-1', [
+        { channel: 'thinking', text: '先想想', timestamp: '2026-01-01T00:00:01.500Z' },
+        { channel: 'text', text: '正文X', timestamp: '2026-01-01T00:00:01.700Z' },
+      ], 'codex');
+      view.result.current.finalizeStreaming('session-1');
+    });
+
+    const messages = view.result.current.getMessages('session-1');
+    const replies = messages.filter(
+      (message) => message.kind === 'text' && message.role === 'assistant' && message.content === '正文X',
+    );
+    const thinking = messages.filter(
+      (message) => message.kind === 'thinking' && message.content === '先想想',
+    );
+    assert.equal(replies.length, 1, 'a replayed reply must not double its persisted copy');
+    assert.equal(replies[0]?.id, 'hist-reply');
+    assert.equal(thinking.length, 1, 'a replayed reasoning row must not double either');
+    assert.equal(thinking[0]?.id, 'hist-thinking');
+
+    const liveTimestamp = view.result.current
+      .getSessionSlot('session-1')
+      ?.realtimeMessages.find((message) => message.content === '正文X')?.timestamp;
+    assert.equal(
+      liveTimestamp,
+      '2026-01-01T00:00:01.700Z',
+      'the streamed row must keep the first delta server timestamp, not "now"',
+    );
+  });
+
   it('keeps a live reply whose matching text belongs to an older turn', async () => {
     const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
     const view = renderHook(() => useSessionStore());
@@ -314,5 +385,69 @@ describe('streamed reply echo', () => {
       .getSessionSlot('session-1')
       ?.realtimeMessages.some((message) => message.id === 'text_live');
     assert.equal(realtime, true, 'an identical answer from an earlier turn must not retire this reply');
+  });
+
+  it('keeps a live reply whose matching text is an earlier message in the same turn', async () => {
+    const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
+    const view = renderHook(() => useSessionStore());
+
+    mockHistory([
+      {
+        id: 'hist-user',
+        kind: 'text',
+        role: 'user',
+        provider: 'claude',
+        sessionId: 'session-1',
+        content: '开始',
+        timestamp: '2026-01-01T00:00:01.000Z',
+      } as NormalizedMessage,
+      {
+        id: 'hist-old-reply',
+        kind: 'text',
+        role: 'assistant',
+        provider: 'claude',
+        sessionId: 'session-1',
+        content: '好的',
+        timestamp: '2026-01-01T00:00:02.000Z',
+      } as NormalizedMessage,
+      {
+        id: 'hist-tool',
+        kind: 'tool_use',
+        provider: 'claude',
+        sessionId: 'session-1',
+        timestamp: '2026-01-01T00:00:03.000Z',
+        toolId: 'tool-1',
+      } as NormalizedMessage,
+      {
+        id: 'hist-result',
+        kind: 'tool_result',
+        provider: 'claude',
+        sessionId: 'session-1',
+        timestamp: '2026-01-01T00:00:04.000Z',
+        toolId: 'tool-1',
+      } as NormalizedMessage,
+    ]);
+    await act(async () => {
+      await view.result.current.fetchFromServer('session-1', {
+        pageMode: 'turns',
+        canRequest: () => true,
+      });
+    });
+
+    act(() => {
+      view.result.current.updateStreamingBatch('session-1', [
+        { channel: 'text', text: '好的', timestamp: '2026-01-01T00:00:20.000Z' },
+      ], 'claude');
+      view.result.current.finalizeStreaming('session-1');
+    });
+
+    const replies = view.result.current
+      .getMessages('session-1')
+      .filter((message) => message.kind === 'text' && message.role === 'assistant' && message.content === '好的');
+    assert.equal(replies.length, 2, 'the earlier identical reply must not retire the new live reply');
+    assert.ok(
+      replies.some((message) => message.timestamp === '2026-01-01T00:00:20.000Z'),
+      'the new reply must stay in the merged view',
+    );
   });
 });

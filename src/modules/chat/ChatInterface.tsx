@@ -505,6 +505,10 @@ function ChatInterface({
   const sideAskLayout = useSideAskPlacement();
 
   const sideAskSourceSessionId = currentSessionId || selectedSession?.id || null;
+  // The inline side-question shortcut (Option/Alt+Enter) still works while D17
+  // hides the send menu's own row; name it in the composer hint and /help once
+  // the provider supports it and there is a session to ask on.
+  const sideQuestionShortcutAvailable = supportsSideQuestions && Boolean(selectedSession?.id || currentSessionId);
 
   // Same builder the main composer uses, fed the values it currently sends
   // with: the drawer must not be able to run under a different permission mode
@@ -1402,6 +1406,8 @@ function ChatInterface({
           // D17: the btw drawer is the fork's only side-question entry, so the
           // send menu and the background-send dialog never offer their own row.
           supportsSideQuestions={false}
+          // Only the hint/help name the shortcut; the entry stays the drawer.
+          sideQuestionShortcutAvailable={sideQuestionShortcutAvailable}
         />
           </div>
         </div>
@@ -1462,6 +1468,7 @@ function ChatInterface({
         activeProviderModel={currentProviderModel}
         savesPickOnSession={savesPickOnSession}
         onSelectProviderModel={selectProviderModel}
+        sideQuestionShortcutAvailable={sideQuestionShortcutAvailable}
       />
 
       <Dialog open={clearContextConfirmOpen} onOpenChange={setClearContextConfirmOpen}>

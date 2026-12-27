@@ -45,10 +45,11 @@ test('capability effort levels cover every level a curated model declares', () =
 });
 
 
-test('side questions are supported by claude, codex, opencode, openclaw and traecli, not by cursor or dsh', () => {
+test('side questions are supported by claude, codex, opencode and traecli, not by cursor, dsh or openclaw', () => {
   // Cursor has no headless way to ask on the side; its menu then offers only
   // Queue · Stop / Send anyway. DSH's installed build has its sandbox intercept
-  // purged, so a private copy cannot be guaranteed read-only.
+  // purged, so a private copy cannot be guaranteed read-only. OpenClaw's ACP
+  // bridge has no side-question call yet.
   const expected: Record<LLMProvider, boolean> = {
     claude: true,
     codex: true,
@@ -59,7 +60,7 @@ test('side questions are supported by claude, codex, opencode, openclaw and trae
     pi: false,
     zcode: false,
     omp: false,
-    openclaw: true,
+    openclaw: false,
     traecli: true,
     antigravity: false,
   };

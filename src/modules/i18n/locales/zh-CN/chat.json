@@ -224,6 +224,7 @@
     "hintText": {
       "ctrlEnter": "Ctrl+Enter 发送 • Shift+Enter 换行 • Tab 切换模式 • / 斜杠命令",
       "enter": "Enter 发送 • Shift+Enter 换行 • Tab 切换模式 • / 斜杠命令",
+      "sideQuestion": "Alt+Enter 临时提问",
       "queue": "Enter 排队发送下一条消息",
       "updateQueued": "Enter 更新排队消息",
       "appendQueued": "Enter 添加到排队消息"
@@ -725,6 +726,7 @@
     "subscriptionQuotaUnavailable": "暂时无法获取 Codex 订阅额度，请检查 ChatGPT 登录状态或稍后重试。",
     "subscriptionQuotaTitle": "Codex 订阅额度",
     "subscriptionQuotaSubtitle": "账号级滚动额度，跨会话共享。",
+    "subscriptionQuotaAccount": "本机 CLI 账号 {{account}}",
     "fallbackCommands": {
       "cost": "查看当前会话的 Token 用量。",
       "models": "浏览当前供应商的可用模型。",
@@ -732,6 +734,14 @@
       "memory": "打开项目的 CLAUDE.md 记忆文件。",
       "config": "打开设置和配置。",
       "help": "显示命令文档和语法。"
+    },
+    "helpShortcuts": {
+      "title": "快捷键",
+      "send": "发送",
+      "newLine": "换行",
+      "changeMode": "切换模式",
+      "slashCommands": "斜杠命令",
+      "sideQuestion": "临时提问"
     },
     "modalMeta": {
       "costEyebrow": "会话遥测",

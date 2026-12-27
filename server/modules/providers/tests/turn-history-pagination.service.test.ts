@@ -222,6 +222,63 @@ test('a seek keeps the target Turn when the budget cannot fit its neighbours', (
   assert.equal(page.pageInfo?.endSeq, 6);
 });
 
+test('a single prompt between oversized Turns gets contiguous context and both continuations', () => {
+  const messages = Array.from({ length: 11 }, (_, i) =>
+    row(String(i), [0, 5, 6].includes(i) ? 'user' : 'assistant', 'message', i));
+  const input = { sessionId: 'session', history: historyOf(messages), byteBudget: 12_000 };
+  const page = paginateHistoryByTurn({
+    ...input,
+    seek: { seq: 5, beforeTurns: 2, afterTurns: 1 },
+  });
+
+  assert.deepEqual(page.messages.map((m) => m.id), ['3', '4', '5', '6', '7']);
+  assert.equal(page.pageInfo?.targetSeq, 5);
+  assert.deepEqual(page.pageInfo?.partial, { older: true, newer: true });
+  const older = paginateHistoryByTurn({ ...input, cursor: page.pageInfo!.nextCursor! });
+  const newer = paginateHistoryByTurn({ ...input, cursor: page.pageInfo!.newerCursor! });
+  assert.deepEqual([...older.messages, ...page.messages, ...newer.messages], messages);
+});
+
+test('partial context never starts on a detached tool result or crosses a zero Turn limit', () => {
+  const messages: HistoryRow[] = [
+    row('q', 'user', 'previous', 0),
+    { ...row('call', 'assistant', 'tool', 1), kind: 'tool_use', toolId: 'tool' },
+    { ...row('result', 'user', 'output', 2), kind: 'tool_result', toolId: 'tool' },
+    row('hit', 'user', 'target', 3),
+    row('next', 'user', 'next', 4),
+  ];
+  const seek = (byteBudget: number) => paginateHistoryByTurn({
+    sessionId: 'session',
+    history: historyOf(messages),
+    byteBudget,
+    seek: { seq: 3, beforeTurns: 1, afterTurns: 0 },
+  }).messages.map((m) => m.id);
+
+  assert.deepEqual(seek(4_500), ['hit']);
+  assert.deepEqual(seek(7_000), ['call', 'result', 'hit']);
+});
+
+test('an oversized seek never expands onto a detached tool result', () => {
+  const messages: HistoryRow[] = [
+    row('q', 'user', 'previous', 0),
+    { ...row('call', 'assistant', 'tool call', 1), kind: 'tool_use', toolId: 'tool' },
+    { ...row('result', 'user', 'tool output', 2), kind: 'tool_result', toolId: 'tool' },
+    row('hit', 'assistant', 'target', 3),
+    row('next', 'assistant', 'after', 4),
+  ];
+  const seek = (byteBudget: number) => paginateHistoryByTurn({
+    sessionId: 'session',
+    history: historyOf(messages),
+    byteBudget,
+    seek: { seq: 3, beforeTurns: 1, afterTurns: 0 },
+  }).messages.map((message) => message.id);
+
+  // The pair cannot fit beside the hit, so taking only the result would leave
+  // it detached from its tool call and unrenderable.
+  assert.deepEqual(seek(7_000), ['hit', 'next']);
+  assert.deepEqual(seek(9_000), ['call', 'result', 'hit', 'next']);
+});
+
 test('an oversized seek leaves rows on both sides of the hit', () => {
   // One Turn that cannot fit: the page has to cut inside it, and the cut must
   // not spend everything after the hit (or before it) or the row can never be

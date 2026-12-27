@@ -345,7 +345,9 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsMessageEditing: false,
     // Phase 3 evaluates OpenClaw's ACP `fork` method.
     supportsSessionForking: false,
-    supportsSideQuestions: true,
+    // The ACP bridge exposes no side-question call, so the runtime implements
+    // none; advertising it would let the shortcut promise a refusal.
+    supportsSideQuestions: false,
     supportsSteering: false,
     supportsContextClearing: false,
   },

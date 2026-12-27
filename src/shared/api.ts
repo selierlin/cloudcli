@@ -542,8 +542,8 @@ export const api = {
     available: () => get('/api/providers/available'),
     authStatus: (provider: string) =>
       get(`/api/providers/${encodeURIComponent(provider)}/auth/status`),
-    quota: (provider: string) =>
-      get(`/api/providers/${encodeURIComponent(provider)}/quota`),
+    quota: (provider: string, refresh = false) =>
+      get(`/api/providers/${encodeURIComponent(provider)}/quota` + query({ refresh })),
     cliStatus: (provider: string) =>
       get(`/api/providers/${encodeURIComponent(provider)}/cli`),
     updateCli: (provider: string) =>

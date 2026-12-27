@@ -12,6 +12,9 @@ const BACKGROUND_PUBLISH_INTERVAL_MS = 200;
 type StreamBuffer = {
   text: string;
   thinking: string;
+  /** Server timestamp of the first delta per channel; replayed rows sort by it. */
+  textTimestamp: string | null;
+  thinkingTimestamp: string | null;
   publishedText: string;
   publishedThinking: string;
   provider: LLMProvider;
@@ -27,7 +30,13 @@ type StreamBuffer = {
  */
 export type StreamingBufferRegistry = {
   /** Appends a non-empty delta to one session/channel and schedules its latest state. */
-  append: (sessionId: string, text: string, provider: LLMProvider, channel?: StreamChannel) => void;
+  append: (
+    sessionId: string,
+    text: string,
+    provider: LLMProvider,
+    channel?: StreamChannel,
+    timestamp?: string,
+  ) => void;
   /**
    * Adopts prose that arrived before this buffer existed — a restored reload
    * whose transcript already held half a reply.
@@ -89,10 +98,18 @@ export function createStreamingBufferRegistry(
   const collectDirtyChannels = (buffer: StreamBuffer): StreamingChannelUpdate[] => {
     const updates: StreamingChannelUpdate[] = [];
     if (buffer.thinking !== buffer.publishedThinking) {
-      updates.push({ channel: 'thinking', text: buffer.thinking });
+      updates.push({
+        channel: 'thinking',
+        text: buffer.thinking,
+        ...(buffer.thinkingTimestamp ? { timestamp: buffer.thinkingTimestamp } : {}),
+      });
     }
     if (buffer.text !== buffer.publishedText) {
-      updates.push({ channel: 'text', text: buffer.text });
+      updates.push({
+        channel: 'text',
+        text: buffer.text,
+        ...(buffer.textTimestamp ? { timestamp: buffer.textTimestamp } : {}),
+      });
     }
     return updates;
   };
@@ -159,6 +176,7 @@ export function createStreamingBufferRegistry(
     text: string,
     provider: LLMProvider,
     channel: StreamChannel = 'text',
+    timestamp?: string,
   ): void => {
     if (!sessionId || !text) {
       return;
@@ -169,6 +187,8 @@ export function createStreamingBufferRegistry(
       buffer = {
         text: '',
         thinking: '',
+        textTimestamp: null,
+        thinkingTimestamp: null,
         publishedText: '',
         publishedThinking: '',
         provider,
@@ -180,6 +200,15 @@ export function createStreamingBufferRegistry(
     }
 
     buffer.provider = provider;
+    // The first delta's server timestamp anchors the row; later deltas in the
+    // same reply keep it so replay and live streaming agree with history.
+    if (timestamp) {
+      if (channel === 'thinking') {
+        buffer.thinkingTimestamp ??= timestamp;
+      } else {
+        buffer.textTimestamp ??= timestamp;
+      }
+    }
     buffer[channel] += text;
 
     if (isSessionVisible(sessionId)) {
@@ -206,6 +235,8 @@ export function createStreamingBufferRegistry(
     buffers.set(sessionId, {
       text,
       thinking,
+      textTimestamp: null,
+      thinkingTimestamp: null,
       // Marked published, so `collectDirtyChannels` reports nothing until a
       // real delta arrives; `lastPublishedAt` stays null so that first delta
       // is not held back by the foreground interval.

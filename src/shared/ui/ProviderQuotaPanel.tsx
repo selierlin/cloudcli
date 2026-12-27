@@ -123,9 +123,22 @@ function QuotaWindowRow({ quotaWindow }: { quotaWindow: ProviderQuotaWindow }) {
   );
 }
 
+/**
+ * Names when the snapshot was read, so a value that has been sitting in a
+ * cache is visible as such instead of reading as live.
+ */
+function formatFetchedAt(fetchedAt: number, language: string): string {
+  return new Date(fetchedAt).toLocaleString(language, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 /** Rendered by the settings account panel and chat's Codex subscription dialog to show the selected provider's plan tier, rolling windows and remaining quota, read from that provider's own account. */
 export function ProviderQuotaPanel({ quota }: ProviderQuotaPanelProps) {
-  const { t } = useTranslation('settings');
+  const { t, i18n } = useTranslation('settings');
 
   // A provider either names its plan or merely flags whether the account pays.
   // The flag is translated here rather than carried as a string, because the
@@ -178,6 +191,10 @@ export function ProviderQuotaPanel({ quota }: ProviderQuotaPanelProps) {
           )}
         </div>
       )}
+
+      <p className="mt-3 text-[11px] text-muted-foreground">
+        {t('agents.quota.updatedAt', { time: formatFetchedAt(quota.fetchedAt, i18n.language) })}
+      </p>
     </div>
   );
 }

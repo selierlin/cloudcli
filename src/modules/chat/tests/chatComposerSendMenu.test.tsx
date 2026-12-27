@@ -331,3 +331,40 @@ test('the task strip survives the foreground turn without a duplicate background
   assert.ok(screen.getByText('Build'));
   assert.ok(hasMenuTrigger());
 });
+
+test('the composer hint names the side-question shortcut only when it is available', () => {
+  const view = render(<UiPreferencesProvider><ChatComposer {...props({ input: '', hasInput: false, attachedFiles: [] })} /></UiPreferencesProvider>);
+  assert.ok(!(view.container.textContent ?? '').includes('Alt+Enter'));
+
+  view.rerender(
+    <UiPreferencesProvider>
+      <ChatComposer {...props({ input: '', hasInput: false, attachedFiles: [], sideQuestionShortcutAvailable: true })} />
+    </UiPreferencesProvider>,
+  );
+  assert.match(view.container.textContent ?? '', /Alt\+Enter for a side question/);
+  const shortcut = view.getByText(/Alt\+Enter for a side question/);
+  assert.ok(
+    shortcut.className.includes('[@media(hover:hover)_and_(pointer:fine)]:inline'),
+    `expected the shortcut to stay hidden on touch pointers, got: ${shortcut.className}`,
+  );
+});
+
+test('the narrow-screen clear-input button is hidden on its wrapper, not only on the button', () => {
+  // PromptInputButton wraps the button in Tooltip's own div. Hiding only the
+  // button leaves that div as a zero-width flex item whose gap pushes the
+  // right-hand controls onto a second row on phones.
+  const view = render(<UiPreferencesProvider><ChatComposer {...props({ input: 'hi', hasInput: true })} /></UiPreferencesProvider>);
+  const clear = view.container.querySelector('button svg.lucide-x')?.closest('button');
+  assert.ok(clear, 'the clear input button is rendered');
+  const wrapper = clear.parentElement?.parentElement;
+  assert.ok(wrapper?.classList.contains('hidden'), 'the wrapper hides on narrow screens');
+  assert.ok(wrapper?.classList.contains('sm:block'), 'the wrapper returns at sm and up');
+  assert.ok(!clear.classList.contains('hidden'), 'the button itself stays visible for sm and up');
+});
+
+test('documenting the shortcut leaves the send menu row hidden (D17)', () => {
+  render(<UiPreferencesProvider><ChatComposer {...props({ isLoading: true, sideQuestionShortcutAvailable: true })} /></UiPreferencesProvider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Send options' }));
+
+  assert.ok(!menuLabels().some((label) => label.startsWith('Side question')));
+});

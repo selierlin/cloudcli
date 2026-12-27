@@ -185,17 +185,19 @@ export function createRevealPacer(
     }
   };
 
-  /** Publishes everything still unpublished and empties the wave state. */
+  /** A background publish or view switch can happen mid-message. Keep the
+   * latest segment keyed so its next snapshot replaces the published text. */
   const collapseAndPublish = (sessionId: string): void => {
     const state = sessions.get(sessionId);
     if (!state) return;
     for (const ch of state.channels.values()) {
-      const collapsed = ch.settled + ch.full + ch.pending.map(seg => seg.text).join('');
-      ch.settled = collapsed;
-      ch.full = '';
+      for (const next of ch.pending) {
+        ch.settled += ch.full;
+        ch.full = next.text;
+        ch.groupKey = next.groupKey;
+      }
       ch.pending = [];
-      ch.publishedInFull = 0;
-      ch.groupKey = undefined;
+      ch.publishedInFull = ch.full.length;
     }
     publishDirty(sessionId, state);
   };

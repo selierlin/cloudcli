@@ -720,6 +720,7 @@
       "remaining": "{{percent}}% remaining",
       "resetsAt": "Resets at {{time}}",
       "resetsIn": "in {{duration}}",
+      "updatedAt": "Updated {{time}}",
       "credits": "Credits remaining: {{balance}}",
       "creditsUsage": "Used {{used}} of {{total}}",
       "plan": {
