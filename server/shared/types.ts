@@ -1223,6 +1223,30 @@ export type McpCatalogResyncResult = {
   providers: McpCatalogResyncProviderSummary[];
 };
 
+/**
+ * Result of exporting MCP catalog entries for copying to another CloudCLI
+ * instance: the passphrase-encrypted token to paste there and how many entries
+ * it carries.
+ */
+export type McpCatalogExportResult = {
+  token: string;
+  count: number;
+};
+
+/** How an MCP catalog import treats an entry whose name already exists in the target catalog. */
+export type McpCatalogImportConflict = 'skip' | 'overwrite';
+
+/**
+ * Result of importing a transfer token: the redacted entries created or
+ * overwritten, the names skipped because they already existed (or are managed
+ * by CloudCLI), and the per-harness projection outcomes.
+ */
+export type McpCatalogImportResult = {
+  entries: McpCatalogEntry[];
+  skipped: string[];
+  outcomes: McpCatalogProjectionOutcome[];
+};
+
 // ---------------------------
 //----------------- PROVIDER AUTH TYPES ------------
 /**

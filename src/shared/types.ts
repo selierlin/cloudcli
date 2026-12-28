@@ -1455,6 +1455,22 @@ export type McpCatalogResyncResult = {
   providers: McpCatalogResyncProviderSummary[];
 };
 
+/** The passphrase-encrypted transfer token for copying MCP catalog entries to another CloudCLI server, plus how many entries it carries. */
+export type McpCatalogExportResult = {
+  token: string;
+  count: number;
+};
+
+/** How an MCP catalog import treats an entry whose name already exists in the target catalog. */
+export type McpCatalogImportConflict = 'skip' | 'overwrite';
+
+/** What an import wrote or skipped: redacted catalog entries, skipped conflict names, and the per-harness projection outcomes. */
+export type McpCatalogImportResult = {
+  entries: McpCatalogEntry[];
+  skipped: string[];
+  outcomes: McpCatalogProjectionOutcome[];
+};
+
 /** Whether the MCP server form is being filled in field by field or pasted in as raw JSON, which selects the form's input mode. */
 type McpImportMode = 'form' | 'json';
 

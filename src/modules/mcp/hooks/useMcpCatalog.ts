@@ -3,6 +3,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, readApiJson } from '@/shared/api';
 import type {
   McpCatalogEntry,
+  McpCatalogExportResult,
+  McpCatalogImportConflict,
+  McpCatalogImportResult,
   McpCatalogProjectionOutcome,
   McpCatalogResyncResult,
   McpFormState,
@@ -30,6 +33,14 @@ type McpCatalogDeleteResponse = {
 
 type McpCatalogResyncResponse = {
   data: McpCatalogResyncResult;
+};
+
+type McpCatalogExportResponse = {
+  data: McpCatalogExportResult;
+};
+
+type McpCatalogImportResponse = {
+  data: McpCatalogImportResult;
 };
 
 /**
@@ -95,6 +106,14 @@ type McpCatalogState = {
    * one go — and the user can see what it actually changed.
    */
   resync: () => Promise<McpCatalogResyncResult>;
+  /** Encrypts the selected entries into a transfer token; an empty `ids` exports every non-managed entry. */
+  exportEntries: (ids: string[], passphrase: string) => Promise<McpCatalogExportResult>;
+  /** Imports a transfer token into the catalog and drops the per-harness cache for files it rewrote. */
+  importEntries: (
+    token: string,
+    passphrase: string,
+    conflict: McpCatalogImportConflict,
+  ) => Promise<McpCatalogImportResult>;
   /** The undo affordance for the last batch, or null when there is nothing to take back. */
   undo: McpCatalogUndo | null;
   undoBatch: () => Promise<void>;
@@ -393,6 +412,66 @@ export function useMcpCatalog(): McpCatalogState {
     return payload.data;
   }, [entries]);
 
+  const exportEntries = useCallback(
+    async (ids: string[], passphrase: string): Promise<McpCatalogExportResult> => {
+      const payload = await readApiJson<McpCatalogExportResponse>(
+        await api.providers.mcpCatalogExport(ids.length > 0 ? { ids, passphrase } : { passphrase }),
+      );
+      return payload.data;
+    },
+    [],
+  );
+
+  const importEntries = useCallback(
+    async (
+      token: string,
+      passphrase: string,
+      conflict: McpCatalogImportConflict,
+    ): Promise<McpCatalogImportResult> => {
+      const payload = await readApiJson<McpCatalogImportResponse>(
+        await api.providers.mcpCatalogImport({ token, passphrase, conflict }),
+      );
+      const imported = payload.data.entries;
+
+      if (imported.length > 0) {
+        setEntries((previous) => {
+          const byId = new Map(previous.map((entry) => [entry.id, entry]));
+          for (const entry of imported) {
+            byId.set(entry.id, entry);
+          }
+
+          return [...byId.values()].sort((left, right) => (
+            left.name.toLowerCase().localeCompare(right.name.toLowerCase())
+            || left.id.localeCompare(right.id)
+          ));
+        });
+
+        // An imported entry replaces the row a previous projection failure was
+        // recorded against; the modal reports any failures from this import.
+        setCellWrites((previous) => {
+          const next = { ...previous };
+          for (const entry of imported) {
+            for (const provider of Object.keys(entry.enabled) as McpProvider[]) {
+              delete next[getMcpCellKey(entry.id, provider)];
+            }
+          }
+
+          return next;
+        });
+      }
+
+      const writtenProviders = new Set(
+        payload.data.outcomes.filter((outcome) => outcome.ok).map((outcome) => outcome.provider),
+      );
+      for (const provider of writtenProviders) {
+        invalidateMcpServersCache(provider);
+      }
+
+      return payload.data;
+    },
+    [],
+  );
+
   useEffect(() => {
     let cancelled = false;
 
@@ -434,6 +513,8 @@ export function useMcpCatalog(): McpCatalogState {
     applyBatch,
     remove,
     resync,
+    exportEntries,
+    importEntries,
     undo,
     undoBatch,
     dismissUndo,

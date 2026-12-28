@@ -944,3 +944,150 @@ test('mcpCatalogService rejects editing and deleting a managed entry through the
     (error: unknown) => error instanceof AppError && error.code === 'MCP_CATALOG_MANAGED_ENTRY',
   );
 });
+
+test('mcpCatalogService exports and imports encrypted catalog entries between instances', async () => {
+  const source = createService();
+  const alpha = (await source.service.upsertCatalogEntry({
+    name: 'alpha',
+    transport: 'stdio',
+    config: {
+      command: 'npx',
+      args: ['-y', 'alpha-mcp'],
+      env: { API_KEY: 'super-secret' },
+    },
+  })).entry;
+  await source.service.toggleCatalogApp(alpha.id, 'claude', true);
+  await source.service.upsertManagedEntry({
+    name: 'cloudcli-browser',
+    transport: 'stdio',
+    config: { command: 'node' },
+  });
+
+  const exported = source.service.exportCatalogEntries({ passphrase: 'open sesame' });
+  assert.equal(exported.count, 1, 'managed entries are not exported');
+  assert.ok(exported.token.startsWith('cloudcli-mcp:v1:'));
+  assert.ok(!exported.token.includes('super-secret'));
+
+  const target = createService();
+  const result = await target.service.importCatalogEntries({
+    token: exported.token,
+    passphrase: 'open sesame',
+  });
+
+  assert.deepEqual(result.skipped, []);
+  assert.equal(result.entries.length, 1);
+  assert.equal(result.entries[0]?.name, 'alpha');
+  // The response stays redacted; the catalog row holds the original secret.
+  assert.deepEqual(result.entries[0]?.config.env, { API_KEY: '<redacted>' });
+  const stored = target.catalog.findCatalogEntryByName('alpha');
+  assert.equal(stored?.config.env?.API_KEY, 'super-secret');
+  assert.equal(stored?.config.command, 'npx');
+  assert.equal(stored?.enabled.claude, true);
+  assert.deepEqual(writersFor(target.providers.upserts), ['claude:alpha']);
+});
+
+test('mcpCatalogService exports only the selected catalog entries', async () => {
+  const source = createService();
+  const alpha = (await source.service.upsertCatalogEntry({
+    name: 'alpha',
+    transport: 'stdio',
+    config: { command: 'alpha' },
+  })).entry;
+  await source.service.upsertCatalogEntry({
+    name: 'beta',
+    transport: 'http',
+    config: { url: 'https://beta.test/mcp' },
+  });
+
+  const exported = source.service.exportCatalogEntries({
+    ids: [alpha.id],
+    passphrase: 'pw',
+  });
+  assert.equal(exported.count, 1);
+
+  const target = createService();
+  const result = await target.service.importCatalogEntries({ token: exported.token, passphrase: 'pw' });
+  assert.deepEqual(result.entries.map((entry) => entry.name), ['alpha']);
+});
+
+test('mcpCatalogService import rejects a wrong passphrase or tampered token', async () => {
+  const source = createService();
+  await source.service.upsertCatalogEntry({
+    name: 'alpha',
+    transport: 'stdio',
+    config: { command: 'alpha' },
+  });
+  const { token } = source.service.exportCatalogEntries({ passphrase: 'correct' });
+  const target = createService();
+
+  await assert.rejects(
+    () => target.service.importCatalogEntries({ token, passphrase: 'wrong' }),
+    (error: unknown) =>
+      error instanceof AppError
+      && error.code === 'MCP_CATALOG_INVALID_TOKEN'
+      && error.statusCode === 400,
+  );
+
+  const prefixLength = 'cloudcli-mcp:v1:'.length;
+  const middle = prefixLength + Math.floor((token.length - prefixLength) / 2);
+  const tampered = `${token.slice(0, middle)}${token[middle] === 'a' ? 'b' : 'a'}${token.slice(middle + 1)}`;
+  await assert.rejects(
+    () => target.service.importCatalogEntries({ token: tampered, passphrase: 'correct' }),
+    (error: unknown) => error instanceof AppError && error.code === 'MCP_CATALOG_INVALID_TOKEN',
+  );
+
+  await assert.rejects(
+    () => target.service.importCatalogEntries({ token: 'not-a-token', passphrase: 'correct' }),
+    (error: unknown) => error instanceof AppError && error.code === 'MCP_CATALOG_INVALID_TOKEN',
+  );
+  assert.equal(target.catalog.listCatalogEntries().length, 0);
+});
+
+test('mcpCatalogService import skips or overwrites existing names according to conflict', async () => {
+  const source = createService();
+  const alpha = (await source.service.upsertCatalogEntry({
+    name: 'alpha',
+    transport: 'stdio',
+    config: { command: 'from-source', env: { TOKEN: 'new-secret' } },
+  })).entry;
+  await source.service.toggleCatalogApp(alpha.id, 'claude', true);
+  const { token } = source.service.exportCatalogEntries({ passphrase: 'pw' });
+
+  const target = createService();
+  const existing = (await target.service.upsertCatalogEntry({
+    name: 'alpha',
+    transport: 'http',
+    config: { url: 'https://old.test/mcp' },
+  })).entry;
+  await target.service.toggleCatalogApp(existing.id, 'codex', true);
+  target.providers.upserts.length = 0;
+  target.providers.removes.length = 0;
+
+  const skipped = await target.service.importCatalogEntries({
+    token,
+    passphrase: 'pw',
+    conflict: 'skip',
+  });
+  assert.deepEqual(skipped.skipped, ['alpha']);
+  assert.equal(skipped.entries.length, 0);
+  assert.deepEqual(skipped.outcomes, []);
+  assert.equal(target.catalog.getCatalogEntry(existing.id)?.config.url, 'https://old.test/mcp');
+  assert.deepEqual(target.providers.upserts, []);
+
+  const overwritten = await target.service.importCatalogEntries({
+    token,
+    passphrase: 'pw',
+    conflict: 'overwrite',
+  });
+  assert.deepEqual(overwritten.skipped, []);
+  assert.equal(overwritten.entries.length, 1);
+  assert.equal(overwritten.entries[0]?.id, existing.id, 'overwrite keeps the existing row');
+  const stored = target.catalog.getCatalogEntry(existing.id);
+  assert.equal(stored?.transport, 'stdio');
+  assert.equal(stored?.config.command, 'from-source');
+  assert.deepEqual(stored?.config.env, { TOKEN: 'new-secret' });
+  assert.equal(stored?.enabled.claude, true);
+  assert.equal(stored?.enabled.codex, false);
+  assert.deepEqual(writersFor(target.providers.upserts), ['claude:alpha']);
+  assert.deepEqual(writersFor(target.providers.removes), ['codex:alpha']);
+});
