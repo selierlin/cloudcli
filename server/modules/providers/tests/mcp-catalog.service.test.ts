@@ -152,6 +152,7 @@ const createFakeProviders = () => {
   );
   /** Harnesses the seeder actually read, so "skips non-writable" is observable. */
   const rawReads: LLMProvider[] = [];
+  const installed = new Set<LLMProvider>(PROVIDERS);
   let enterHook: ((provider: LLMProvider) => Promise<void>) | undefined;
 
   const serversFor = (provider: LLMProvider): Map<string, UpsertProviderMcpServerInput> => {
@@ -213,7 +214,17 @@ const createFakeProviders = () => {
 
   return {
     source: {
-      listProviders: () => PROVIDERS.map((id) => ({ id, mcp: adapters.get(id)! })),
+      listProviders: () => PROVIDERS.map((id) => ({
+        id,
+        mcp: adapters.get(id)!,
+        auth: {
+          checkInstalled: () => ({
+            installed: installed.has(id),
+            exitCode: installed.has(id) ? 0 : null,
+            version: installed.has(id) ? '1.0.0' : null,
+          }),
+        },
+      })),
       resolveProvider: (provider: string) => ({ mcp: adapters.get(provider as LLMProvider)! }),
     },
     serversFor,
@@ -224,6 +235,13 @@ const createFakeProviders = () => {
     rawUserServers,
     writableScopes,
     rawReads,
+    setInstalled: (provider: LLMProvider, value: boolean) => {
+      if (value) {
+        installed.add(provider);
+      } else {
+        installed.delete(provider);
+      }
+    },
     setEnterHook: (hook: (provider: LLMProvider) => Promise<void>) => {
       enterHook = hook;
     },
@@ -723,6 +741,30 @@ test('mcpCatalogService resync repairs stale, mismatched and missing harness ent
   assert.deepEqual(writersFor(providers.removes), ['claude:stale']);
 });
 
+test('mcpCatalogService resync skips harnesses that are not installed on this machine', async () => {
+  const { providers, service } = createService();
+  const entry = (await service.upsertCatalogEntry({
+    name: 'alpha',
+    transport: 'stdio',
+    config: { command: 'npx' },
+  })).entry;
+  await service.toggleCatalogApp(entry.id, 'dsh', true);
+  await service.toggleCatalogApp(entry.id, 'claude', true);
+  providers.setInstalled('dsh', false);
+  providers.upserts.length = 0;
+  providers.removes.length = 0;
+
+  const result = await service.resyncCatalogToProviders();
+
+  assert.deepEqual(result.providers.map((summary) => summary.provider), ['claude']);
+  assert.deepEqual(
+    result.outcomes.map((outcome) => `${outcome.provider}:${outcome.action}:${outcome.ok}`),
+    ['claude:upsert:true'],
+  );
+  assert.deepEqual(writersFor(providers.upserts), ['claude:alpha']);
+  assert.deepEqual(writersFor(providers.removes), []);
+});
+
 test('mcpCatalogService keeps concurrent projections into one real harness file intact', async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'mcp-catalog-projection-'));
   const restoreHomeDir = patchHomeDir(tempRoot);
@@ -1090,4 +1132,37 @@ test('mcpCatalogService import skips or overwrites existing names according to c
   assert.equal(stored?.enabled.codex, false);
   assert.deepEqual(writersFor(target.providers.upserts), ['claude:alpha']);
   assert.deepEqual(writersFor(target.providers.removes), ['codex:alpha']);
+});
+
+test('mcpCatalogService import ignores transferred switches for harnesses not installed here', async () => {
+  const source = createService();
+  const alpha = (await source.service.upsertCatalogEntry({
+    name: 'alpha',
+    transport: 'stdio',
+    config: { command: 'npx' },
+  })).entry;
+  await source.service.toggleCatalogApp(alpha.id, 'claude', true);
+  await source.service.toggleCatalogApp(alpha.id, 'dsh', true);
+  const { token } = source.service.exportCatalogEntries({ passphrase: 'pw' });
+
+  const target = createService();
+  const existing = (await target.service.upsertCatalogEntry({
+    name: 'alpha',
+    transport: 'stdio',
+    config: { command: 'old' },
+  })).entry;
+  await target.service.toggleCatalogApp(existing.id, 'dsh', true);
+  target.providers.setInstalled('dsh', false);
+  target.providers.upserts.length = 0;
+  target.providers.removes.length = 0;
+
+  const result = await target.service.importCatalogEntries({ token, passphrase: 'pw' });
+
+  assert.deepEqual(result.ignoredProviders, ['dsh']);
+  const stored = target.catalog.findCatalogEntryByName('alpha');
+  assert.equal(stored?.enabled.claude, true);
+  assert.equal(stored?.enabled.dsh, false);
+  assert.deepEqual(result.entries[0]?.enabled.dsh, false);
+  assert.deepEqual(writersFor(target.providers.upserts), ['claude:alpha']);
+  assert.deepEqual(writersFor(target.providers.removes), []);
 });

@@ -375,6 +375,15 @@ function ImportPanel({ onImport }: { onImport: McpTransferModalProps['onImport']
               })}
             </p>
           )}
+          {result.ignoredProviders.length > 0 && (
+            <p className="text-muted-foreground">
+              {t('mcpMatrix.transfer.importIgnoredProviders', {
+                providers: result.ignoredProviders
+                  .map((provider) => MCP_PROVIDER_NAMES[provider])
+                  .join(', '),
+              })}
+            </p>
+          )}
           {failureDetails && (
             <p className="text-red-700 dark:text-red-200">
               {t('mcpMatrix.transfer.importProjectionFailed', { details: failureDetails })}

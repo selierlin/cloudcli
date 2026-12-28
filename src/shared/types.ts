@@ -1464,11 +1464,12 @@ export type McpCatalogExportResult = {
 /** How an MCP catalog import treats an entry whose name already exists in the target catalog. */
 export type McpCatalogImportConflict = 'skip' | 'overwrite';
 
-/** What an import wrote or skipped: redacted catalog entries, skipped conflict names, and the per-harness projection outcomes. */
+/** What an import wrote or skipped: redacted catalog entries, skipped conflict names, the per-harness projection outcomes, and harnesses whose switches were ignored because they are not installed here. */
 export type McpCatalogImportResult = {
   entries: McpCatalogEntry[];
   skipped: string[];
   outcomes: McpCatalogProjectionOutcome[];
+  ignoredProviders: McpProvider[];
 };
 
 /** Whether the MCP server form is being filled in field by field or pasted in as raw JSON, which selects the form's input mode. */

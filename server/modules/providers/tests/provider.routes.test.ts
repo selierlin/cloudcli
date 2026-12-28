@@ -2012,11 +2012,13 @@ test('MCP catalog transfer routes encrypt exports, import them, and validate pay
         entries: Array<{ name: string; config: { env?: Record<string, string> } }>;
         skipped: string[];
         outcomes: unknown[];
+        ignoredProviders: string[];
       };
     };
     assert.equal(importResponse.status, 200);
     assert.deepEqual(imported.data.skipped, []);
     assert.deepEqual(imported.data.outcomes, []);
+    assert.deepEqual(imported.data.ignoredProviders, []);
     assert.equal(imported.data.entries.length, 1);
     assert.equal(imported.data.entries[0]?.name, 'transfer-test');
     assert.deepEqual(imported.data.entries[0]?.config.env, { API_KEY: '<redacted>' });

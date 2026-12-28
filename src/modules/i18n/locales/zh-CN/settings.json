@@ -1371,6 +1371,7 @@
       "importedCount_other": "已导入 {{count}} 个服务器。",
       "importSkipped": "跳过 {{count}} 个已存在的服务器：{{names}}。",
       "importSkipped_other": "跳过 {{count}} 个已存在的服务器：{{names}}。",
+      "importIgnoredProviders": "已忽略本机未安装的智能体开关：{{providers}}。",
       "importProjectionFailed": "部分智能体未能写入配置：{{details}}。可稍后在矩阵中点击“重新同步”重试。"
     },
     "undo": {

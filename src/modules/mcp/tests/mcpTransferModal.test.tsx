@@ -123,6 +123,7 @@ test('importing sends the chosen conflict policy and reports results and project
       ok: false,
       error: 'denied',
     }],
+    ignoredProviders: ['dsh' as const],
   }));
 
   render(
@@ -151,6 +152,7 @@ test('importing sends the chosen conflict policy and reports results and project
   const status = await screen.findByRole('status');
   expect(status.textContent).toContain('mcpMatrix.transfer.importedCount:{"count":1}');
   expect(status.textContent).toContain('mcpMatrix.transfer.importSkipped:{"count":1,"names":"beta"}');
+  expect(status.textContent).toContain('mcpMatrix.transfer.importIgnoredProviders:{"providers":"DeepSeek Harness"}');
   expect(status.textContent).toContain('denied');
   expect(onExport).not.toHaveBeenCalled();
 });

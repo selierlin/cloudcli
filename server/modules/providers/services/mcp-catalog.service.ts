@@ -53,10 +53,21 @@ type McpCatalogProjectionAdapter = {
   listExternallyManagedNames?(): string[];
 };
 
+type McpCatalogProviderEntry = {
+  id: LLMProvider;
+  mcp: McpCatalogProjectionAdapter;
+  /** Absent in tests that only exercise projection ordering; such providers count as installed. */
+  auth?: { checkInstalled(): { installed: boolean } };
+};
+
 type McpCatalogProviderSource = {
-  listProviders(): Array<{ id: LLMProvider; mcp: McpCatalogProjectionAdapter }>;
+  listProviders(): McpCatalogProviderEntry[];
   resolveProvider(provider: string): { mcp: McpCatalogProjectionAdapter };
 };
+
+/** Whether this machine can actually reach the harness; a source without an auth facet counts as installed. */
+const isProviderInstalled = (provider: McpCatalogProviderEntry): boolean =>
+  provider.auth ? provider.auth.checkInstalled().installed : true;
 
 /** Minimal `app_config` surface the one-shot seeder needs to run at most once. */
 type McpCatalogFlagStore = {
@@ -791,13 +802,17 @@ export const createMcpCatalogService = (
 
     /**
      * Decrypts a transfer token and merges its catalog entries into this
-     * instance, preserving their per-harness switches.
+     * instance, preserving their per-harness switches where the harness is
+     * installed here.
      *
      * A token is fully validated before anything is written. Each entry is then
      * committed to the catalog and projected best-effort into the harnesses its
      * switches enable; a harness refusal is reported as an outcome rather than
      * failing the import, matching the matrix's retryable failed-cell model.
      * Existing names are either skipped or overwritten according to `conflict`.
+     * A switch carried over for a harness this machine does not have installed
+     * is stored off and reported in `ignoredProviders`, so the hidden column
+     * cannot poison a later resync.
      */
     async importCatalogEntries(input: {
       token: string;
@@ -826,6 +841,17 @@ export const createMcpCatalogService = (
       const imported: McpCatalogEntry[] = [];
       const skipped: string[] = [];
       const outcomes: McpCatalogProjectionOutcome[] = [];
+      const ignoredProviderIds = new Set<LLMProvider>();
+      const installedByProvider = new Map<LLMProvider, boolean>();
+      const isInstalled = (provider: McpCatalogProviderEntry): boolean => {
+        const cached = installedByProvider.get(provider.id);
+        if (cached !== undefined) {
+          return cached;
+        }
+        const installed = isProviderInstalled(provider);
+        installedByProvider.set(provider.id, installed);
+        return installed;
+      };
 
       for (const transfer of entries) {
         if (isManagedCatalogName(transfer.name)) {
@@ -858,7 +884,12 @@ export const createMcpCatalogService = (
         // refusal leaves the row at the user's intent so it can be retried.
         let current = saved;
         for (const provider of targetProviders) {
-          const desired = transfer.enabled[provider.id] === true;
+          const requested = transfer.enabled[provider.id] === true;
+          const available = requested ? isInstalled(provider) : true;
+          if (requested && !available) {
+            ignoredProviderIds.add(provider.id);
+          }
+          const desired = requested && available;
           const previousEnabled = existing?.enabled[provider.id] === true;
           if (desired === previousEnabled) {
             continue;
@@ -872,9 +903,14 @@ export const createMcpCatalogService = (
         }
 
         for (const provider of targetProviders) {
-          const desired = transfer.enabled[provider.id] === true;
+          const desired = transfer.enabled[provider.id] === true && isInstalled(provider);
           const previousEnabled = existing?.enabled[provider.id] === true;
           if ((!desired && !previousEnabled) || external.get(provider.id)?.has(transfer.name)) {
+            continue;
+          }
+          // A harness this machine lacks has no CLI or config to rewrite; a
+          // removal here would only turn a stale switch into an import failure.
+          if (!isInstalled(provider)) {
             continue;
           }
 
@@ -887,7 +923,14 @@ export const createMcpCatalogService = (
         imported.push(redactCatalogEntry(decorateEntry(finalEntry, external)));
       }
 
-      return { entries: imported, skipped, outcomes };
+      return {
+        entries: imported,
+        skipped,
+        outcomes,
+        ignoredProviders: targetProviders
+          .filter((provider) => ignoredProviderIds.has(provider.id))
+          .map((provider) => provider.id),
+      };
     },
 
     /**
@@ -1006,7 +1049,9 @@ export const createMcpCatalogService = (
      * harness with no enabled entry was never written by the catalog, and the
      * structurally-unwritable harnesses (no `user` scope, or self-managed) can
      * never hold one — visiting them would only produce failures that no retry
-     * could clear.
+     * could clear. A harness not installed on this machine is skipped for the
+     * same reason: it has no CLI to rewrite through, and an old switch carrying
+     * over from another machine must not make every resync fail.
      */
     async resyncCatalogToProviders(): Promise<McpCatalogResyncResult> {
       const entries = catalog.listCatalogEntries();
@@ -1015,6 +1060,9 @@ export const createMcpCatalogService = (
 
       for (const provider of providers.listProviders()) {
         if (!entries.some((entry) => entry.enabled[provider.id])) {
+          continue;
+        }
+        if (!isProviderInstalled(provider)) {
           continue;
         }
 

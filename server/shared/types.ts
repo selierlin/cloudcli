@@ -1239,12 +1239,14 @@ export type McpCatalogImportConflict = 'skip' | 'overwrite';
 /**
  * Result of importing a transfer token: the redacted entries created or
  * overwritten, the names skipped because they already existed (or are managed
- * by CloudCLI), and the per-harness projection outcomes.
+ * by CloudCLI), the per-harness projection outcomes, and the harnesses whose
+ * transferred switches were ignored because they are not installed here.
  */
 export type McpCatalogImportResult = {
   entries: McpCatalogEntry[];
   skipped: string[];
   outcomes: McpCatalogProjectionOutcome[];
+  ignoredProviders: LLMProvider[];
 };
 
 // ---------------------------

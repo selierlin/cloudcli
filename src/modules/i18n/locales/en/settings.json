@@ -1362,6 +1362,7 @@
       "importSkipped": "Skipped {{count}} existing servers: {{names}}.",
       "importSkipped_one": "Skipped {{count}} existing server: {{names}}.",
       "importSkipped_other": "Skipped {{count}} existing servers: {{names}}.",
+      "importIgnoredProviders": "Ignored switches for agents not installed on this server: {{providers}}.",
       "importProjectionFailed": "Some agents could not be updated: {{details}}. You can retry later with \"Resync\" in the matrix."
     },
     "undo": {
