@@ -17,6 +17,7 @@ import type {
   LLMProvider,
   Project,
   ProjectSession,
+  OutlineJumpTarget,
   QuoteReference,
   SessionEstablishedContext,
   SessionNavigationOptions,
@@ -80,6 +81,8 @@ type ChatInterfaceProps = {
   newSessionTrigger?: number;
   onTaskClick?: (...args: unknown[]) => void;
   onShowAllTasks?: (() => void) | null;
+  /** Reports the message a transcript jump landed on, for the quick-settings outline marker. */
+  onJumpLanded?: (target: OutlineJumpTarget) => void;
 };
 
 const REASONING_COLLAPSE_FOLLOW_MS = 350;
@@ -148,6 +151,7 @@ function ChatInterface({
   externalMessageUpdate,
   newSessionTrigger,
   onShowAllTasks,
+  onJumpLanded,
 }: ChatInterfaceProps) {
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
   const { subscribe, isConnected } = useWebSocket();
@@ -263,6 +267,7 @@ function ChatInterface({
     statusCheckSentAtRef,
     lastSeqRef,
     sessionStore,
+    onJumpLanded,
   });
 
   const handleReasoningAutoCollapseStart = useCallback(() => {

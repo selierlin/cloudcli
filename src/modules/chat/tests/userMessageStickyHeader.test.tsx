@@ -310,4 +310,43 @@ describe("user message sticky header", () => {
     expect(standIn.dataset.pinned).toBeUndefined();
     expect(standIn.dataset.stickyState).toBe("absent");
   });
+
+  it("re-measures when anchors change without a scroll or resize event", () => {
+    const claimJump = () => ({ canContinue: () => true, release: vi.fn() });
+    const tree = (anchorTexts: Map<string, string>) => (
+      <div className="chat-messages-pane">
+        <UserMessageStickyHeader
+          anchorTexts={anchorTexts}
+          claimJump={claimJump}
+          programmaticScrollTopRef={{ current: null }}
+        />
+        <div data-user-anchor="q1">Q1</div>
+        <div data-user-anchor="q2">Q2</div>
+      </div>
+    );
+    const view = render(tree(new Map([
+      ["q1", "第一句提问全文内容"],
+      ["q2", "第二句提问全文内容"],
+    ])));
+    const container = view.container.querySelector<HTMLElement>(".chat-messages-pane")!;
+    const q1 = container.querySelector<HTMLElement>('[data-user-anchor="q1"]')!;
+    const q2 = container.querySelector<HTMLElement>('[data-user-anchor="q2"]')!;
+
+    vi.spyOn(container, "getBoundingClientRect").mockReturnValue(rect(0, 460));
+    const q1Rect = vi.spyOn(q1, "getBoundingClientRect").mockReturnValue(rect(200, 300));
+    const q2Rect = vi.spyOn(q2, "getBoundingClientRect").mockReturnValue(rect(320, 420));
+    fireEvent.scroll(container);
+    expect(view.queryByText("第二句提问全文内容")).toBeNull();
+
+    // A cached session switch replaces the rows and scroll offset with no
+    // scroll event; the new anchor map alone must trigger a fresh measurement.
+    q1Rect.mockReturnValue(rect(-900, -800));
+    q2Rect.mockReturnValue(rect(-500, -300));
+    view.rerender(tree(new Map([
+      ["q1", "第一句提问全文内容"],
+      ["q2", "第二句提问全文内容"],
+    ])));
+
+    expect(view.getByText("第二句提问全文内容")).toBeTruthy();
+  });
 });

@@ -56,7 +56,7 @@ function QuickSettingsPanelView({ selectedProject, settingsOpen }: QuickSettings
   const { width: panelWidth, minWidth, maxWidth, separatorProps } = useQuickSettingsPanelWidth({
     resizable: canPin,
   });
-  const { selectedSession, handleSessionSelect, setActiveTab } = useProjectMainState();
+  const { selectedSession, handleSessionSelect, setActiveTab, outlineJumpTarget } = useProjectMainState();
   const [exportExpanded, setExportExpanded] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<HTMLDivElement>(null);
@@ -202,7 +202,16 @@ function QuickSettingsPanelView({ selectedProject, settingsOpen }: QuickSettings
           // Re-read the catalog after the full settings dialog closes, even when pinned.
           isOpen && !settingsOpen && <McpQuickSettings sessionProvider={selectedSession?.__provider ?? selectedSession?.provider} />
         ) : (
-          <QuickSettingsOutline items={outlineItems} isLoading={isLoading} onJumpToMessage={handleJumpToMessage} />
+          <QuickSettingsOutline
+            items={outlineItems}
+            isLoading={isLoading}
+            onJumpToMessage={handleJumpToMessage}
+            activeTarget={
+              outlineJumpTarget && outlineJumpTarget.sessionId === selectedSession?.id
+                ? outlineJumpTarget
+                : null
+            }
+          />
         )}
       </div>
     </div>

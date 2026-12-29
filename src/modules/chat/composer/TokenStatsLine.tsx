@@ -131,12 +131,16 @@ function TokenStatsLine({ usage, provider, onShowDetails }: TokenStatsLineProps)
       aria-label={t('chat:misc.showTokenUsage')}
       className="chat-token-stats inline-flex h-8 min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-lg border border-border/70 bg-background/70 px-2 text-[11px] leading-none text-muted-foreground shadow-sm transition-colors hover:border-primary/25 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
     >
-      <span className="shrink-0 tabular-nums">
+      {/* Reserve the widest mobile count's footprint so the pill does not grow
+          from "0" to "162K" once usage arrives: on a phone the footer sits on
+          an exact width boundary, and a wider placeholder wraps the tool row
+          to a second line, shrinking the transcript pane under the reader. */}
+      <span className="inline-block min-w-[1.625rem] shrink-0 text-center tabular-nums sm:inline sm:min-w-0 sm:text-left">
         {formatTokenCount(usedTokens)}
         {contextWindow > 0 && (
           <span className="hidden text-muted-foreground/60 sm:inline"> / {formatTokenCount(contextWindow)}</span>
         )}
-        <span className={usedTokens ? "hidden text-muted-foreground/60 sm:inline" : "text-muted-foreground/60"}> {t('chat:misc.tokensLabel', { count: usedTokens })}</span>
+        <span className="hidden text-muted-foreground/60 sm:inline"> {t('chat:misc.tokensLabel', { count: usedTokens })}</span>
       </span>
 
       {contextPercent !== null && (

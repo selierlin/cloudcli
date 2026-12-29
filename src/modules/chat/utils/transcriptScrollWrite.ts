@@ -14,6 +14,7 @@ export type TranscriptScrollWriteSource =
   | 'restoreAnchor'
   | 'restoreTail'
   | 'restoreHeight'
+  | 'boundaryWheel'
   | 'initialScroll'
   | 'jumpLanding'
   | 'revealLanding'

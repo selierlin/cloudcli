@@ -1748,6 +1748,13 @@ export type SessionOutlineItem = {
   snippet: string;
 };
 
+/** The transcript message the chat last landed on for a jump; shared by the chat and workspace state so the quick-settings outline can mark the current entry. */
+export type OutlineJumpTarget = {
+  sessionId: string;
+  timestamp: string;
+  snippet: string;
+};
+
 /** Which content area the quick settings panel is showing: preferences, session outline or client-wide MCP switches; persisted with the pin state and used by the tab bar and the panel view. */
 export type QuickSettingsTab = 'settings' | 'outline' | 'mcp';
 
