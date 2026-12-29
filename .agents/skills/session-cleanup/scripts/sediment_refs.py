@@ -18,7 +18,7 @@ DB = os.path.expanduser("~/.cloudcli/auth.db")
 BANK = os.path.expanduser("~/.memory-bank")
 DICT = os.path.expanduser("~/Projects/lemobar/ToC-Admin/docs/db-dictionary")
 
-REF_RE = re.compile(r"s:\s*([A-Za-z]+):\s*`?([0-9a-fA-F][0-9a-fA-F\-]{3,})")
+REF_RE = re.compile(r"(?<![A-Za-z0-9_])s:\s*([\w.-]+):\s*`?([A-Za-z0-9_][A-Za-z0-9_.:/@+-]*)")
 
 
 def collect_refs(roots):
@@ -35,7 +35,7 @@ def collect_refs(roots):
                 continue
             src = f"{label}:{os.path.relpath(f, root)}"
             for m in REF_RE.finditer(text):
-                refs.setdefault((m.group(1).lower(), m.group(2)), set()).add(src)
+                refs.setdefault((m.group(1).lower(), m.group(2).rstrip("./:")), set()).add(src)
     return refs
 
 
@@ -86,13 +86,19 @@ def main():
             for mine in (sid, psid):
                 how = _match(mine, rid)
                 if how:
+                    if rp != prov.lower():
+                        how = "跨 provider 冲突 " + how
                     hits[f"{rp}:{rid}"] = (how, srcs)
+                    if how == "exact":
+                        break
         if hits:
-            hit += 1
-            if args.unmatched:
+            exact = any(how == "exact" for how, _ in hits.values())
+            hit += int(exact)
+            if exact and args.unmatched:
                 continue
+            label = "★已沉淀" if exact else "候选待核"
             sz = os.path.getsize(jp) // 1024 if jp and os.path.exists(jp) else -1
-            print(f"★已沉淀 [{'归档' if isarch else '未归档'}] {prov:9} {sid[:12]} "
+            print(f"{label} [{'归档' if isarch else '未归档'}] {prov:9} {sid[:12]} "
                   f"{('%dK' % sz) if sz >= 0 else '(no path)':>8}  {(name or '')[:38]}")
             for ref, (how, srcs) in sorted(hits.items()):
                 print(f"        ref {ref}  [{how}]  <- {', '.join(sorted(srcs))}")
@@ -103,7 +109,7 @@ def main():
             print(f"  未沉淀 [{'归档' if isarch else '未归档'}] {prov:9} {sid[:12]} "
                   f"{('%dK' % sz) if sz >= 0 else '(no path)':>8}  {(name or '')[:38]}")
 
-    print(f"\n命中会话 {hit} / 列出总数 {len(rows)}")
+    print(f"\n同 provider 精确命中会话 {hit} / 列出总数 {len(rows)}")
     print("提示1：s: 引用大量指向早已删除的会话（引用悬空、只剩沉淀）属正常态。")
     print("提示2：命中≠可删——先核对该会话的落点（bank / db dict）是否全部落地。")
 

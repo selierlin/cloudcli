@@ -3,7 +3,7 @@
 
 用法:
   python3 purge.py --targets FILE
-  python3 purge.py --targets FILE --apply --backup /path/auth.db.before-*.backup
+  python3 purge.py --targets FILE --apply --confirm HASH --backup /path/auth.db.before-*.backup
   # 可选: --db PATH  --zcode-db PATH  --no-zcode  --opencode-db PATH  --no-opencode
   #       --openclaw-home PATH  --no-openclaw  --trae-home PATH  --no-traecli
   #       --dsh-sessions-root PATH  --no-dsh
@@ -20,6 +20,7 @@
 """
 import argparse
 import glob
+import hashlib
 import json
 import os
 import re
@@ -223,13 +224,42 @@ SHARED_DB_PROVIDERS = {
 }
 
 
+def check_backup(path, db):
+    if not os.path.isfile(path) or not os.path.isfile(db) or os.path.samefile(path, db):
+        sys.exit("快照必须是独立的 SQLite 文件")
+    try:
+        backup = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            backup.execute("select 1 from sessions limit 1").fetchone()
+        finally:
+            backup.close()
+    except sqlite3.Error as exc:
+        sys.exit(f"快照不可读或缺 sessions 表：{exc}")
+
+
+def confirm_targets(prefixes, targets, store_only, openclaw, args):
+    rows = [("app", r["provider"], r["session_id"], r["provider_session_id"] or "",
+             r["isArchived"], r["isPinned"]) for r in targets]
+    rows += [("store", provider, sid, "", None, None)
+             for provider, ids in store_only.items() for sid in ids]
+    rows += [("store", "openclaw", sid, "", None, None) for sid in openclaw]
+    for prefix in prefixes:
+        matches = [r for r in rows if r[2].startswith(prefix) or r[3].startswith(prefix)]
+        if len(matches) != 1:
+            sys.exit(f"目标 {prefix} 未匹配或有歧义：{matches}")
+    digest = hashlib.sha256(json.dumps(sorted(rows)).encode()).hexdigest()
+    if args.apply and args.confirm != digest:
+        sys.exit("缺少干跑 --confirm 或目标集合已变化，请重新干跑核对")
+    return digest
+
+
 def load_targets(path):
     out = []
-    for line in open(path, encoding="utf-8", errors="ignore"):
-        s = line.strip()
-        if not s or s.startswith("#"):
-            continue
-        out.append(s)
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            s = line.strip()
+            if s and not s.startswith("#"):
+                out.append(s)
     return out
 
 
@@ -247,6 +277,7 @@ def dir_size(d):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--targets", required=True)
+    ap.add_argument("--confirm", help="干跑输出的目标集合摘要，--apply 必填")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--backup", help="--apply 必填：已存在的一致性快照路径")
     ap.add_argument("--db", default=DEFAULT_DB)
@@ -276,8 +307,7 @@ def main():
     if args.apply:
         if not args.backup:
             sys.exit("--apply 需要 --backup <已存在的快照路径>（先做 sqlite3 .backup）")
-        if not os.path.exists(args.backup):
-            sys.exit(f"快照不存在: {args.backup}")
+        check_backup(args.backup, args.db)
 
     con = sqlite3.connect(args.db if args.apply else f"file:{args.db}?mode=ro", uri=not args.apply)
     con.row_factory = sqlite3.Row
@@ -298,7 +328,7 @@ def main():
     store_only = {p: [] for p in shared_dbs}
     known_ids = set()
     for r in all_rows:
-        known_ids.update(x for x in (r["session_id"], r["provider_session_id"]) if x)
+        known_ids.update((r["provider"], x) for x in (r["session_id"], r["provider_session_id"]) if x)
     for provider, spec in shared_dbs.items():
         if not os.path.exists(spec["db"]):
             continue
@@ -306,13 +336,11 @@ def main():
         s = sqlite3.connect(f"file:{spec['db']}?mode=ro", uri=True)
         try:
             store_ids = [x[0] for x in s.execute(f"select {spec['id_column']} from session")]
-        except sqlite3.Error:
-            continue
         finally:
             s.close()
         for p in prefixes:
             for sid in store_ids:
-                if sid.startswith(p) and sid not in known_ids and sid not in store_only[provider]:
+                if sid.startswith(p) and (provider, sid) not in known_ids and sid not in store_only[provider]:
                     store_only[provider].append(sid)
 
     # openclaw 的库是「每个 agent 一个 store」，键是 session_key —— 不能套上面单库
@@ -324,22 +352,33 @@ def main():
             s = sqlite3.connect(f"file:{dbp}?mode=ro", uri=True)
             try:
                 keys = [x[0] for x in s.execute("select session_key from session_nodes")]
-            except sqlite3.Error:
-                continue
             finally:
                 s.close()
             for p in prefixes:
                 for k in keys:
-                    if k.startswith(p) and k not in known_ids and k not in openclaw_store_only:
+                    if k.startswith(p) and ("openclaw", k) not in known_ids and k not in openclaw_store_only:
                         openclaw_store_only.append(k)
 
     store_only_total = sum(len(v) for v in store_only.values()) + len(openclaw_store_only)
     if not targets and not store_only_total:
         sys.exit("没有会话匹配这些前缀（先跑 inventory.py 核对 id）")
 
+    digest = confirm_targets(prefixes, targets, store_only, openclaw_store_only, args)
     tgt_sids = {r["session_id"] for r in targets}
     live_psids = {r["provider_session_id"] for r in all_rows
                   if r["provider_session_id"] and r["session_id"] not in tgt_sids}
+
+    live_paths = {os.path.realpath(path) for sid, path in con.execute(
+        "select session_id,jsonl_path from sessions union all "
+        "select session_id,jsonl_path from superseded_provider_sessions")
+        if path and sid not in tgt_sids}
+
+    def protected(path):
+        real = os.path.realpath(path)
+        if real in live_paths or (os.path.isdir(path) and any(p.startswith(real + os.sep) for p in live_paths)):
+            print(f"    ⚠ 跳过非目标会话仍引用的路径：{path}")
+            return True
+        return False
 
     store_note = "，".join(
         [f"{len(v)} 条 {p} 库独有（cloudcli 未收录）" for p, v in store_only.items() if v]
@@ -349,9 +388,9 @@ def main():
 
     for provider, ids in store_only.items():
         for sid in ids:
-            print(f"### {sid[:12]} [{provider}] 库外（cloudcli 未收录） arch=- fork_dep=0 sup=0")
+            print(f"### {sid} [{provider}] 库外（cloudcli 未收录） arch=- fork_dep=0 sup=0")
     for sid in openclaw_store_only:
-        print(f"### {sid[:18]} [openclaw] 库外（cloudcli 未收录） arch=- fork_dep=0 sup=0")
+        print(f"### {sid} [openclaw] 库外（cloudcli 未收录） arch=- fork_dep=0 sup=0")
 
     files, dirs, missing, freed = [], [], [], 0
     fork_warn = []
@@ -378,13 +417,15 @@ def main():
         # 置顶不豁免于删除（2026-11-12 用户口径），但置顶是显式动作，标在
         # 条目本行上——单独打一串会跟清单分离，看不出哪条被删的是置顶。
         pin = " pin=1" if r["isPinned"] else ""
-        print(f"### {sid[:12]} [{prov}] arch={r['isArchived']} fork_dep={nfork} child={nchild} "
+        print(f"### {sid} [{prov}] psid={psid} arch={r['isArchived']} fork_dep={nfork} child={nchild} "
               f"sup={len(sup)}{pin}  {(name or '')[:42]}")
         if nchild:
             print(f"    release {nchild} 条子会话的归属（parent_session_id → NULL，子会话本身保留）")
 
         paths = [p for p in [jp] if p] + [p[1] for p in sup if p[1]]
         for p in paths:
+            if protected(p):
+                continue
             if os.path.exists(p):
                 sz = os.path.getsize(p)
                 if args.apply:
@@ -404,8 +445,8 @@ def main():
                 d = os.path.join(base, u)
                 if not os.path.isdir(d):
                     continue
-                if u in live_psids:
-                    print(f"    !!skip dir（仍是其它在库会话 psid）: {d.replace(HOME, '~')}")
+                if u in live_psids or protected(d):
+                    print(f"    !!skip dir（其它在库会话仍引用）: {d.replace(HOME, '~')}")
                     continue
                 sz = dir_size(d)
                 if args.apply:
@@ -590,7 +631,7 @@ def main():
                             f"{rollout_path}.lock",
                         ]
                         for path_to_remove in paths:
-                            if path_to_remove in files or not os.path.exists(path_to_remove):
+                            if path_to_remove in files or not os.path.exists(path_to_remove) or protected(path_to_remove):
                                 continue
                             is_dir = os.path.isdir(path_to_remove)
                             sz = dir_size(path_to_remove) if is_dir else os.path.getsize(path_to_remove)
@@ -625,13 +666,16 @@ def main():
             for entry in dsh_entries:
                 if entry["parent"]:
                     children_by_parent.setdefault(entry["parent"], []).append(entry)
+            # 已被单独索引的非目标子会话不在确认清单内，连同其子树保留。
+            indexed = {x for r in all_rows if r["provider"] == "dsh" and r["session_id"] not in tgt_sids
+                       for x in (r["session_id"], r["provider_session_id"]) if x}
             seen = set(dsh_target_ids)
             frontier = list(dsh_target_ids)
             child_dirs = []
             while frontier:
                 parent_id = frontier.pop()
                 for child in children_by_parent.get(parent_id, []):
-                    if child["id"] in seen:
+                    if child["id"] in seen or child["id"] in indexed:
                         continue
                     seen.add(child["id"])
                     child_dirs.append(child["dir"])
@@ -640,7 +684,7 @@ def main():
             if dirs_to_remove:
                 print(f"\n--- dsh 会话目录：命中 {len(dirs_to_remove)} 个（含 spawn 子树）---")
                 for dir_path in dirs_to_remove:
-                    if not os.path.isdir(dir_path):
+                    if not os.path.isdir(dir_path) or protected(dir_path):
                         continue
                     sz = dir_size(dir_path)
                     if not args.apply:
@@ -652,25 +696,6 @@ def main():
                         shutil.rmtree(dir_path)
                     freed += sz
                     print(f"    dir   {sz // 1024:>7}K  {dir_path.replace(HOME, '~')}")
-            # 旧版本可能把子会话索引成了独立行；目录删除时一并清掉。
-            if args.apply and seen:
-                q = ",".join("?" * len(seen))
-                ids = list(seen)
-                rows = con.execute(
-                    f"select session_id from sessions where provider='dsh' and provider_session_id in ({q})",
-                    ids,
-                ).fetchall()
-                session_ids = list({r[0] for r in rows} | seen)
-                sq = ",".join("?" * len(session_ids))
-                con.execute(
-                    f"update sessions set parent_session_id=NULL where parent_session_id in ({sq})",
-                    session_ids,
-                )
-                con.execute(f"delete from superseded_provider_sessions where session_id in ({sq})", session_ids)
-                if has_read_state:
-                    con.execute(f"delete from session_read_state where session_id in ({sq})", session_ids)
-                con.execute(f"delete from sessions where session_id in ({sq})", session_ids)
-                con.commit()
 
     # ---- openclaw：每个 agent 一个共享 store ----
     if not args.no_openclaw:
@@ -707,7 +732,9 @@ def main():
                         try:
                             n = store.execute(
                                 f"select count(*) from {t} where session_id in ({wq})", windows).fetchone()[0]
-                        except sqlite3.Error:
+                        except sqlite3.OperationalError as exc:
+                            if str(exc) != f"no such table: {t}":
+                                raise
                             continue
                         if n:
                             print(f"    {t}: {n} 行")
@@ -716,8 +743,9 @@ def main():
                         for t in OPENCLAW_WINDOW_TABLES:
                             try:
                                 store.execute(f"delete from {t} where session_id in ({wq})", windows)
-                            except sqlite3.Error:
-                                pass  # 该 schema 版本没有这张表
+                            except sqlite3.OperationalError as exc:
+                                if str(exc) != f"no such table: {t}":
+                                    raise
                 if args.apply:
                     store.execute(f"delete from session_windows where session_key in ({q})", hit)
                     store.execute(f"delete from session_nodes where session_key in ({q})", hit)
@@ -731,7 +759,7 @@ def main():
         left = con.execute("select count(*), sum(case when isArchived=1 then 1 else 0 end) from sessions").fetchone()
         print(f"\nintegrity_check: {ic}；剩余 sessions {left[0]}（已归档 {left[1]}）")
     else:
-        print("\n（干跑：未做任何修改。加 --apply --backup <快照> 执行。）")
+        print(f"\n（干跑：未做任何修改。确认后加 --apply --confirm {digest} --backup <快照> 执行。）")
     con.close()
 
     if fork_warn:

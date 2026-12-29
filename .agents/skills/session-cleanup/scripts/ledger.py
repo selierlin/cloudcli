@@ -4,7 +4,7 @@
 一次跑批 = 一个目录：
   ~/.memory-bank/_cleanup/<run-id>/
     run.json        范围、时间、库内计数
-    ledger.jsonl    一行一个事件；同一 sid 以最后一条为准
+    ledger.jsonl    一行一个事件；同一 sid 判定取最新，land 累加
     findings/<sid>.json  逐会话结论（子代理产出，mark 校验后落盘）
     report.md       最终总结（由本脚本全量重写，不写人工内容）
     execution.md    P 阶段的人工执行记录（报告重写不影响它）
@@ -108,8 +108,19 @@ def append(path, obj):
         os.fsync(f.fileno())
 
 
+FINDING_FIELDS = {
+    "sid", "verdict", "read", "value", "reason", "keep_reason", "why_not",
+    "next_action", "carrier", "notes", "delete_after", "evidence", "ov",
+    "conflicts", "sediments",
+}
+
+
+def _archived(row, scope):
+    return (row or {}).get("archived", scope == "archived")
+
+
 def replay(path):
-    """返回 {sid: state}。状态行是全量快照，后写的覆盖先写的。"""
+    """盘点元数据不变，判定整份替换，落地记录累加。"""
     state = {}
     ledger = os.path.join(path, "ledger.jsonl")
     if not os.path.exists(ledger):
@@ -130,7 +141,9 @@ def replay(path):
                 state[sid] = dict(ev, status="pending")
             elif ev.get("ev") == "verdict":
                 base = state.get(sid, {"sid": sid})
-                base.update(ev)
+                for key in FINDING_FIELDS - {"sid"}:
+                    base.pop(key, None)
+                base.update({k: v for k, v in ev.items() if k in FINDING_FIELDS or k in ("ev", "ts")})
                 base["status"] = "judged"
                 state[sid] = base
             elif ev.get("ev") == "land":
@@ -143,17 +156,17 @@ def replay(path):
 
 
 def family_depth(state):
-    """fork 深度：父先子后。父不在本批时按 0 处理。"""
+    """fork 与委派深度：父先子后。父不在本批时按 0 处理。"""
     cache = {}
 
     def depth(sid, seen=()):
         if sid in cache:
             return cache[sid]
-        parent = (state.get(sid) or {}).get("fork_parent") or ""
-        if not parent or parent not in state or sid in seen:
-            cache[sid] = 0
+        if sid in seen:
             return 0
-        d = depth(parent, seen + (sid,)) + 1
+        parents = (state[sid].get(k) for k in ("fork_parent", "parent_sid"))
+        d = max((depth(parent, seen + (sid,)) + 1 for parent in parents
+                 if parent and parent in state), default=0)
         cache[sid] = d
         return d
 
@@ -250,13 +263,35 @@ def cmd_next(args):
     todo = sorted((s for s in state.values() if s.get("status") == "pending"),
                   key=lambda s: (depth.get(s["sid"], 0), -(s.get("size") or 0)))
     here = os.path.dirname(os.path.abspath(__file__))
+    scope = load_run(path).get("scope", "archived")
+
+    def context(sid, delegated=False):
+        parent = state.get(sid)
+        if not parent:
+            if sid or delegated:
+                return {"status": "outside_run" if sid else "unknown"}
+            return None
+        return {"status": parent["status"], "verdict": parent.get("verdict"),
+                "reason": parent.get("reason") or parent.get("value"),
+                "sediments": parent.get("sediments") or [], "lands": parent.get("lands") or [],
+                "archived": _archived(parent, scope),
+                "delegated": bool(parent.get("parent_sid") or parent.get("delegated"))}
+
     batch = []
     for s in todo[: args.limit]:
+        # 同一批会并发读，先等上一层 mark 后再提供父结论。
+        if depth[s["sid"]] != depth[todo[0]["sid"]]:
+            break
+        parent_sid = s.get("parent_sid") or None
         batch.append({
             "sid": s["sid"], "provider": s.get("provider"), "project": s.get("project"),
             "name": s.get("name"), "turns": s.get("turns"), "size": s.get("size"),
             "jsonl_path": s.get("jsonl_path"), "psid": s.get("psid"),
             "fork_parent": s.get("fork_parent") or None,
+            "parent_sid": parent_sid, "delegated": bool(parent_sid or s.get("delegated")),
+            "parent_context": context(parent_sid, s.get("delegated")),
+            "fork_context": context(s.get("fork_parent")),
+            "archived": _archived(s, scope),
             "read_cmd": read_cmd(here, s),
         })
     print(json.dumps({"remaining": len(todo), "bank_dirs": bank_dirs(), "batch": batch},
@@ -274,14 +309,6 @@ def bank_dirs():
     return sorted(names)
 
 
-# 共享库 provider：没有单会话 transcript，只能按 psid 读 provider 库。
-# 两库的 session/message/part 同构（inventory.py 的 SHARED_DB_PROVIDERS 同理）。
-SHARED_DB_PATHS = {
-    "zcode": os.path.expanduser("~/.zcode/cli/db/db.sqlite"),
-    "opencode": os.path.expanduser("~/.local/share/opencode/opencode.db"),
-}
-
-
 def read_cmd(here, s):
     """给子代理的精确读取命令（路径已加引号，直接可跑）。
 
@@ -290,12 +317,12 @@ def read_cmd(here, s):
     让子代理去跑一条 `--db ?` 的命令，那只会换来 `no such table` 的 traceback。
     """
     base = f"python3 {here}/extract.py"
-    if s.get("jsonl_path"):
+    if s.get("jsonl_path") and os.path.isfile(s["jsonl_path"]):
         return f'{base} "{s["jsonl_path"]}" --max 200 --start <n> --limit 5'
-    db = SHARED_DB_PATHS.get(s.get("provider"))
-    if not db:
+    shared = inventory.SHARED_DB_PROVIDERS.get(s.get("provider"))
+    if not shared:
         return "# 无读取路径（既无 transcript 也无已知 provider 库），判 blocked"
-    return (f'{base} --db "{db}" --id {s.get("psid") or s["sid"]} '
+    return (f'{base} --db "{shared[0]}" --id {s.get("psid") or s["sid"]} '
             f"--max 200 --start <n> --limit 5")
 
 
@@ -308,10 +335,13 @@ def shape_errors(finding):
     if not isinstance(finding, dict):
         return [f"findings 必须是 JSON 对象，收到 {type(finding).__name__}"]
     errs = []
+    unknown = finding.keys() - FINDING_FIELDS
+    if unknown:
+        errs.append("未知判定字段：" + ", ".join(sorted(unknown)))
     for key in ("sid", "verdict", "read", "value", "reason", "keep_reason",
                 "why_not", "next_action", "carrier", "notes"):
         value = finding.get(key)
-        if value is not None and not isinstance(value, str):
+        if key in finding and (key == "sid" or value is not None) and not isinstance(value, str):
             errs.append(f"{key} 必须是字符串，收到 {type(value).__name__}")
     if "delete_after" in finding and not isinstance(finding["delete_after"], bool):
         errs.append("delete_after 必须是布尔值（true/false，不要加引号）")
@@ -351,6 +381,13 @@ def shape_errors(finding):
                     value = item.get(field)
                     if not isinstance(value, str) or not value.strip():
                         errs.append(f"sediments[{index}].{field} 必须是非空字符串")
+                if "existing" in item and (not isinstance(item["existing"], str)
+                                           or not item["existing"].strip()):
+                    errs.append(f"sediments[{index}].existing 必须是非空字符串")
+                if "action" in item and item["action"] not in ("new", "update"):
+                    errs.append(f"sediments[{index}].action 必须是 new 或 update")
+                if item.get("action") == "update" and "existing" not in item:
+                    errs.append(f"sediments[{index}].action=update 必须同时写 existing（原条目标识）")
     return errs
 
 
@@ -360,7 +397,7 @@ def validate(finding, state_row, scope="archived"):
         return errs
 
     sid = finding.get("sid") or ""
-    if not sid:
+    if not sid.strip():
         errs.append("缺 sid")
     elif state_row is None:
         errs.append(f"sid {sid} 不在本跑批台账里")
@@ -368,13 +405,15 @@ def validate(finding, state_row, scope="archived"):
     verdict = finding.get("verdict")
     if verdict not in VERDICTS:
         errs.append(f"verdict 必须是 {VERDICTS} 之一")
-    elif scope == "archived" and verdict not in ARCHIVED_VERDICTS:
+    elif _archived(state_row, scope) and verdict not in ARCHIVED_VERDICTS:
         # 归档范围没有 keep：不是「留着的理由」，而是没有留的资格。
         # 有仓库载体 → discard；有代码外信息 → sediment；读不到 → blocked。
         errs.append("归档范围不许判 keep：终态只有删（sediment 后删 / discard 直删）。"
                     "已有仓库文档/代码载体 → discard；有代码外信息 → sediment；"
                     "读不到 → blocked")
 
+    if _archived(state_row, scope) and finding.get("delete_after") is False:
+        errs.append("归档行不许 delete_after=false")
     read = finding.get("read") or ""
     m = READ_RE.match(read)
     if not m:
@@ -423,9 +462,6 @@ def validate(finding, state_row, scope="archived"):
         if not finding.get("sediments"):
             errs.append("sediment 必须给 sediments（kind/target/title/summary）")
         for s in finding.get("sediments") or []:
-            for k in ("kind", "target", "title", "summary"):
-                if not (s.get(k) or "").strip():
-                    errs.append(f"sediments 缺 {k}")
             if s.get("kind") not in ("knowledge", "case", "checkpoint"):
                 errs.append(f"sediments.kind 非法：{s.get('kind')}")
             target = s.get("target") or ""
@@ -433,9 +469,6 @@ def validate(finding, state_row, scope="archived"):
                 errs.append(f"sediments.target 必须以 bank: 或 db: 开头：{target}")
             elif target.split(":", 1)[1] in ("", "?", "knowledge", "case", "checkpoint"):
                 errs.append(f"sediments.target 写的是 kind，不是落点：{target}（例：bank:cloudcli / db:03-orders.md）")
-        if scope == "archived" and finding.get("delete_after") is False:
-            errs.append("归档范围不许 delete_after=false：条目落盘后原文必须删，"
-                        "要留原文就不是归档会话该走的路")
     elif verdict == "keep":
         # 只在非归档范围可达。归档范围在判定闸门就拒绝 keep（见 ARCHIVED_VERDICTS）。
         # 未归档会话可以短期挂起，但长期仍必须落 sediment 或删，所以要写归口。
@@ -457,6 +490,9 @@ def cmd_mark(args):
         src = os.path.join(path, src)
     with open(src, encoding="utf-8") as f:
         finding = json.load(f)
+    errs = shape_errors(finding)
+    if errs:
+        sys.exit("拒绝入库：\n  - " + "\n  - ".join(errs))
     state = replay(path)
     sid = (finding.get("sid") or "").strip()
     row = state.get(sid)
@@ -471,15 +507,14 @@ def cmd_mark(args):
         for e in errs:
             print("  - " + e, file=sys.stderr)
         sys.exit(1)
+    finding["sid"] = row["sid"]
     for s in finding.get("sediments") or []:
         target = s.get("target") or ""
         if target.startswith("bank:"):
             name = target.split(":", 1)[1]
             if not os.path.isdir(os.path.expanduser(f"~/.memory-bank/{name}")):
                 print(f"⚠ bank:{name} 目录不存在——P 阶段需新建，或改到已有项目", file=sys.stderr)
-    finding["ev"] = "verdict"
-    finding["ts"] = now()
-    append(path, finding)
+    append(path, {"ev": "verdict", "ts": now(), **finding})
 
     os.makedirs(os.path.join(path, "findings"), exist_ok=True)
     dst = os.path.join(path, "findings", finding["sid"] + ".json")
@@ -559,14 +594,14 @@ HINT_TARGET = "*排序：条目数降序 → 落点名*"
 HINT_ANOMALY = "*无则写「无」*"
 HINT_NOTE = "*最多 3 条*"
 COLS_SESSION = ("sid", "轮", "判定", "内容", "处置", "处置理由")
-COLS_TARGET = ("落点", "条目", "沉淀什么", "文件", "新建", "更新", "来源")
+COLS_TARGET = ("落点", "已落/计划", "沉淀什么", "文件", "新建", "更新", "来源")
 COLS_ANOMALY = ("类型", "对象", "说明")
 # ① 的读法是「这条讲了什么 → 处置是待删还是已删 → 凭什么这个处置」。
 # 「为什么这么判定」不在这里：那是 findings/report 的事，塞进来只会把内容挤扁。
 # 条目/文件/落点属于账目，归 ②。
 W_SESSION = (8, 4, 12, 72, 12, 120)
 R_SESSION = (False, True, False, False, False, False)
-W_TARGET = (24, 6, 60, 6, 6, 6, 40)
+W_TARGET = (24, 10, 60, 6, 6, 6, 40)
 R_TARGET = (False, True, False, True, True, True, False)
 W_ANOMALY = (12, 10, 240)
 R_ANOMALY = (False, False, False)
@@ -658,12 +693,13 @@ def _live_sessions(db):
         return None
 
 
-def _disposition(sid, live, verdict=None, scope="archived"):
+def _disposition(s, live, scope):
+    sid, verdict = s["sid"], s.get("verdict")
     if live is None:
         return "-"
     if sid not in live:
         return "已删"
-    if scope == "archived":
+    if _archived(s, scope):
         # 归档范围只有两种在库状态：能判的都在等删除，判不了的写卡住。
         return "卡住" if verdict == "blocked" else "待删"
     return "保留(置顶)" if live[sid] else "保留"
@@ -677,10 +713,8 @@ def _delete_targets(rows, live, scope):
     库读不到（live=None）时无法判断置顶，保持原样列出；此时处置列也是 `-`，
     提醒这份清单没核对过在库状态。
     """
-    if scope == "archived":
-        return list(rows)
-    return [s for s in rows
-            if not (live or {}).get(s["sid"]) and s.get("delete_after") is not False]
+    return [s for s in rows if _archived(s, scope) or
+            (not (live or {}).get(s["sid"]) and s.get("delete_after") is not False)]
 
 
 def _one_line(text, limit):
@@ -741,6 +775,18 @@ def _session_gist(s):
     return s.get("name") or "-"
 
 
+def _progress(s):
+    plans = (s.get("sediments") or []) if s.get("verdict") == "sediment" else []
+    targets = {item["target"] for item in plans}
+    lands = [ld for ld in s.get("lands") or [] if ld.get("target") in targets and ld.get("file")]
+    covered = {ld["target"] for ld in lands}
+    return sum(item["target"] in covered for item in plans), len(plans), lands
+
+
+def _progress_text(done, total):
+    return ("未落 land" if not done else "部分完成" if done < total else "全部完成") + f"（已落计划 {done}/{total}）"
+
+
 def _dispose_why(s, live, scope="archived"):
     """① 处置理由：凭什么现在是「待删 / 已删」，而不是反过来。
 
@@ -749,22 +795,28 @@ def _dispose_why(s, live, scope="archived"):
     判定说知识上该怎么处理，处置说库里现在是什么，两者不一致就是待办缺口。
     """
     verdict = s.get("verdict")
+    disp = _disposition(s, live, scope)
+    pinned = bool((live or {}).get(s["sid"]))
+    pin = "｜isPinned=1，一并删（不需先取消置顶）" if pinned else ""
+    if verdict == "sediment":
+        done, total, lands = _progress(s)
+        progress = _progress_text(done, total)
+        if lands:
+            progress += f" · {len({(ld['target'], ld['file']) for ld in lands})} 个文件"
+        if live is None:
+            return progress + "｜库读不到"
+        if disp == "已删":
+            return progress + ("｜已删" if done == total else "｜已删，需核对")
+        if disp == "保留(置顶)" or (not _archived(s, scope) and s.get("delete_after") is False):
+            return progress + ("｜置顶不删" if pinned else "｜delete_after=false，原文留作证据")
+        return progress + ("，待你点头后 purge" if done == total else "，落齐后删") + pin
     if live is None:
         return "库读不到"
-    disp = _disposition(s["sid"], live, verdict, scope)
-    n_sed = len(s.get("sediments") or [])
-    n_land = len({ld["file"] for ld in (s.get("lands") or [])})
-    pinned = bool(live.get(s["sid"]))
-    pin = "｜isPinned=1，一并删（不需先取消置顶）" if pinned else ""
     if disp == "卡住":
-        return "读取失败未判：" + _one_line(s.get("reason") or "无 reason", 80)
+        return "判定阻塞：" + _one_line(s.get("reason") or "无 reason", 80)
     if disp.startswith("待删"):
         if verdict in ("kill", "discard"):
             return f"判定该删（{verdict}），待你点头后 purge" + pin
-        if verdict == "sediment":
-            if n_land:
-                return f"沉淀已落（{n_land} 个文件），待你点头后 purge" + pin
-            return f"待沉淀（{n_sed} 条）后删" + pin
         if verdict == "keep":
             return f"短期挂起，归口：{_one_line(s.get('next_action') or '未写归口', 60)}"
         return "未判定"
@@ -773,24 +825,12 @@ def _dispose_why(s, live, scope="archived"):
             return "isPinned=1：非归档范围，置顶不删"
         if verdict in ("kill", "discard"):
             return f"判定该删（{verdict}），尚未执行 purge —— 待办"
-        if verdict == "sediment":
-            # delete_after 先判：留档的会话落地后也不该出现「尚未 purge」，
-            # 否则处置理由会跟 §4 的「原文留作证据」对着干。
-            if s.get("delete_after") is False:
-                return (f"delete_after=false：原文留作证据（条目已落 {n_land} 个文件）"
-                        if n_land else "delete_after=false：待沉淀，原文不删")
-            if n_land:
-                return f"沉淀已落（{n_land} 个文件），尚未 purge —— 待办"
-            return f"判定 sediment（{n_sed} 条），尚未沉淀"
         if verdict == "keep":
             return f"短期挂起，归口：{_one_line(s.get('next_action') or '未写归口', 60)}"
         if verdict == "blocked":
-            return "读取失败未判：" + _one_line(s.get("reason") or "无 reason", 80)
+            return "判定阻塞：" + _one_line(s.get("reason") or "无 reason", 80)
         return "未判定"
     if disp.startswith("已删"):
-        if verdict == "sediment":
-            return (f"沉淀已落（{n_land} 个文件）后才删的" if n_land
-                    else "无 land 记录 —— 需核对沉淀是否真落")
         if verdict in ("kill", "discard"):
             return f"判定 {verdict} 后已 purge"
         return "已在库外，判定与现状不一致 —— 需核对"
@@ -857,7 +897,8 @@ def _detail_result(path, notes=(), db=None):
 
     rows = []
     for verdict in _group_order(scope):
-        group = sorted((s for s in judged if s.get("verdict") == verdict),
+        group = sorted((s for s in judged if s.get("verdict") == verdict
+                        and not (verdict == "keep" and _archived(s, scope))),
                        key=lambda s: (-(s.get("size") or 0), s["sid"]))
         for s in group:
             evidence = s.get("evidence") or []
@@ -886,7 +927,7 @@ def _detail_result(path, notes=(), db=None):
             L.append(_row((s["sid"][:8], s.get("turns"), r["verdict"],
                            _session_gist(s), r["turns"] or "-",
                            r["quote"] or "-", targets,
-                           _disposition(s["sid"], live, r["verdict"], scope),
+                           _disposition(s, live, scope),
                            _dispose_why(s, live, scope)), widths, rights))
     else:
         L.append("无")
@@ -905,7 +946,7 @@ def cmd_ledger_check(args):
     judged = [s for s in state.values() if s.get("status") == "judged"]
     # 与 ① 同口径：归档范围的旧版 keep 行不进明细，只进 ③ 异常。
     expected = [s for s in judged
-                if scope != "archived" or s.get("verdict") in ARCHIVED_VERDICTS]
+                if not _archived(s, scope) or s.get("verdict") in ARCHIVED_VERDICTS]
     lines = _detail_result(path, db=args.db).splitlines()
     header = next((i for i, l in enumerate(lines) if l.startswith("| sid ")), None)
     rows = []
@@ -935,14 +976,16 @@ def render_result(path, notes=(), db=None):
     pending = [s for s in state.values() if s.get("status") == "pending"]
     counts = {v: sum(1 for s in judged if s.get("verdict") == v) for v in VERDICTS}
 
-    entries_total = sum(len(s.get("sediments") or []) for s in judged)
-    files_all = {land["file"] for s in judged for land in (s.get("lands") or [])}
+    progress = {s["sid"]: _progress(s) for s in judged}
+    entries_total = sum(done for done, _, _ in progress.values())
+    planned = sum(n for _, n, _ in progress.values())
+    files_all = {(ld["target"], ld["file"]) for _, _, lands in progress.values() for ld in lands}
     # 库读不到时不写 0：0 会被读成「什么都没删」，而 ① 的处置列此时是 `-`，
     # 同一份输出里两个字段对同一事实给出相反答案。统一按「不知道」写。
     # 计数必须与 ① 的行同口径：归档范围里旧版 keep 行只进 ③ 异常，
     # 不进 ①，也不该算进「待删」，否则摘要 4 条而表里 3 行。
     counted = [s for s in judged
-               if scope != "archived" or s.get("verdict") in ARCHIVED_VERDICTS]
+               if not _archived(s, scope) or s.get("verdict") in ARCHIVED_VERDICTS]
     if live is None:
         deleted = kept = "-"
     else:
@@ -951,7 +994,7 @@ def render_result(path, notes=(), db=None):
         # 「待删」。算进来会让摘要暗示一条还没判定的会话点头后就能删。
         # 非归档范围 _disposition 不会返回「卡住」，计数不变。
         kept = sum(1 for s in counted if s["sid"] in live
-                   and _disposition(s["sid"], live, s.get("verdict"), scope) != "卡住")
+                   and _disposition(s, live, scope) != "卡住")
 
     L = []
     # 三行摘要用行尾双空格硬换行，否则 markdown 会把它们并成一段。
@@ -967,7 +1010,13 @@ def render_result(path, notes=(), db=None):
             total += "｜待你点头后执行沉淀 / 删除"
     else:
         total = RESULT_TOTAL_OTHER.format(entries=entries_total, files=len(files_all),
-                                          deleted=deleted, kept=kept)
+                                          deleted=deleted, kept="-" if live is None else sum(
+                                              _disposition(s, live, scope).startswith("保留") for s in counted))
+        if any(_archived(s, scope) for s in counted):
+            waiting = "-" if live is None else sum(_disposition(s, live, scope) == "待删" for s in counted)
+            total += f" · 待删 {waiting}"
+    if planned:
+        total += "｜" + _progress_text(entries_total, planned)
     L.append(total)
     L.append("")
 
@@ -979,12 +1028,12 @@ def render_result(path, notes=(), db=None):
         L.append(_row(COLS_SESSION, W_SESSION, R_SESSION))
         L.append(_sep(W_SESSION, R_SESSION))
         for verdict in _group_order(scope):
-            group = sorted((s for s in judged if s.get("verdict") == verdict),
+            group = sorted((s for s in counted if s.get("verdict") == verdict),
                            key=lambda s: (-(s.get("size") or 0), s["sid"]))
             for s in group:
                 L.append(_row((s["sid"][:8], s.get("turns"), verdict,
                                _session_gist(s),
-                               _disposition(s["sid"], live, verdict, scope),
+                               _disposition(s, live, scope),
                                _dispose_why(s, live, scope)),
                               W_SESSION, R_SESSION))
     else:
@@ -994,20 +1043,23 @@ def render_result(path, notes=(), db=None):
     # ② 落点
     agg = {}
     for s in judged:
+        if s.get("verdict") != "sediment":
+            continue
+        lands = progress[s["sid"]][2]
+        covered = {ld["target"] for ld in lands}
         for item in s.get("sediments") or []:
             slot = agg.setdefault(item.get("target") or "-",
-                                  {"entries": 0, "files": set(), "new": set(),
+                                  {"entries": 0, "done": 0, "files": set(), "new": set(),
                                    "update": set(), "sids": [], "topics": []})
             slot["entries"] += 1
+            slot["done"] += item["target"] in covered
             topic = _topic(item)
             if topic and topic not in slot["topics"]:
                 slot["topics"].append(topic)
             if s["sid"] not in slot["sids"]:
                 slot["sids"].append(s["sid"])
-        for land in s.get("lands") or []:
-            slot = agg.setdefault(land.get("target") or "-",
-                                  {"entries": 0, "files": set(), "new": set(),
-                                   "update": set(), "sids": [], "topics": []})
+        for land in lands:
+            slot = agg[land["target"]]
             slot["files"].add(land["file"])
             slot["new" if land.get("action") != "update" else "update"].add(land["file"])
             if s["sid"] not in slot["sids"]:
@@ -1021,7 +1073,7 @@ def render_result(path, notes=(), db=None):
         L.append(_row(COLS_TARGET, W_TARGET, R_TARGET))
         L.append(_sep(W_TARGET, R_TARGET))
         for target, slot in sorted(agg.items(), key=lambda kv: (-kv[1]["entries"], kv[0])):
-            L.append(_row((target, slot["entries"],
+            L.append(_row((target, f"{slot['done']}/{slot['entries']}",
                            "；".join(slot["topics"]) or "-", len(slot["files"]),
                            len(slot["new"]), len(slot["update"]),
                            ",".join(s["sid"][:8] for s in
@@ -1038,13 +1090,13 @@ def render_result(path, notes=(), db=None):
     # 置顶不再是保留理由，但删一条置顶会话仍是显式越权动作，必须在 ③ 里点名，
     # 让人在点头前看见「这条是我置顶过的」。
     for s in sorted(judged, key=lambda s: s["sid"]):
-        if scope == "archived" and live and live.get(s["sid"]):
+        if _archived(s, scope) and live and live.get(s["sid"]):
             verdict = s.get("verdict")
-            if verdict != "blocked":
+            if verdict not in ("blocked", "keep"):
                 anomalies.append(("置顶待删", s["sid"][:8],
                                   "isPinned=1：点头后随目标一并删，不需先取消置顶"))
     for s in sorted(judged, key=lambda s: s["sid"]):
-        if scope == "archived" and s.get("verdict") == "keep":
+        if _archived(s, scope) and s.get("verdict") == "keep":
             anomalies.append(("旧判定", s["sid"][:8],
                               "归档范围已废弃 keep：重判为 discard（有载体）或 sediment"))
     for s in sorted(judged, key=lambda s: s["sid"]):
@@ -1055,10 +1107,9 @@ def render_result(path, notes=(), db=None):
         if s.get("verdict") == "blocked":
             anomalies.append(("阻塞", s["sid"][:8], s.get("reason") or "-"))
     for s in sorted(judged, key=lambda s: s["sid"]):
-        if (s.get("verdict") == "sediment" and live and s["sid"] not in live
-                and not s.get("lands")):
-            anomalies.append(("沉淀待核", s["sid"][:8],
-                              "判定 sediment 且已在库外，但无 land 记录 —— 沉淀可能没真落"))
+        done, n, _ = progress[s["sid"]]
+        if done < n and (done or (live is not None and s["sid"] not in live)):
+            anomalies.append(("沉淀待核", s["sid"][:8], _progress_text(done, n)))
     for s in sorted(pending, key=lambda s: s["sid"]):
         anomalies.append(("未处理", s["sid"][:8], "尚未判定，结果不完整"))
     if anomalies:
@@ -1085,14 +1136,18 @@ def render_result(path, notes=(), db=None):
 def cmd_land(args):
     path = run_dir(args)
     state = replay(path)
-    row = state.get(args.sid) or next(
-        (s for s in state.values() if s["sid"].startswith(args.sid)), None)
+    row = state.get(args.sid)
     if row is None:
-        sys.exit(f"sid {args.sid} 不在本跑批台账里")
-    if row.get("status") != "judged":
-        print(f"⚠ {row['sid'][:8]} 还没有判定，先 mark 再 land", file=sys.stderr)
-    if args.action not in ("new", "update"):
-        sys.exit("--action 只能是 new 或 update")
+        matches = [s for sid, s in state.items() if args.sid and sid.startswith(args.sid)]
+        if len(matches) != 1:
+            sys.exit(f"sid {args.sid} 未匹配或有歧义（命中 {len(matches)} 条）")
+        row = matches[0]
+    if row.get("status") != "judged" or row.get("verdict") != "sediment":
+        sys.exit("仅已判 sediment 的会话可 land")
+    if args.target not in {item["target"] for item in row.get("sediments") or []}:
+        sys.exit("--target 不在本会话沉淀计划内")
+    if not args.file.strip():
+        sys.exit("--file 不能为空")
     append(path, {"ev": "land", "ts": now(), "sid": row["sid"],
                   "target": args.target, "file": args.file, "action": args.action})
     print(f"✓ {row['sid'][:8]} landed {args.action} · {args.target} · {args.file}")
@@ -1265,6 +1320,7 @@ def cmd_report(args):
                 L.append("- 依据：\n" + _bullets(s["evidence"]))
             for item in s.get("sediments") or []:
                 L.append(f"- **{item['kind']}** → `{item['target']}`")
+                L.append(f"  - action: {item.get('action', 'new')} · existing: {item.get('existing') or '-'}")
                 L.append(f"  - 标题：{item['title']}")
                 L.append(f"  - 摘要：{item['summary']}")
             if s.get("conflicts"):
@@ -1275,7 +1331,7 @@ def cmd_report(args):
     # 归档范围没有「保留」这一节：终态只有删，留在库里的条目在 §1-§3 已经
     # 按「待删」口径列清楚了，再开一节保留只会把待办伪装成结论。
     if run["scope"] != "archived":
-        retained = [(s, s.get("keep_reason") or "") for s in by["keep"]]
+        retained = [(s, s.get("why_not") or s.get("keep_reason") or "") for s in by["keep"] if not _archived(s, run["scope"])]
         for s in held:
             why = []
             if (live or {}).get(s["sid"]):
@@ -1306,26 +1362,28 @@ def cmd_report(args):
         ("无价值可删（直接删）", del_discard),
         ("沉淀后删", del_sediment),
     ]
-    if run["scope"] == "archived":
+    old_keep = [s for s in by["keep"] if _archived(s, run["scope"])]
+    if old_keep:
         # 上面刻意不输出「保留」节，旧台账的 keep 行就只剩附录里一行判定，
         # 读起来像已定结论；单独列桶，写明它还得重判。
-        buckets.append(("旧判定·需重判", by["keep"]))
+        buckets.append(("旧判定·需重判", old_keep))
     L.append("| 桶 | 条数 | 体积 |\n|---|---|---|")
     for label, rows in buckets:
         L.append(f"| {label} | {len(rows)} | {inventory.fmt_size(sum(s.get('size') or 0 for s in rows))} |")
     L.append("")
     L.append("1. 沉淀：逐条 `/session-sediment`，原料用 `findings/<sid>.json` 的 `sediments`，写完删原会话。")
-    L.append("2. 删除：先快照，再 `purge.py --targets` 干跑，贴清单让用户点头，再 `--apply`。")
+    L.append("2. 删除：先快照，再 `purge.py --targets` 干跑，贴清单让用户点头，再 `--apply --confirm <摘要> --backup <快照>`。")
     if run["scope"] == "archived":
         L.append("3. 置顶会话不豁免：干跑清单的条目行会标 `pin=1`，随目标一并删。")
     else:
-        L.append("3. 置顶会话不删，已归入 §4；干跑清单里若出现 `pin=1` 说明目标文件抄错了。")
+        L.append("3. 仅未归档置顶会话不删，归档置顶会话随目标一并删。")
     L.append("4. 台账保留在本目录，作为这轮的执行账。\n")
 
     L.append("## 附录：全部判定\n")
     L.append("| sid | provider | 项目 | 轮 | 体积 | 判定 | 沉淀落点 |\n|---|---|---|---|---|---|---|")
     for s in order:
-        targets = " / ".join(f"`{i['target']}`" for i in (s.get("sediments") or [])) or "-"
+        targets = " / ".join(f"`{i['target']}` {i.get('action', 'new')} {i.get('existing') or ''}"
+                             for i in (s.get("sediments") or [])) or "-"
         L.append(f"| `{s['sid'][:8]}` | {s.get('provider')} | {(s.get('project') or '-')[:28]} | "
                  f"{s.get('turns')} | {inventory.fmt_size(s.get('size') or 0)} | "
                  f"{VERDICT_ZH.get(s.get('verdict'), '未判')} | {targets} |")
