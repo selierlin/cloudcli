@@ -286,7 +286,7 @@ test('the install route answers a git failure with its code and message instead 
       assert.equal(body.success, false);
       assert.equal(body.error.code, 'PLUGIN_GIT_HOST_UNREACHABLE');
       assert.match(body.error.message, /^Could not install the plugin: the git host could not be reached/);
-      assert.match(body.error.details.gitOutput, /Failed to connect to 127\.0\.0\.1/);
+      assert.match(body.error.details.gitOutput, /Failed to connect to (?:git\.example\.test port 443 via )?127\.0\.0\.1\b/);
     });
   } finally {
     for (const [name, value] of Object.entries(savedProxy)) {
