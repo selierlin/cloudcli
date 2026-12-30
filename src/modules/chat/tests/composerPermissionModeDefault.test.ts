@@ -13,9 +13,11 @@ import type { LLMProvider, PermissionMode } from '@/shared/types';
  * is what makes the omp/openclaw pickers (and the pre-existing pi/zcode/codex
  * ones) do anything at all.
  *
- * These drive the real hook: they seed a stored default and read the resolved
- * `permissionMode`, so dropping the fallback or letting the stored value win
- * over an explicit composer pick fails them.
+ * These drive the real hook: they seed stored defaults and read the resolved
+ * `permissionMode`, so dropping the fallback or letting a stored value win
+ * over an explicit pick made in this chat fails them. A Settings default
+ * outranks an older per-provider pick; the chat's current pick outranks the
+ * Settings default.
  */
 
 const okJson = (data: unknown) => Promise.resolve({

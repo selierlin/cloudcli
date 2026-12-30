@@ -4,6 +4,7 @@ import {
   managedClaudeSettingsPath,
   readClaudeSettingsFile,
 } from '@/modules/providers/services/claude-settings-file.service.js';
+import { providerSettingsSourceService } from '@/modules/providers/services/provider-settings-source.service.js';
 import type { AnyRecord, ProviderModelOption } from '@/shared/types.js';
 import { readStringArray, resolveClaudeUserSettingsPath } from '@/shared/utils.js';
 
@@ -25,6 +26,8 @@ type ClaudeModelRestrictionPaths = {
   /** Managed sources, highest precedence first. */
   managed: string[];
   user: string;
+  /** Active CloudCLI Claude settings profile, read as the highest user source. */
+  profile?: string | null;
 };
 
 /** A model name reduced to what the restrictions compare: family and version. */
@@ -113,6 +116,7 @@ const defaultRestrictionPaths = (): ClaudeModelRestrictionPaths => {
     // settings, come before the file an administrator installs on the machine.
     managed: [path.join(path.dirname(userSettingsPath), 'remote-settings.json'), managedClaudeSettingsPath()],
     user: userSettingsPath,
+    profile: providerSettingsSourceService.resolveActiveSettingsFile('claude'),
   };
 };
 
@@ -126,12 +130,19 @@ const defaultRestrictionPaths = (): ClaudeModelRestrictionPaths => {
  *
  * Used by the Claude models adapter (claude-models.provider.ts). Not read:
  * restrictions delivered through macOS or Windows device management, and a
- * project's own settings, since the picker has no project.
+ * project's own settings, since the picker has no project. The active CloudCLI
+ * settings profile (`--settings`) participates as the highest user-level
+ * source for `availableModels`; like the user file it cannot deny models or
+ * change matching.
  */
 export const claudeModelRestrictionsService = {
   /** Reads the restrictions in force, or `null` when no file sets any. */
   async read(paths: ClaudeModelRestrictionPaths = defaultRestrictionPaths()): Promise<ClaudeModelRestrictions | null> {
-    const [userFile, ...managedFiles] = await Promise.all([
+    const profilePath = paths.profile?.trim();
+    const [profileFile, userFile, ...managedFiles] = await Promise.all([
+      profilePath
+        ? readClaudeSettingsFile(profilePath)
+        : Promise.resolve({ status: 'missing' as const, settings: {} as AnyRecord }),
       readClaudeSettingsFile(paths.user),
       ...paths.managed.map((managedPath) => readClaudeSettingsFile(managedPath)),
     ]);
@@ -149,7 +160,8 @@ export const claudeModelRestrictionsService = {
     const managedAllowlistSource = managedSettings.find((settings) => settings.availableModels !== undefined);
     const available = managedAllowlistSource
       ? readStringArray(managedAllowlistSource.availableModels) ?? []
-      : readStringArray(userFile.settings.availableModels);
+      : readStringArray(profileFile.settings.availableModels)
+        ?? readStringArray(userFile.settings.availableModels);
     const denied = managedSettings.flatMap((settings) => readStringArray(settings.deniedModels) ?? []);
     if (available === undefined && denied.length === 0) {
       return null;

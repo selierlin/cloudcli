@@ -1048,6 +1048,44 @@ describe('following a row that grows in place', () => {
     assert.equal(result.current.isUserScrolledUp, false);
   });
 
+  it('keeps following a streamed reply after an unobserved first scroll sample', async () => {
+    const earlier = {
+      ...buildMessage(1, '2025-12-31T23:59:00.000Z'),
+      content: 'You can read the installation guide before running the setup script on the server.',
+    } as NormalizedMessage;
+    const prompt = buildMessage(0, '2026-01-01T00:00:00.000Z');
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, [earlier, prompt]]]);
+    const store = createStore(messages);
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+
+    // The first observed sample moved without a reader gesture; the local
+    // ownership rules must leave the follow armed rather than latching it off.
+    container.element.scrollTop = 1000;
+    await act(async () => {
+      await result.current.handleScroll();
+    });
+    assert.equal(result.current.isUserScrolledUp, false);
+
+    messages.set(SESSION_A, [earlier, prompt, streamedRow('The first')]);
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession });
+      vi.advanceTimersByTime(200);
+    });
+    container.writes.length = 0;
+
+    messages.set(SESSION_A, [earlier, prompt, streamedRow('The first words of a reply that keeps growing')]);
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession });
+    });
+
+    expect(container.writes).toContain(container.scrollHeight);
+  });
+
   /**
    * Puts a row into the pane, `fromBottom` px above the bottom edge of the
    * content, and jumps to it: directly, or through a quote taken from it.

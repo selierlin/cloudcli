@@ -20,16 +20,20 @@ const allowedValues = (restrictions: Partial<ClaudeModelRestrictions> | null): s
 const allValues = CLAUDE_PREDEFINED_MODELS.OPTIONS.map((option) => option.value);
 
 /** Writes settings files into a temporary folder and reads the restrictions from them. */
-async function readRestrictionsFrom(files: { remote?: unknown; managed?: unknown; user?: unknown }) {
+async function readRestrictionsFrom(files: { remote?: unknown; managed?: unknown; user?: unknown; profile?: unknown }) {
   const directory = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'claude-model-restrictions-'));
   const paths = {
     managed: [path.join(directory, 'remote-settings.json'), path.join(directory, 'managed-settings.json')],
     user: path.join(directory, 'settings.json'),
+    profile: files.profile !== undefined ? path.join(directory, 'profile-settings.json') : null,
   };
   try {
     if (files.remote !== undefined) await fsPromises.writeFile(paths.managed[0], JSON.stringify(files.remote));
     if (files.managed !== undefined) await fsPromises.writeFile(paths.managed[1], JSON.stringify(files.managed));
     if (files.user !== undefined) await fsPromises.writeFile(paths.user, JSON.stringify(files.user));
+    if (files.profile !== undefined && paths.profile !== null) {
+      await fsPromises.writeFile(paths.profile, JSON.stringify(files.profile));
+    }
     return await claudeModelRestrictionsService.read(paths);
   } finally {
     await fsPromises.rm(directory, { recursive: true, force: true });
@@ -231,6 +235,24 @@ test('managed matching the CLI does not know counts as exact, and denied models 
 test('the user settings set an allowlist when no managed file does, but cannot deny or change matching', async () => {
   assert.deepEqual(
     await readRestrictionsFrom({ user: { availableModels: ['opus'], deniedModels: ['sonnet'], availableModelsMatch: 'exact' } }),
+    { available: ['opus'], match: 'prefix', denied: [] },
+  );
+});
+
+test('the active settings profile sets the user-level allowlist above the user file', async () => {
+  assert.deepEqual(
+    await readRestrictionsFrom({
+      profile: { availableModels: ['haiku'] },
+      user: { availableModels: ['opus'] },
+    }),
+    { available: ['haiku'], match: 'prefix', denied: [] },
+  );
+  // A profile that sets something else leaves the user's allowlist in force.
+  assert.deepEqual(
+    await readRestrictionsFrom({
+      profile: { model: 'sonnet' },
+      user: { availableModels: ['opus'] },
+    }),
     { available: ['opus'], match: 'prefix', denied: [] },
   );
 });

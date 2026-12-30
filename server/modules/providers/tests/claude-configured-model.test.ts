@@ -102,6 +102,22 @@ test('a file that cannot be read as settings configures nothing', async () => {
   assert.equal(await readClaudeConfiguredModel(projectDirectory, {}), undefined);
 });
 
+test('the active settings profile configures the model above the project and user files', async () => {
+  const activeSettingsFile = path.join(configDirectory, 'settings-gateway.json');
+  await writeUserSettings({ model: 'user-model' });
+  await writeProjectSettings({ model: 'project-model' });
+  await writeJson(activeSettingsFile, { env: { ANTHROPIC_MODEL: 'profile-model' } });
+
+  assert.equal(await readClaudeConfiguredModel(projectDirectory, {}, activeSettingsFile), 'profile-model');
+  assert.equal(
+    await readClaudeConfiguredModel(projectDirectory, { ANTHROPIC_MODEL: 'inherited-model' }, activeSettingsFile),
+    'profile-model',
+  );
+
+  await writeJson(activeSettingsFile, { model: 'profile-model' });
+  assert.equal(await readClaudeConfiguredModel(projectDirectory, {}, activeSettingsFile), 'profile-model');
+});
+
 test('"Default" runs the configured model, and a picked model is left alone', () => {
   assert.equal(mapCliOptionsToSDK({ model: 'default', configuredModel: 'my-gateway-model' }).model, 'my-gateway-model');
   assert.equal(mapCliOptionsToSDK({ configuredModel: 'my-gateway-model' }).model, 'my-gateway-model');
@@ -119,7 +135,10 @@ test('the effort picked for "Default" still applies when a configured model runs
 });
 
 /** Starts one chat turn and returns the options the SDK was started with. */
-async function startTurn(model: string | undefined): Promise<Record<string, unknown>> {
+async function startTurn(
+  model: string | undefined,
+  settingsFile: string | null = null,
+): Promise<Record<string, unknown>> {
   let started: Record<string, unknown> | null = null;
   const createQuery: NonNullable<ProviderRuntimeContext['createQuery']> = ({ prompt, options }) => {
     started = options as Record<string, unknown>;
@@ -138,7 +157,7 @@ async function startTurn(model: string | undefined): Promise<Record<string, unkn
   const context: ProviderRuntimeContext = {
     resolveProviderSessionId: () => null,
     resolveProviderConfigDir: () => null,
-    resolveSettingsFile: () => null,
+    resolveSettingsFile: () => settingsFile,
     resolveResumeModel: async (_sessionId, requestedModel) => requestedModel ?? undefined,
     getProviderModels: async () => CLAUDE_PREDEFINED_MODELS as never,
     normalizeMessage: (raw, sessionId) => sessions.normalizeMessage(raw, sessionId),
@@ -163,6 +182,14 @@ test('a chat turn on "Default" starts the CLI with the model from the user\'s se
   assert.equal((await startTurn('default')).model, 'my-gateway-model');
   assert.equal((await startTurn(undefined)).model, 'my-gateway-model');
   assert.equal((await startTurn('sonnet')).model, 'sonnet');
+});
+
+test('a chat turn on "Default" uses the model from the active settings profile', async () => {
+  const activeSettingsFile = path.join(configDirectory, 'settings-gateway.json');
+  await writeUserSettings({ model: 'user-model' });
+  await writeJson(activeSettingsFile, { model: 'profile-model' });
+
+  assert.equal((await startTurn('default', activeSettingsFile)).model, 'profile-model');
 });
 
 test('a chat turn on "Default" with nothing configured still asks for the default', async () => {

@@ -2040,7 +2040,7 @@ async function queryClaudeSDK(
       ...options,
       providerSessionId,
       model: resolvedModel || options.model,
-      configuredModel: await readClaudeConfiguredModel(options.cwd),
+      configuredModel: await readClaudeConfiguredModel(options.cwd, process.env, settingsFile),
       effortModels,
       settingsFile,
     });

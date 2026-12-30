@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { providerSettingsSourceService } from '@/modules/providers/services/provider-settings-source.service.js';
 import { readObjectRecord, readOptionalString, resolveClaudeUserSettingsPath } from '@/shared/utils.js';
 
 /** The alias that names no model of its own; a setting that holds it configures nothing. */
@@ -31,8 +32,9 @@ async function readSettingsFile(filePath: string): Promise<ClaudeSettingsFile> {
  * The CLI looks, in this order, at `ANTHROPIC_MODEL` in the `env` block of
  * its settings files, at `ANTHROPIC_MODEL` in the environment it inherits
  * (the server's, which is forwarded whole), and at `model` in its settings
- * files. Among the files the project's `.claude/settings.local.json` wins
- * over its `.claude/settings.json`, which wins over the user's file.
+ * files. Among the files the active CloudCLI settings profile (forwarded as
+ * `--settings`) wins over the project's `.claude/settings.local.json`, which
+ * wins over its `.claude/settings.json`, which wins over the user's file.
  *
  * Used by the Claude runtime for the picker's "Default": an explicit
  * `--model default` skips all of the above and asks for the account's
@@ -41,8 +43,11 @@ async function readSettingsFile(filePath: string): Promise<ClaudeSettingsFile> {
 export async function readClaudeConfiguredModel(
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv = process.env,
+  activeSettingsFile: string | null = providerSettingsSourceService.resolveActiveSettingsFile('claude'),
 ): Promise<string | undefined> {
+  const activeFile = activeSettingsFile?.trim();
   const filePaths = [
+    ...(activeFile ? [activeFile] : []),
     ...(cwd
       ? [path.join(cwd, '.claude', 'settings.local.json'), path.join(cwd, '.claude', 'settings.json')]
       : []),
