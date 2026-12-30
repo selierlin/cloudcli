@@ -44,6 +44,14 @@ type BackgroundTasksStripProps = {
   onLoadAll: () => void;
 };
 
+// How long "Stop all" waits for its second press before it stops asking.
+const STOP_ALL_CONFIRM_MS = 4_000;
+// How long "Stop all" stays off after it was sent. A stop that worked takes
+// its task off the strip within a moment; tasks still listed after this long
+// mean the request was dropped (no connection) or refused, and the button has
+// to be there to try again.
+const STOP_ALL_RETRY_MS = 10_000;
+
 /** The one-line description the launch was given, as the card reads it. */
 function readLaunchDescription(message: ChatMessage): string {
   if (message.workflow?.description) {
@@ -153,7 +161,15 @@ function TaskLine({ row, stopTask, now }: { row: TaskRow; stopTask?: (id: string
   );
 }
 
-function TaskGroup({ rows, stopTask }: { rows: TaskRow[]; stopTask?: (id: string) => void }) {
+type StopAllControl = {
+  label: string;
+  armed: boolean;
+  disabled: boolean;
+  onClick: () => void;
+  onBlur: () => void;
+};
+
+function TaskGroup({ rows, stopTask, stopAll }: { rows: TaskRow[]; stopTask?: (id: string) => void; stopAll?: StopAllControl }) {
   const { t } = useTranslation();
   // Unmounting the group when only one task remains resets disclosure for the next batch.
   const [expanded, setExpanded] = useState(false);
@@ -180,20 +196,35 @@ function TaskGroup({ rows, stopTask }: { rows: TaskRow[]; stopTask?: (id: string
   const active = rows.find(row => row.id === activeId) ?? latest;
   return (
     <>
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => {
-          setNow(Date.now());
-          setExpanded(!expanded);
-        }}
-        className="flex h-8 w-full items-center gap-2 rounded-lg px-2 hover:bg-muted"
-      >
-        <TaskDot />
-        <span className="shrink-0 font-medium text-foreground">{t('workflow.backgroundTasks')} · {rows.length}</span>
-        {!expanded && <span className="min-w-0 truncate">{active.name || active.progress || active.kind}</span>}
-        {expanded ? <ChevronDown className="ml-auto h-4 w-4 shrink-0" /> : <ChevronUp className="ml-auto h-4 w-4 shrink-0" />}
-      </button>
+      <div className="flex h-8 min-w-0 items-center">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => {
+            setNow(Date.now());
+            setExpanded(!expanded);
+          }}
+          className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 hover:bg-muted"
+        >
+          <TaskDot />
+          <span className="shrink-0 font-medium text-foreground">{t('workflow.backgroundTasks')} · {rows.length}</span>
+          {!expanded && <span className="min-w-0 truncate">{active.name || active.progress || active.kind}</span>}
+          {expanded ? <ChevronDown className="ml-auto h-4 w-4 shrink-0" /> : <ChevronUp className="ml-auto h-4 w-4 shrink-0" />}
+        </button>
+        {stopAll && (
+          <button
+            type="button"
+            onClick={stopAll.onClick}
+            onBlur={stopAll.onBlur}
+            disabled={stopAll.disabled}
+            className={`h-8 shrink-0 rounded-lg px-2 font-medium disabled:cursor-not-allowed disabled:opacity-50 ${stopAll.armed
+              ? 'bg-destructive text-destructive-foreground'
+              : 'hover:bg-muted hover:text-destructive'}`}
+          >
+            {stopAll.label}
+          </button>
+        )}
+      </div>
       {expanded && (
         <div className="max-h-24 overflow-y-auto overscroll-contain">
           {rows.map(row => (
@@ -225,6 +256,48 @@ export const BackgroundTasksStrip = memo(({
     messages.filter((message) => readBackgroundTaskStatus(message) !== undefined).map((message) => message.toolId),
   );
   const fromMap = ownBackgroundTasks(tasks ?? []).filter((task) => !settledToolIds.has(task.toolUseId));
+
+  // Every task the strip can stop: the ones with a ✕ of their own. Each once,
+  // since a resumed agent names its task on more than one running row.
+  const stoppableTaskIds = sessionId
+    ? [...new Set([
+      ...running.map((message) => readBackgroundTaskId(message)).filter((taskId): taskId is string => Boolean(taskId)),
+      ...fromMap.map((task) => task.taskId),
+    ])]
+    : [];
+  // Names the set, not the order it is drawn in: loading a task's row moves
+  // its chip to the front, and that is still the same set of tasks.
+  const stoppableKey = [...stoppableTaskIds].sort().join('|');
+
+  // "Stop all" ends work that cannot be brought back, so its first press only
+  // asks. Holds the set of tasks the question was asked about: a set that has
+  // changed since is a different question, and the button asks again.
+  const [armedFor, setArmedFor] = useState<string | null>(null);
+  // The set of tasks "Stop all" was last sent for. Until one of them is gone,
+  // or STOP_ALL_RETRY_MS has passed, the button stays off, so a second press
+  // cannot stop a task twice and come back as an error for work that is
+  // already ending.
+  const [stopSentFor, setStopSentFor] = useState<string | null>(null);
+  const isArmed = armedFor === stoppableKey;
+
+  // Nothing tells the strip that a stop was dropped or refused; the tasks
+  // just stay. The button comes back after a while so it can be tried again.
+  useEffect(() => {
+    if (stopSentFor === null) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setStopSentFor(null), STOP_ALL_RETRY_MS);
+    return () => window.clearTimeout(timer);
+  }, [stopSentFor]);
+
+  // A question nobody answers goes away instead of waiting for a stray click.
+  useEffect(() => {
+    if (armedFor === null) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setArmedFor(null), STOP_ALL_CONFIRM_MS);
+    return () => window.clearTimeout(timer);
+  }, [armedFor]);
 
   if (!selectedMessage && !selectedTask && running.length === 0 && fromMap.length === 0) {
     return null;
@@ -262,6 +335,30 @@ export const BackgroundTasksStrip = memo(({
   }
 
   const stopTask = sessionId ? (taskId: string) => sendMessage({ type: 'chat.stop-task', sessionId, taskId }) : undefined;
+  const stopAll = () => {
+    if (!isArmed) {
+      setArmedFor(stoppableKey);
+      return;
+    }
+    if (sessionId) {
+      for (const taskId of stoppableTaskIds) {
+        sendMessage({ type: 'chat.stop-task', sessionId, taskId });
+      }
+    }
+    setArmedFor(null);
+    setStopSentFor(stoppableKey);
+  };
+  const stopAllControl: StopAllControl | undefined = stoppableTaskIds.length > 1
+    ? {
+      label: isArmed
+        ? t('workflow.stopAllTasksConfirm', { count: stoppableTaskIds.length, defaultValue: 'Stop all {{count}}?' })
+        : t('workflow.stopAllTasks', 'Stop all'),
+      armed: isArmed,
+      disabled: stopSentFor === stoppableKey,
+      onClick: stopAll,
+      onBlur: () => setArmedFor(null),
+    }
+    : undefined;
   return (
     <>
       {rows.length > 0 && (
@@ -273,7 +370,7 @@ export const BackgroundTasksStrip = memo(({
           {rows.length === 1 ? (
             <TaskLine row={rows[0]} stopTask={stopTask} />
           ) : (
-            <TaskGroup rows={rows} stopTask={stopTask} />
+            <TaskGroup rows={rows} stopTask={stopTask} stopAll={stopAllControl} />
           )}
         </div>
       )}

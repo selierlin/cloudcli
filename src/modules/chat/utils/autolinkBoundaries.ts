@@ -1,4 +1,4 @@
-import { buildCodeMask } from '@/modules/chat/utils/latexDelimiters';
+import { buildCodeMask } from '@/shared/latexDelimiters';
 
 /**
  * Terminates GFM autolink literals where Chinese prose expects them to end.

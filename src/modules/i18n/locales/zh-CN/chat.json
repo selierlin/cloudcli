@@ -166,7 +166,9 @@
     "needsInput": "{{agent}} 需要你的输入",
     "dismiss": "拒绝",
     "alwaysAllow": "始终允许",
-    "alwaysAllowCovers": "“始终允许”适用于"
+    "alwaysAllowCovers": "“始终允许”适用于",
+    "denyReason": "告诉{{agent}}应该改做什么（可选）",
+    "theAgent": "智能体"
   },
   "permissionBanner": {
     "title": "需要授权",
@@ -782,6 +784,7 @@
     "modelDeleteFailed": "无法删除此模型。",
     "cancelEditing": "取消编辑",
     "userDeniedTool": "用户拒绝了工具调用",
+    "userDeniedToolAndSaid": "用户拒绝了工具调用，并说：{{reason}}",
     "choiceSavedSession": "您的选择已在当前会话中保存，并将作为新对话的默认设置。",
     "choiceSavedDefault": "您的选择将作为新对话的默认模型。",
     "tokensUsed_one": "已使用 {{count}} 个 Token",

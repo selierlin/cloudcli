@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { sessionsDb } from '@/modules/database/index.js';
 import { ClaudeProviderAuth } from '@/modules/providers/list/claude/claude-auth.provider.js';
 import { bedrockModelsService } from '@/modules/providers/services/bedrock-models.service.js';
+import { claudeModelRestrictionsService } from '@/modules/providers/services/claude-model-restrictions.service.js';
+import type { ClaudeModelRestrictions } from '@/modules/providers/services/claude-model-restrictions.service.js';
 import { providerSettingsSourceService } from '@/modules/providers/services/provider-settings-source.service.js';
 import { readClaudeSettingsEnv } from '@/shared/claude-settings.js';
 import { resolveChannelFromProfileFile } from '@/shared/model-descriptions.js';
@@ -181,7 +183,7 @@ export const CLAUDE_PREDEFINED_MODELS: ProviderModelsDefinition = {
     {
       value: 'default',
       label: 'Default (recommended)',
-      description: 'Use the recommended model for your Claude account and deployment.',
+      description: 'Use the model set in your Claude settings, or the recommended one for your account.',
       effort: {
         default: 'high',
         values: [
@@ -700,18 +702,22 @@ type ClaudeProviderModelsDependencies = {
   loadBedrockCatalog?: typeof bedrockModelsService.loadCatalog;
   /** Resolves the host's alias → model overrides; tests inject an empty map. */
   resolveModelMappings?: () => Promise<ClaudeModelMappings>;
+  readModelRestrictions?: () => Promise<ClaudeModelRestrictions | null>;
 };
 
 export class ClaudeProviderModels implements IProviderModels {
   private readonly readBedrockTarget: () => Promise<BedrockTarget | null>;
   private readonly loadBedrockCatalog: typeof bedrockModelsService.loadCatalog;
   private readonly resolveModelMappings: () => Promise<ClaudeModelMappings>;
+  private readonly readModelRestrictions: () => Promise<ClaudeModelRestrictions | null>;
 
   constructor(dependencies: ClaudeProviderModelsDependencies = {}) {
     this.readBedrockTarget = dependencies.readBedrockTarget
       ?? (() => new ClaudeProviderAuth().readBedrockTarget());
     this.loadBedrockCatalog = dependencies.loadBedrockCatalog ?? bedrockModelsService.loadCatalog;
     this.resolveModelMappings = dependencies.resolveModelMappings ?? resolveClaudeModelMappings;
+    this.readModelRestrictions = dependencies.readModelRestrictions
+      ?? (() => claudeModelRestrictionsService.read());
   }
 
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
@@ -724,11 +730,21 @@ export class ClaudeProviderModels implements IProviderModels {
   }
 
   /**
+   * The CLI's model restrictions as a filter for rows from outside this
+   * adapter's catalog: the Providers service applies it to the user's own models.
+   */
+  async readModelFilter(): Promise<(options: ProviderModelOption[]) => ProviderModelOption[]> {
+    const restrictions = await this.readModelRestrictions();
+    return (options) => claudeModelRestrictionsService.filterOptions(options, restrictions);
+  }
+
+  /**
    * The base catalog, annotated with the alias → model mappings configured on
    * the host (ANTHROPIC_MODEL and ANTHROPIC_DEFAULT_*_MODEL), then grouped by
-   * the active settings profile's vendor. Querying the SDK instead would start
-   * a real Claude Code session and leave a stray jsonl session file behind, so
-   * the predefined set is never replaced, only relabelled.
+   * the active settings profile's vendor, and finally filtered by the CLI's
+   * own model restrictions (`availableModels`, `deniedModels`). Querying the
+   * SDK instead would start a real Claude Code session and leave a stray jsonl
+   * session file behind, so the predefined set is never replaced, only relabelled.
    */
   private async readCatalog(refresh: boolean): Promise<ProviderModelsDefinition> {
     const base = await this.readBaseCatalog(refresh);
@@ -752,13 +768,18 @@ export class ClaudeProviderModels implements IProviderModels {
     const channel = resolveChannelFromProfileFile(
       providerSettingsSourceService.resolveActiveSettingsFile('claude'),
     );
-    if (!channel) {
-      return definition;
-    }
-    return {
-      ...definition,
-      OPTIONS: definition.OPTIONS.map((option) => ({ ...option, group: channel })),
-    };
+    const grouped = channel
+      ? {
+        ...definition,
+        OPTIONS: definition.OPTIONS.map((option) => ({ ...option, group: channel })),
+      }
+      : definition;
+    // The catalog the picker shows: every model CloudCLI knows, less the ones
+    // the CLI's own model restrictions rule out.
+    const restrictions = await this.readModelRestrictions();
+    return restrictions
+      ? { ...grouped, OPTIONS: claudeModelRestrictionsService.filterOptions(grouped.OPTIONS, restrictions) }
+      : grouped;
   }
 
   /**

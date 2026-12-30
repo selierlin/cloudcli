@@ -16,7 +16,7 @@ import ExportCopyButton from '@/modules/chat/transcript/ExportCopyButton';
 import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRenderContext';
 import { normalizeAutolinkBoundaries } from '@/modules/chat/utils/autolinkBoundaries';
 import { normalizeInlineCodeFences } from '@/modules/chat/utils/chatFormatting';
-import { normalizeLatexDelimiters } from '@/modules/chat/utils/latexDelimiters';
+import { normalizeLatexDelimiters } from '@/shared/latexDelimiters';
 import { copyTextToClipboard } from '@/shared/utils';
 import { SyntaxHighlighter } from '@/shared/syntaxHighlighter';
 import { syntaxTheme } from '@/shared/syntaxTheme';

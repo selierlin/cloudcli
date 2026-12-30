@@ -195,6 +195,10 @@ export function useSidebarController({
   const [isRecentConversationsLoading, setIsRecentConversationsLoading] = useState(false);
   const [isLoadingMoreRecentConversations, setIsLoadingMoreRecentConversations] = useState(false);
   const [recentConversationsError, setRecentConversationsError] = useState(false);
+  // Whether the recent conversations have been asked for and answered at least
+  // once, with a list or with an error. Until then the empty list above says
+  // nothing about which projects were used last.
+  const [hasRecentConversationsSettled, setHasRecentConversationsSettled] = useState(false);
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [optimisticStarByProjectId, setOptimisticStarByProjectId] = useState<Map<string, boolean>>(new Map());
   const [optimisticPinBySessionId, setOptimisticPinBySessionId] = useState<Map<string, boolean>>(new Map());
@@ -380,6 +384,7 @@ export function useSidebarController({
       if (requestSequence === recentConversationsSeqRef.current) {
         setIsRecentConversationsLoading(false);
         setIsLoadingMoreRecentConversations(false);
+        setHasRecentConversationsSettled(true);
       }
     }
   }, []);
@@ -1776,6 +1781,7 @@ export function useSidebarController({
     batchArchivedSessionDeleteConfirmation,
     showVersionModal,
     filteredProjects,
+    sortedProjects,
     runningSessionsCount,
     archivedProjects: filteredArchivedProjects,
     archivedSessions: filteredArchivedSessions,
@@ -1787,6 +1793,7 @@ export function useSidebarController({
     isRecentConversationsLoading,
     isLoadingMoreRecentConversations,
     recentConversationsError,
+    hasRecentConversationsSettled,
     reloadRecentConversations,
     loadMoreRecentConversations,
     toggleProject,

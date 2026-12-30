@@ -16,6 +16,7 @@ import SidebarBatchSessionActions from '@/modules/sidebar/SidebarBatchSessionAct
 import SidebarFooter from '@/modules/sidebar/SidebarFooter';
 import SidebarHeader from '@/modules/sidebar/SidebarHeader';
 import SidebarProjectList from '@/modules/sidebar/SidebarProjectList';
+import SidebarNewConversation from '@/modules/sidebar/SidebarNewConversation';
 import SidebarRecentConversations from '@/modules/sidebar/SidebarRecentConversations';
 import SessionOwnershipSheetActions from '@/modules/sidebar/SessionOwnershipSheetActions';
 
@@ -978,6 +979,8 @@ type SidebarContentProps = {
   isMobile: boolean;
   isLoading: boolean;
   projects: Project[];
+  /** The same projects in the order the Projects tab lists them: starred first, then the chosen sort. */
+  sortedProjects: Project[];
   runningSessionsCount: number;
   archivedProjects: ArchivedProjectListItem[];
   archivedSessions: ArchivedSessionListItem[];
@@ -989,6 +992,8 @@ type SidebarContentProps = {
   isRecentConversationsLoading: boolean;
   isLoadingMoreRecentConversations: boolean;
   recentConversationsError: boolean;
+  /** The recent conversations have been answered at least once, with a list or an error. */
+  hasRecentConversationsSettled: boolean;
   searchFilter: string;
   onSearchFilterChange: (value: string) => void;
   onClearSearchFilter: () => void;
@@ -1039,6 +1044,7 @@ export default function SidebarContent({
   isMobile,
   isLoading,
   projects,
+  sortedProjects,
   runningSessionsCount,
   archivedProjects,
   archivedSessions,
@@ -1050,6 +1056,7 @@ export default function SidebarContent({
   isRecentConversationsLoading,
   isLoadingMoreRecentConversations,
   recentConversationsError,
+  hasRecentConversationsSettled,
   searchFilter,
   onSearchFilterChange,
   onClearSearchFilter,
@@ -1311,6 +1318,17 @@ export default function SidebarContent({
           and the sidebar's edge. Keeping only the left inset puts the bar flush
           against that edge, and the rows gain back the six pixels. */}
       <ScrollArea ref={autoHideScrollbarRef} className="flex-1 overflow-y-auto overscroll-contain md:py-2 md:pl-1.5">
+        {searchMode === 'conversations' && !searchFilter.trim() && (
+          <SidebarNewConversation
+            projects={sortedProjects}
+            selectedProject={projectListProps.selectedProject}
+            recentConversations={recentConversations}
+            hasLoadedRecentConversations={hasRecentConversationsSettled}
+            onNewSession={projectListProps.onNewSession}
+            onShowAllProjects={() => onSearchModeChange('projects')}
+            t={t}
+          />
+        )}
         {searchMode === 'scheduledTasks' ? (
           <ScheduledTaskSidebarPanel />
         ) : showConversationSearch ? (

@@ -227,6 +227,10 @@
     "noMatchingSessions": "No running sessions match this search."
   },
   "recent": {
+    "newSession": "New Session",
+    "newSessionIn": "New Session in {{project}}",
+    "newSessionChooseProject": "New Session in another project",
+    "newSessionAllProjects": "All projects",
     "title": "Recent conversations",
     "pinnedTitle": "Pinned conversations",
     "unpinnedTitle": "Recent conversations",

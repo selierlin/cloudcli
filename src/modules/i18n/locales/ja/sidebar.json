@@ -176,6 +176,10 @@
   "recent": {
     "pinnedTitle": "固定された会話",
     "unpinnedTitle": "最近の会話",
+    "newSession": "新しいセッション",
+    "newSessionIn": "{{project}} で新しいセッション",
+    "newSessionChooseProject": "別のプロジェクトで新しいセッション",
+    "newSessionAllProjects": "すべてのプロジェクト",
 
     "title": "最近の会話",
 
@@ -207,8 +211,7 @@
     "archiveOnlyTooltip": "アーカイブのみ",
     "archivedPlaceholder": "アーカイブ済みのセッションを検索...",
     "runningPlaceholder": "実行中のセッションを検索..."
-  }
-,
+  },
   "deleteConfirmation": {
     "deleteProject": "プロジェクトを除去",
     "deleteSession": "セッションを削除",

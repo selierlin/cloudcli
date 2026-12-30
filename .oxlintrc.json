@@ -134,6 +134,7 @@
           "src/shared/syntaxTheme.ts",
           "src/shared/cssAtRules.ts",
           "src/shared/tokenSnapshot.ts",
+          "src/shared/latexDelimiters.ts",
           "src/shared/spokenSessionNames.ts",
           "src/shared/serverClock.ts"
         ],

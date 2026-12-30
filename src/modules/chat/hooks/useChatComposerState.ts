@@ -13,7 +13,11 @@ import { useDropzone } from 'react-dropzone';
 import { useTranslation } from 'react-i18next';
 
 import { api, ApiRequestError } from '@/shared/api';
-import { MAX_CHAT_ATTACHMENT_COUNT, MAX_CHAT_ATTACHMENT_SIZE_BYTES } from '@/shared/constants';
+import {
+  MAX_CHAT_ATTACHMENT_COUNT,
+  MAX_CHAT_ATTACHMENT_SIZE_BYTES,
+  SAFARI_IME_RACE_WINDOW_MS,
+} from '@/shared/constants';
 import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, ComposerAttachmentUpload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, QuickReply, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
 import {
@@ -210,18 +214,6 @@ const extendsQueuedMessage = (card: QueuedDraft, stored: QueuedDraft): boolean =
   const storedUploads = stored.uploadedAttachments ?? [];
   return JSON.stringify(storedUploads.slice(0, cardUploads.length)) === JSON.stringify(cardUploads);
 };
-
-/**
- * Enter that CONFIRMS an IME candidate must not also submit.
- *
- * `event.isComposing` alone is not enough: Safari fires `compositionend` BEFORE the confirming
- * Enter's `keydown`, so the flag is already `false` by the time the handler runs. Chrome and
- * Firefox fire it after, which is why the naive guard looks correct on those two and the bug
- * reads as Safari-only. A tight window after `compositionend` covers it — that sequence is
- * synchronous (microseconds), while a human pressing Enter a second time takes >= 100ms and
- * never lands inside it.
- */
-const SAFARI_IME_RACE_WINDOW_MS = 30;
 
 /**
  * A phone or tablet types through an on-screen keyboard: its return key is

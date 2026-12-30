@@ -115,11 +115,27 @@ test('workbuddy drops a stored mode it can no longer run', async () => {
   assert.equal(await resolvedModeFor('workbuddy'), 'auto');
 });
 
-test('a mode picked in the composer outranks the stored default', async () => {
+test('a mode picked in this chat outranks the stored default, while an older pick does not', async () => {
   writeUserPreference('openclawPermissions', { permissionMode: 'auto' });
   localStorage.setItem('permissionMode-last-openclaw', 'default');
+  const { useChatProviderState } = await import(
+    '@/modules/chat/hooks/useChatProviderState'
+  );
+  const view = renderHook(() =>
+    useChatProviderState({ selectedSession: null, selectedProject: null }),
+  );
+  await act(async () => {
+    view.result.current.setProvider('openclaw');
+  });
+  await waitFor(() => {
+    assert.equal(view.result.current.provider, 'openclaw');
+  });
+  assert.equal(view.result.current.permissionMode, 'auto');
 
-  assert.equal(await resolvedModeFor('openclaw'), 'default');
+  await act(async () => {
+    view.result.current.selectPermissionMode('default');
+  });
+  assert.equal(view.result.current.permissionMode, 'default');
 });
 
 test('a stored mode the provider no longer offers is ignored', async () => {

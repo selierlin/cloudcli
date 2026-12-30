@@ -17,7 +17,7 @@ import type {
   WorkflowInfo,
 } from '@/shared/types.js';
 import { parseFilesInputTag } from '@/shared/image-attachments.js';
-import { assignRowSequence, prepareTranscriptMessages, truncateNestedOutput } from '@/shared/message-unification.js';
+import { assignRowSequence, omitEncodedData, prepareTranscriptMessages, truncateNestedOutput } from '@/shared/message-unification.js';
 import {
   createNormalizedMessage,
   generateMessageId,
@@ -451,6 +451,18 @@ function compactToolUseResult(toolName: string | undefined, toolUseResult: unkno
  * because its card is built the same way; only `isAsync` says it launched.
  */
 type ClaudeBackgroundLaunch = 'agent' | 'workflow' | 'bash';
+
+/**
+ * A tool result's content as the text the transcript shows.
+ *
+ * A screenshot comes back as an `image` part holding base64, or as a `data:`
+ * URL in a plain string. Either is replaced by a note of its size first, so
+ * the image data never becomes text. Parts are kept as JSON, as before.
+ */
+function readToolResultText(content: unknown): string {
+  const cleaned = omitEncodedData(content);
+  return typeof cleaned === 'string' ? cleaned : JSON.stringify(cleaned, null, 2);
+}
 
 function readBackgroundLaunch(toolUseResult: unknown): ClaudeBackgroundLaunch | null {
   const result = readObjectRecord(toolUseResult);
@@ -1612,7 +1624,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
               provider: PROVIDER,
               kind: 'tool_result',
               toolId: part.tool_use_id,
-              content: typeof part.content === 'string' ? part.content : JSON.stringify(part.content, null, 2),
+              content: readToolResultText(part.content),
               isError: Boolean(part.is_error),
               // `toolUseResult` on disk, `tool_use_result` on the live SDK
               // stream. Reading only the transcript key meant a live agent
@@ -2055,9 +2067,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
         }
 
         msg.toolResult = {
-          content: typeof toolResult.content === 'string'
-            ? toolResult.content
-            : JSON.stringify(toolResult.content, null, 2),
+          content: readToolResultText(toolResult.content),
           isError: toolResult.isError,
           toolUseResult: compactToolUseResult(msg.toolName, toolResult.toolUseResult),
         };
