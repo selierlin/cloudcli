@@ -2214,12 +2214,23 @@ export type AgentMcpErrorCode =
   | 'CONCURRENCY_LIMIT'
   | 'SPAWN_TOTAL_LIMIT'
   | 'SPAWN_FAILED'
+  | 'MODEL_CATALOG_FAILED'
   | 'TOOL_NOT_FOUND';
+
+/**
+ * Classification of a delegated run that started but ended in failure. It is
+ * carried as `errorCode` on failed `agent_spawn` / `agent_continue` /
+ * `agent_wait` results and on `SPAWN_FAILED` payloads. `RUN_FAILED` means the
+ * failure matched no more specific class, so callers should inspect `error`
+ * instead of retrying blindly.
+ */
+export type AgentMcpRunErrorCode = 'MODEL_NOT_FOUND' | 'RUN_FAILED';
 
 /**
  * Structured error payload carried by Agent MCP route errors and stdio tool
  * results. Extra fields are code-specific (for example `allowedModes` and
- * `recordedMode` on `PERMISSION_MODE_REQUIRED`).
+ * `recordedMode` on `PERMISSION_MODE_REQUIRED`, or `errorCode` on
+ * `SPAWN_FAILED` when the runtime error was classified).
  */
 export type AgentMcpErrorPayload = {
   code: AgentMcpErrorCode | string;
@@ -2232,6 +2243,7 @@ export type AgentMcpErrorPayload = {
   recordedModeSource?: string;
   allowedModes?: string[];
   defaultPermissionMode?: string;
+  errorCode?: AgentMcpRunErrorCode;
 };
 
 /**
@@ -2252,6 +2264,17 @@ export type AgentMcpProviderInfo = {
   version: string | null;
   permissionModes: string[];
   defaultPermissionMode: string;
+  /**
+   * Catalog default model for this provider; null when the catalog has no
+   * usable default. Present only when the caller passed `provider`.
+   */
+  defaultModel?: string | null;
+  /**
+   * Candidate model ids from this provider's catalog, deduplicated in catalog
+   * order. Present only when the caller passed `provider`; the catalog is not
+   * proof that the account can run every listed model.
+   */
+  models?: string[];
 };
 
 /** Narrow session row view the Agent MCP service needs. */
@@ -2298,6 +2321,10 @@ export type AgentMcpSpawnResult = {
   parentSessionId?: string | null;
   hint?: string;
   error?: string | null;
+  /** Runtime failure class; present only when status is failed. */
+  errorCode?: AgentMcpRunErrorCode;
+  /** Whether retrying the same call may succeed; false for unknown failures. */
+  retryable?: boolean;
 };
 
 /** Result returned by `agent_wait`. */
@@ -2310,5 +2337,9 @@ export type AgentMcpWaitResult = {
   truncated: boolean;
   chars: number;
   error?: string | null;
+  /** Runtime failure class; present only when status is failed. */
+  errorCode?: AgentMcpRunErrorCode;
+  /** Whether retrying the same call may succeed; false for unknown failures. */
+  retryable?: boolean;
   hint?: string;
 };

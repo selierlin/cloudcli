@@ -6,6 +6,7 @@ import type {
   AgentMcpRunSnapshot,
   AgentMcpSessionRow,
   CliVersionProbe,
+  ProviderModelOption,
   ProviderModelsDefinition,
 } from '@/shared/types.js';
 import { withAgentMcpDelegatedChildPrompt } from '@/shared/index.js';
@@ -28,6 +29,7 @@ type HarnessOverrides = Partial<AgentMcpServiceDependencies> & {
   installed?: Record<string, CliVersionProbe>;
   existingDirectories?: string[];
   defaultModel?: string;
+  modelOptions?: Record<string, ProviderModelOption[]>;
   historyPages?: Array<{ messages: readonly unknown[]; hasMore: boolean }>;
   parentSessionError?: string;
 };
@@ -120,7 +122,7 @@ function createHarness(overrides: HarnessOverrides = {}) {
       getProviderModels: async (provider): Promise<ProviderModelsDefinition> => {
         modelCalls.push(provider);
         return {
-          OPTIONS: [],
+          OPTIONS: overrides.modelOptions?.[provider] ?? [],
           DEFAULT: overrides.defaultModel ?? `${provider}-default`,
         };
       },
@@ -298,6 +300,52 @@ test('listProviders returns all 12 providers with effective MCP modes and caches
 
     await harness.service.listProviders();
     assert.equal(harness.createHarnessData.installedCalls.length, 12, 'second list uses the 30s cache');
+    assert.equal(harness.createHarnessData.modelCalls.length, 0, 'unfiltered list does not load model catalogs');
+  } finally {
+    harness.dispose();
+  }
+});
+
+test('listProviders with provider returns only that provider with catalog defaultModel and deduplicated model ids', async () => {
+  const harness = createHarness({
+    installed: {
+      codex: { installed: true, exitCode: 0, version: '0.155.1' },
+    },
+    defaultModel: 'gpt-6.3-astra',
+    modelOptions: {
+      codex: [
+        { value: 'gpt-6.3-astra', label: 'Astra' },
+        { value: ' gpt-6.3-mini ', label: 'Mini' },
+        { value: 'gpt-6.3-astra', label: 'Duplicate' },
+        { value: '   ', label: 'Blank' },
+      ],
+    },
+  });
+  try {
+    const result = await harness.service.listProviders({ provider: 'codex' });
+    assert.equal(result.providers.length, 1);
+    assert.equal(result.providers[0]?.id, 'codex');
+    assert.equal(result.providers[0]?.installed, true);
+    assert.equal(result.providers[0]?.defaultModel, 'gpt-6.3-astra');
+    assert.deepEqual(result.providers[0]?.models, ['gpt-6.3-astra', 'gpt-6.3-mini']);
+    assert.deepEqual(harness.createHarnessData.modelCalls, ['codex']);
+
+    await expectRejection(
+      () => harness.service.listProviders({ provider: 'missing' }),
+      'PROVIDER_NOT_FOUND',
+    );
+
+    harness.dependencies.models = {
+      getProviderModels: async () => {
+        throw new Error('catalog broken');
+      },
+    };
+    const error = await expectRejection(
+      () => harness.service.listProviders({ provider: 'codex' }),
+      'MODEL_CATALOG_FAILED',
+    );
+    assert.match(error.message, /catalog broken/);
+    assert.equal((error.details as Record<string, unknown>).provider, 'codex');
   } finally {
     harness.dispose();
   }
@@ -395,6 +443,7 @@ test('spawn files the new child under the calling session when parentSessionId i
     );
     assert.equal(result.sessionId, 'app-1');
     assert.equal(result.parentSessionId, 'parent-app');
+    assert.doesNotMatch(result.hint ?? '', /top-level/);
     assert.deepEqual(harness.createHarnessData.parentLinks, [
       { sessionId: 'app-1', parentSessionId: 'parent-app' },
     ]);
@@ -419,6 +468,8 @@ test('spawn stays successful and reports a null parent when parent filing fails'
     assert.equal(result.sessionId, 'app-1');
     assert.equal(result.status, 'running');
     assert.equal(result.parentSessionId, null);
+    assert.match(result.hint ?? '', /agent_wait/);
+    assert.match(result.hint ?? '', /top-level/);
     assert.deepEqual(harness.createHarnessData.parentLinks, [
       { sessionId: 'app-1', parentSessionId: 'parent-other-project' },
     ]);
@@ -437,6 +488,7 @@ test('spawn ignores a blank parentSessionId without calling setSessionParent', a
       { parentSessionId: '   ' },
     );
     assert.equal(result.parentSessionId, null);
+    assert.doesNotMatch(result.hint ?? '', /top-level/);
     assert.equal(harness.createHarnessData.parentLinks.length, 0);
     assert.equal(harness.createHarnessData.detachedTurns.length, 1);
   } finally {
@@ -492,6 +544,7 @@ test('spawn treats a never-started run as SPAWN_FAILED, deletes the new session,
       'SPAWN_FAILED',
     );
     assert.match(error.message, /provider exploded/);
+    assert.equal((error.details as Record<string, unknown>).errorCode, 'RUN_FAILED');
     assert.equal(calls, 1);
     assert.deepEqual(harness.createHarnessData.deleted.map((item) => item.sessionId), ['app-1']);
     assert.deepEqual(harness.createHarnessData.removed, ['app-1']);
@@ -508,24 +561,47 @@ test('spawn treats a never-started run as SPAWN_FAILED, deletes the new session,
   }
 });
 
+test('spawn SPAWN_FAILED classifies a model_not_found start failure', async () => {
+  const harness = createHarness({
+    runDetachedTurn: async () => ({
+      started: false,
+      error: "ChatGPT: The 'gpt-6.3' model is not supported when using Codex with a ChatGPT account. (HTTP 400, model_not_found)",
+    }),
+  });
+  try {
+    const error = await expectRejection(
+      () => harness.service.spawn({ message: 'hi', projectPath: '/projects/demo', provider: 'codex' }),
+      'SPAWN_FAILED',
+    );
+    const details = error.details as Record<string, unknown>;
+    assert.equal(details.errorCode, 'MODEL_NOT_FOUND');
+    assert.equal(details.retryable, false);
+    assert.match(String(details.hint), /agent_list_providers/);
+  } finally {
+    harness.dispose();
+  }
+});
+
 test('spawn enforces concurrency and spawn-total limits and releases concurrency when a run settles', async () => {
   const harness = createHarness({ maxConcurrent: 2, maxSpawnTotal: 3 });
   try {
     const first = await harness.service.spawn({ message: 'a', projectPath: '/projects/demo' });
     const second = await harness.service.spawn({ message: 'b', projectPath: '/projects/demo' });
-    await expectRejection(
+    const busy = await expectRejection(
       () => harness.service.spawn({ message: 'c', projectPath: '/projects/demo' }),
       'CONCURRENCY_LIMIT',
     );
+    assert.match(String((busy.details as Record<string, unknown>).hint), /slot/);
 
     harness.settle(first.sessionId, { exitCode: 0 });
     const third = await harness.service.spawn({ message: 'c', projectPath: '/projects/demo' });
     assert.equal(third.status, 'running');
     harness.settle(second.sessionId, { exitCode: 0 });
-    await expectRejection(
+    const cap = await expectRejection(
       () => harness.service.spawn({ message: 'd', projectPath: '/projects/demo' }),
       'SPAWN_TOTAL_LIMIT',
     );
+    assert.match(String((cap.details as Record<string, unknown>).hint), /daemon.*bridges.*agent_continue/);
   } finally {
     harness.dispose();
   }
@@ -567,6 +643,53 @@ test('spawn returns terminal status when the run settles before confirmation', a
     };
     const result = await harness.service.spawn({ message: 'hi', projectPath: '/projects/demo' });
     assert.equal(result.status, 'completed');
+  } finally {
+    harness.dispose();
+  }
+});
+
+test('spawn returns errorCode and retryable when the run settles as failed before confirmation', async () => {
+  const runs = new Map<string, AgentMcpRunSnapshot>();
+  const session = {
+    session_id: 'app-fast',
+    provider: 'codex',
+    provider_session_id: null,
+    project_path: '/projects/demo',
+    model: null,
+    effort: null,
+    permission_mode: null,
+  };
+  const harness = createHarness({
+    runDetachedTurn: async () => {
+      runs.set('app-fast', {
+        status: 'completed',
+        exitCode: 1,
+        lastError: "ChatGPT: The 'gpt-6.3' model is not supported when using Codex with a ChatGPT account. (HTTP 400, model_not_found)",
+        events: [],
+      });
+      return { started: true, error: null };
+    },
+    runs: {
+      getRun: (id) => runs.get(id),
+      isProcessing: (id) => runs.get(id)?.status === 'running',
+      hasReplayGap: () => false,
+    },
+  });
+  try {
+    harness.createHarnessData.sessions.set('app-fast', session);
+    harness.dependencies.sessions.createAppSession = () => {
+      harness.createHarnessData.sessions.set('app-fast', session);
+      return { sessionId: 'app-fast' };
+    };
+    const result = await harness.service.spawn({
+      message: 'hi',
+      projectPath: '/projects/demo',
+      provider: 'codex',
+    });
+    assert.equal(result.status, 'failed');
+    assert.equal(result.errorCode, 'MODEL_NOT_FOUND');
+    assert.equal(result.retryable, false);
+    assert.match(result.hint ?? '', /agent_list_providers/);
   } finally {
     harness.dispose();
   }
@@ -616,6 +739,8 @@ test('wait resolves provider-native ids, returns running on timeoutMs=0 and time
     const failed = await harness.service.wait({ sessionId: failedSpawn.sessionId, timeoutMs: 0 });
     assert.equal(failed.status, 'failed');
     assert.equal(failed.error, 'boom');
+    assert.equal(failed.errorCode, 'RUN_FAILED');
+    assert.equal(failed.retryable, false);
     assert.equal(failed.result, 'partial');
 
     const abortedSpawn = await harness.service.spawn({ message: 'abort', projectPath: '/projects/demo' });
@@ -626,6 +751,25 @@ test('wait resolves provider-native ids, returns running on timeoutMs=0 and time
     });
     const cancelled = await harness.service.wait({ sessionId: abortedSpawn.sessionId, timeoutMs: 0 });
     assert.equal(cancelled.status, 'cancelled');
+  } finally {
+    harness.dispose();
+  }
+});
+
+test('wait classifies a model_not_found runtime failure with errorCode, retryable and a targeted hint', async () => {
+  const harness = createHarness();
+  try {
+    const spawn = await harness.service.spawn({ message: 'start', projectPath: '/projects/demo', provider: 'codex' });
+    harness.settle(spawn.sessionId, {
+      exitCode: 1,
+      lastError: "ChatGPT: The 'gpt-6.3' model is not supported when using Codex with a ChatGPT account. (HTTP 400, model_not_found)",
+    });
+    const failed = await harness.service.wait({ sessionId: spawn.sessionId, timeoutMs: 0 });
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.errorCode, 'MODEL_NOT_FOUND');
+    assert.equal(failed.retryable, false);
+    assert.match(failed.hint ?? '', /defaultModel/);
+    assert.match(failed.hint ?? '', /agent_list_providers/);
   } finally {
     harness.dispose();
   }
@@ -681,6 +825,7 @@ test('wait truncates to maxChars, falls back to history on replay gaps, and repo
     const unknown = await harness.service.wait({ sessionId: unknownSpawn.sessionId, timeoutMs: 0 });
     assert.equal(unknown.status, 'unknown');
     assert.match(unknown.hint ?? '', /No in-memory run/);
+    assert.match(unknown.hint ?? '', /history.*do not respawn/i);
 
     await expectRejection(
       () => harness.service.wait({ sessionId: 'missing-session', timeoutMs: 0 }),
@@ -903,4 +1048,90 @@ test('getAssistantMessagesFromEvents preserves Agent API extraction semantics', 
   assert.deepEqual(replies.map((reply) => reply.content), ['one', 'hello', 'tail']);
   assert.equal(replies[1]?.kind, 'text');
   assert.equal(replies[1]?.role, 'assistant');
+});
+
+test('spawn keeps claude when only an uncatalogued model is supplied', async () => {
+  const harness = createHarness();
+  try {
+    const result = await harness.service.spawn({ message: 'hi', projectPath: '/projects/demo', model: 'custom-alias' });
+    assert.equal(result.provider, 'claude');
+    assert.equal(harness.createHarnessData.detachedTurns[0]?.options.model, 'custom-alias');
+  } finally {
+    harness.dispose();
+  }
+});
+
+test('wait rereads truncated replies up to the cap and preserves empty completed results', async () => {
+  const harness = createHarness();
+  try {
+    for (const length of [0, 9000, 35000]) {
+      const { sessionId } = await harness.service.spawn({ message: 'hi', projectPath: '/projects/demo' });
+      harness.settle(sessionId, { events: length ? [{ kind: 'text', role: 'assistant', content: 'x'.repeat(length) }] : [] });
+      const first = await harness.service.wait({ sessionId });
+      assert.equal(first.status, 'completed');
+      assert.equal(first.truncated, length > 8000);
+      assert.equal(first.result, length ? 'x'.repeat(8000) : null);
+      const second = await harness.service.wait({ sessionId, maxChars: 40000 });
+      assert.equal(second.result?.length ?? 0, Math.min(length, 32000));
+      assert.equal(second.truncated, length > 32000);
+    }
+  } finally {
+    harness.dispose();
+  }
+});
+
+test('continue is available after the daemon spawn cap is reached', async () => {
+  const harness = createHarness({ maxSpawnTotal: 1 });
+  try {
+    const { sessionId } = await harness.service.spawn({ message: 'hi', projectPath: '/projects/demo' });
+    harness.settle(sessionId);
+    const result = await harness.service.continue({ sessionId, message: 'follow up' });
+    assert.equal(result.status, 'running');
+  } finally {
+    harness.dispose();
+  }
+});
+
+for (const [lastError, code] of [['model_not_found', 'MODEL_NOT_FOUND'], ['provider offline', 'RUN_FAILED']]) {
+  test(`continue preserves the session on immediate ${code}`, async () => {
+    const harness = createHarness();
+    try {
+      const { sessionId } = await harness.service.spawn({ message: 'hi', projectPath: '/projects/demo' });
+      harness.settle(sessionId);
+      harness.dependencies.runDetachedTurn = async () => {
+        harness.createHarnessData.runs.set(sessionId, { status: 'completed', exitCode: 1, lastError, events: [] });
+        return { started: true, error: null };
+      };
+      const result = await harness.service.continue({ sessionId, message: 'follow up' });
+      assert.equal(result.status, 'failed');
+      assert.equal(result.errorCode, code);
+      assert.equal(result.error, lastError);
+      assert.equal(result.retryable, false);
+      assert.equal(result.hint?.includes('agent_list_providers'), code === 'MODEL_NOT_FOUND');
+      assert.ok(harness.createHarnessData.sessions.has(sessionId));
+    } finally {
+      harness.dispose();
+    }
+  });
+}
+
+test('spawn preserves model failure guidance when parent filing also fails', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const harness = createHarness({ parentSessionError: 'missing parent' });
+  try {
+    harness.dependencies.runDetachedTurn = async ({ sessionId }) => {
+      harness.createHarnessData.runs.set(sessionId, {
+        status: 'completed', exitCode: 1, lastError: 'model_not_found', events: [],
+      });
+      return { started: true, error: null };
+    };
+    const result = await harness.service.spawn(
+      { message: 'hi', projectPath: '/projects/demo' },
+      { parentSessionId: 'missing' },
+    );
+    assert.equal(result.errorCode, 'MODEL_NOT_FOUND');
+    assert.match(result.hint ?? '', /agent_list_providers.*top-level/);
+  } finally {
+    harness.dispose();
+  }
 });

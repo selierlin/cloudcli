@@ -12,6 +12,7 @@ import type {
   AgentMcpErrorPayload,
   AgentMcpPermissionPolicy,
   AgentMcpProviderInfo,
+  AgentMcpRunErrorCode,
   AgentMcpRunSnapshot,
   AgentMcpSessionRow,
   AgentMcpSpawnResult,
@@ -111,11 +112,18 @@ const ERROR_HINTS: Readonly<Record<AgentMcpErrorCode, string>> = {
   PROJECT_NOT_FOUND: 'Pass an existing project directory; set projectPath explicitly if the bridge cwd is not the project.',
   SESSION_NOT_FOUND: 'Check the sessionId returned by agent_spawn or agent_continue.',
   SESSION_BUSY: 'Call agent_wait for the session to finish, then retry.',
-  CONCURRENCY_LIMIT: 'Wait for a running delegated session to finish before spawning another.',
-  SPAWN_TOTAL_LIMIT: 'The per-process spawn cap was reached; continue in an existing session or restart the server.',
+  CONCURRENCY_LIMIT: 'All concurrent slots are busy. A slot opens when a delegated run finishes.',
+  SPAWN_TOTAL_LIMIT: 'The daemon lifetime spawn cap is shared across all bridges. Restarting a bridge does not reset it. For follow-ups, agent_continue does not count against this cap.',
   SPAWN_FAILED: 'Do not retry automatically; inspect the session or server logs for the failure cause.',
+  MODEL_CATALOG_FAILED: 'Call agent_list_providers without provider to list installed providers, or check the provider model catalog configuration.',
   TOOL_NOT_FOUND: 'Call tools/list to see the available agent tools.',
 };
+
+const MODEL_NOT_FOUND_PATTERNS: readonly RegExp[] = [
+  /\bmodel_not_found\b/i,
+  /\b(?:unknown|invalid|unsupported|unrecognized)\s+model\b/i,
+  /\bmodel\b(?:\s*:?\s*['"`]?[\w./:@-]{1,120}['"`]?)?\s*(?:is\s+)?(?:not\s+found|not\s+supported|not\s+available|does\s+not\s+exist)\b/i,
+];
 
 type AgentMcpFileSystem = {
   stat(filePath: string): Promise<{ isDirectory(): boolean }>;
@@ -203,6 +211,9 @@ type RunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 type RunClassification = {
   status: RunStatus;
   error?: string | null;
+  errorCode?: AgentMcpRunErrorCode;
+  retryable?: boolean;
+  hint?: string;
 };
 
 type SlotReservation = {
@@ -449,6 +460,33 @@ export function createAgentMcpService(deps: AgentMcpServiceDependencies) {
     }
   }
 
+  async function readProviderModelCatalog(
+    provider: string,
+  ): Promise<{ defaultModel: string | null; models: string[] }> {
+    let definition: ProviderModelsDefinition;
+    try {
+      definition = await deps.models.getProviderModels(provider as LLMProvider);
+    } catch (error) {
+      fail(
+        'MODEL_CATALOG_FAILED',
+        `Could not resolve the model catalog for provider "${provider}": ${errorMessage(error)}`,
+        { provider },
+      );
+    }
+    const defaultModel = typeof definition?.DEFAULT === 'string' ? definition.DEFAULT.trim() : '';
+    const models: string[] = [];
+    const seen = new Set<string>();
+    for (const option of Array.isArray(definition?.OPTIONS) ? definition.OPTIONS : []) {
+      const value = typeof option?.value === 'string' ? option.value.trim() : '';
+      if (!value || seen.has(value)) {
+        continue;
+      }
+      seen.add(value);
+      models.push(value);
+    }
+    return { defaultModel: defaultModel || null, models };
+  }
+
   async function resolveProjectPath(value: unknown): Promise<string> {
     if (typeof value !== 'string' || !value.trim()) {
       fail('PROJECT_NOT_FOUND', 'projectPath is required when not supplied by the MCP bridge.');
@@ -566,6 +604,26 @@ export function createAgentMcpService(deps: AgentMcpServiceDependencies) {
     return false;
   }
 
+  function classifyRunFailure(error: string | null | undefined): {
+    errorCode: AgentMcpRunErrorCode;
+    retryable: boolean;
+    hint: string;
+  } {
+    const text = typeof error === 'string' ? error : '';
+    if (MODEL_NOT_FOUND_PATTERNS.some((pattern) => pattern.test(text))) {
+      return {
+        errorCode: 'MODEL_NOT_FOUND',
+        retryable: false,
+        hint: 'The provider rejected the model id. Call agent_list_providers with this provider to see its defaultModel and candidate model ids, verify the account can access that model, or omit model to use the provider default. Do not retry the same model id.',
+      };
+    }
+    return {
+      errorCode: 'RUN_FAILED',
+      retryable: false,
+      hint: 'Do not retry automatically; inspect the child session or server logs for the failure cause.',
+    };
+  }
+
   function classifyRun(run: AgentMcpRunSnapshot, processing: boolean): RunClassification {
     if (processing || run.status === 'running') {
       return { status: 'running' };
@@ -574,7 +632,11 @@ export function createAgentMcpService(deps: AgentMcpServiceDependencies) {
       return { status: 'cancelled' };
     }
     if (run.exitCode !== 0) {
-      return { status: 'failed', error: run.lastError };
+      return {
+        status: 'failed',
+        error: run.lastError,
+        ...classifyRunFailure(run.lastError),
+      };
     }
     return { status: 'completed' };
   }
@@ -657,7 +719,11 @@ export function createAgentMcpService(deps: AgentMcpServiceDependencies) {
       }));
     } catch (error) {
       reservation.release();
-      fail('SPAWN_FAILED', errorMessage(error) || 'The delegated run failed to start.', { provider });
+      const failureMessage = errorMessage(error) || 'The delegated run failed to start.';
+      fail('SPAWN_FAILED', failureMessage, {
+        provider,
+        ...classifyRunFailure(failureMessage),
+      });
     }
 
     turnPromise.then(
@@ -696,7 +762,10 @@ export function createAgentMcpService(deps: AgentMcpServiceDependencies) {
       const messageText = turnState.outcome?.error
         || (turnState.error ? errorMessage(turnState.error) : '')
         || 'The delegated run did not start.';
-      fail('SPAWN_FAILED', messageText, { provider });
+      fail('SPAWN_FAILED', messageText, {
+        provider,
+        ...classifyRunFailure(messageText),
+      });
     }
 
     confirmedStarted = true;
@@ -715,8 +784,14 @@ export function createAgentMcpService(deps: AgentMcpServiceDependencies) {
       permissionMode,
       model,
       status: classification.status,
-      hint: getStatusHint(classification.status),
-      ...(classification.status === 'failed' ? { error: classification.error ?? null } : {}),
+      hint: classification.hint ?? getStatusHint(classification.status),
+      ...(classification.status === 'failed'
+        ? {
+          error: classification.error ?? null,
+          errorCode: classification.errorCode ?? 'RUN_FAILED',
+          retryable: classification.retryable ?? false,
+        }
+        : {}),
       ...(parentSessionId !== undefined ? { parentSessionId } : {}),
     };
   }
@@ -848,18 +923,31 @@ export function createAgentMcpService(deps: AgentMcpServiceDependencies) {
   }
 
   return {
-    async listProviders(): Promise<{ providers: AgentMcpProviderInfo[] }> {
+    async listProviders(
+      input: Record<string, unknown> = {},
+    ): Promise<{ providers: AgentMcpProviderInfo[] }> {
+      const requestedProvider = readOptionalString(input.provider, 'provider');
+      if (requestedProvider !== undefined) {
+        ensureKnownProvider(requestedProvider);
+      }
+      const providerIds = requestedProvider === undefined ? AGENT_RUN_PROVIDERS : [requestedProvider];
       const providers: AgentMcpProviderInfo[] = [];
-      for (const provider of AGENT_RUN_PROVIDERS) {
+      for (const provider of providerIds) {
         const policy = getPolicy(provider);
         const probe = await probeInstalled(provider, false);
-        providers.push({
+        const entry: AgentMcpProviderInfo = {
           id: provider,
           installed: probe.installed,
           version: probe.installed ? probe.version ?? null : null,
           permissionModes: [...policy.allowedModes],
           defaultPermissionMode: policy.defaultPermissionMode,
-        });
+        };
+        if (requestedProvider !== undefined) {
+          const catalog = await readProviderModelCatalog(provider);
+          entry.defaultModel = catalog.defaultModel;
+          entry.models = catalog.models;
+        }
+        providers.push(entry);
       }
       return { providers };
     },
@@ -910,7 +998,7 @@ export function createAgentMcpService(deps: AgentMcpServiceDependencies) {
             await deps.sessions.setSessionParent(createdSessionId, requestedParentSessionId);
             linkedParentSessionId = requestedParentSessionId;
           } catch (error) {
-            // Parent filing is best-effort: cross-project, nested or missing
+            // Parent filing supports cross-project sessions. Nested or missing
             // parent sessions leave the new child top-level without failing spawn.
             console.warn(
               `[Agent MCP] Could not file session ${createdSessionId} under ${requestedParentSessionId}: ${errorMessage(error)}`,
@@ -918,7 +1006,7 @@ export function createAgentMcpService(deps: AgentMcpServiceDependencies) {
           }
         }
 
-        return await startConfirmedRun({
+        const result = await startConfirmedRun({
           sessionId: createdSessionId,
           provider,
           projectPath,
@@ -930,6 +1018,10 @@ export function createAgentMcpService(deps: AgentMcpServiceDependencies) {
           allowBusyError: false,
           ...(context?.parentSessionId !== undefined ? { parentSessionId: linkedParentSessionId } : {}),
         });
+        if (requestedParentSessionId && !linkedParentSessionId) {
+          result.hint = [result.hint, 'Parent filing failed. The child remains a top-level session. Keep using this sessionId; do not spawn a replacement.'].filter(Boolean).join(' ');
+        }
+        return result;
       } catch (error) {
         reservation.release();
         if (createdSessionId && !activeSessionIds.has(createdSessionId)) {
@@ -983,7 +1075,7 @@ export function createAgentMcpService(deps: AgentMcpServiceDependencies) {
           result: null,
           truncated: false,
           chars: 0,
-          hint: 'No in-memory run record is available (it may have expired, been interrupted by a server restart, or was not started by agent-mcp).',
+          hint: 'No in-memory run record is available (it may have expired, been interrupted by a server restart, or was not started by agent-mcp). Check session history before reporting an outcome. Do not respawn automatically.',
         };
       }
 
@@ -1006,8 +1098,16 @@ export function createAgentMcpService(deps: AgentMcpServiceDependencies) {
         result,
         truncated,
         chars,
-        ...(classification.status === 'failed' ? { error: classification.error ?? null } : {}),
-        ...(classification.status === 'completed' ? {} : { hint: getStatusHint(classification.status) }),
+        ...(classification.status === 'failed'
+          ? {
+            error: classification.error ?? null,
+            errorCode: classification.errorCode ?? 'RUN_FAILED',
+            retryable: classification.retryable ?? false,
+          }
+          : {}),
+        ...(classification.status === 'completed'
+          ? {}
+          : { hint: classification.hint ?? getStatusHint(classification.status) }),
       };
     },
 

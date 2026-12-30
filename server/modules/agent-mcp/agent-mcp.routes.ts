@@ -68,7 +68,7 @@ export function createAgentMcpRouter(service: AgentMcpService): express.Router {
       let result: unknown;
       switch (toolName) {
         case 'agent_list_providers':
-          result = await service.listProviders();
+          result = await service.listProviders(input);
           break;
         case 'agent_spawn': {
           const parentSessionId = readParentSessionId(req.headers[AGENT_MCP_PARENT_SESSION_ID_HEADER]);

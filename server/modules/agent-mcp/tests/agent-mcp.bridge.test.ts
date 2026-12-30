@@ -39,6 +39,16 @@ test('bridge initialize advertises the Agent MCP orchestration instructions', as
   };
 
   assert.equal(result.instructions, AGENT_MCP_ORCHESTRATION_INSTRUCTIONS);
+  assert.match(result.instructions!, /explicitly pass.*provider/);
+  assert.match(result.instructions!, /verify the deliverable/i);
+});
+
+test('bridge advertises the optional provider filter on agent_list_providers', async () => {
+  const result = await handleMessage({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) as {
+    tools: Array<{ name: string; inputSchema: { properties?: Record<string, unknown> } }>;
+  };
+  const tool = result.tools.find((entry) => entry.name === 'agent_list_providers');
+  assert.ok(tool?.inputSchema.properties?.provider);
 });
 
 test('bridge computes dynamic HTTP timeouts for agent_wait and fixed timeouts for other tools', () => {
@@ -223,4 +233,22 @@ test('bridge treats protocol-level failures (401 / unknown tool) as errors, not 
       process.env.CLOUDCLI_AGENT_MCP_TOKEN = previousToken;
     }
   }
+});
+
+test('bridge exposes provider selection, unattended permissions and wait recovery without server instructions', async () => {
+  const { tools } = await handleMessage({ jsonrpc: '2.0', id: 3, method: 'tools/list' }) as {
+    tools: Array<{ name: string; description: string; inputSchema: { properties: Record<string, { description: string }> } }>;
+  };
+  const spawn = tools.find((tool) => tool.name === 'agent_spawn')!;
+  assert.match(spawn.inputSchema.properties.provider.description, /provider="codex"/);
+  assert.match(spawn.inputSchema.properties.model.description, /never selects the provider/i);
+  assert.match(spawn.description, /explicitly requests delegation/);
+  assert.match(spawn.description, /explicitly requests further delegation/);
+  assert.match(spawn.description, /provider-specific default/);
+  assert.match(spawn.description, /file edits only/);
+  assert.match(spawn.description, /MCP elicitations are auto-declined/);
+  const wait = tools.find((tool) => tool.name === 'agent_wait')!;
+  assert.match(wait.description, /verify the deliverable/i);
+  assert.match(wait.description, /larger maxChars/);
+  assert.match(wait.description, /unknown.*history/);
 });

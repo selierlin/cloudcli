@@ -182,6 +182,10 @@ test('agent-mcp route maps execution errors to HTTP 200 structured payloads', as
 test('agent-mcp route forwards parsed tool input and returns success data', async () => {
   const calls: Array<{ tool: string; input: unknown }> = [];
   const service = createFakeService({
+    listProviders: async (input: Record<string, unknown>) => {
+      calls.push({ tool: 'list_providers', input });
+      return { providers: [] };
+    },
     spawn: async (input: Record<string, unknown>) => {
       calls.push({ tool: 'spawn', input });
       return {
@@ -208,6 +212,12 @@ test('agent-mcp route forwards parsed tool input and returns success data', asyn
   });
 
   await withRouter(service, async (baseUrl) => {
+    const list = await postTool(baseUrl, 'agent_list_providers', {
+      provider: 'codex',
+    }, { authorization: 'Bearer test-token' });
+    assert.equal(list.status, 200);
+    assert.equal((await list.json() as { success: boolean }).success, true);
+
     const spawn = await postTool(baseUrl, 'agent_spawn', {
       message: 'review',
       provider: 'codex',
@@ -226,6 +236,7 @@ test('agent-mcp route forwards parsed tool input and returns success data', asyn
     assert.equal(waitBody.data.result, 'review done');
 
     assert.deepEqual(calls, [
+      { tool: 'list_providers', input: { provider: 'codex' } },
       { tool: 'spawn', input: { message: 'review', provider: 'codex', projectPath: '/projects/demo' } },
       { tool: 'wait', input: { sessionId: 'app-9', timeoutMs: 50 } },
     ]);
