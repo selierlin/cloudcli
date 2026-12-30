@@ -1936,6 +1936,99 @@ test('MCP catalog routes validate their payloads and report unknown entries', as
   });
 });
 
+test('MCP catalog transfer routes encrypt exports, import them, and validate payloads', async () => {
+  await withProviderServer(async (baseUrl) => {
+    const post = (route: string, body: unknown) => fetch(`${baseUrl}${route}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+    const missingPassphrase = await post('/api/providers/mcp/catalog/export', {});
+    assert.equal(missingPassphrase.status, 400);
+    assert.equal(
+      ((await missingPassphrase.json()) as { error: { code: string } }).error.code,
+      'MCP_CATALOG_PASSPHRASE_REQUIRED',
+    );
+
+    const missingToken = await post('/api/providers/mcp/catalog/import', { passphrase: 'pw' });
+    assert.equal(missingToken.status, 400);
+    assert.equal(
+      ((await missingToken.json()) as { error: { code: string } }).error.code,
+      'MCP_CATALOG_TOKEN_REQUIRED',
+    );
+
+    const badConflict = await post('/api/providers/mcp/catalog/import', {
+      token: 'cloudcli-mcp:v1:AAAA',
+      passphrase: 'pw',
+      conflict: 'merge',
+    });
+    assert.equal(badConflict.status, 400);
+    assert.equal(
+      ((await badConflict.json()) as { error: { code: string } }).error.code,
+      'MCP_CATALOG_INVALID_CONFLICT',
+    );
+
+    const badToken = await post('/api/providers/mcp/catalog/import', {
+      token: 'cloudcli-mcp:v1:AAAA',
+      passphrase: 'pw',
+    });
+    assert.equal(badToken.status, 400);
+    assert.equal(
+      ((await badToken.json()) as { error: { code: string } }).error.code,
+      'MCP_CATALOG_INVALID_TOKEN',
+    );
+
+    const createResponse = await post('/api/providers/mcp/catalog', {
+      name: 'transfer-test',
+      transport: 'stdio',
+      config: { command: 'npx', env: { API_KEY: 'route-secret' } },
+    });
+    const created = await createResponse.json() as { data: { entry: { id: string } } };
+    assert.equal(createResponse.status, 201);
+
+    const exportResponse = await post('/api/providers/mcp/catalog/export', {
+      passphrase: 'pw',
+      ids: [created.data.entry.id],
+    });
+    const exported = await exportResponse.json() as { data: { token: string; count: number } };
+    assert.equal(exportResponse.status, 200);
+    assert.equal(exported.data.count, 1);
+    assert.ok(exported.data.token.startsWith('cloudcli-mcp:v1:'));
+    assert.ok(!exported.data.token.includes('route-secret'));
+
+    const deleteResponse = await fetch(
+      `${baseUrl}/api/providers/mcp/catalog/${created.data.entry.id}`,
+      { method: 'DELETE' },
+    );
+    assert.equal(deleteResponse.status, 200);
+
+    const importResponse = await post('/api/providers/mcp/catalog/import', {
+      token: exported.data.token,
+      passphrase: 'pw',
+    });
+    const imported = await importResponse.json() as {
+      data: {
+        entries: Array<{ name: string; config: { env?: Record<string, string> } }>;
+        skipped: string[];
+        outcomes: unknown[];
+        ignoredProviders: string[];
+      };
+    };
+    assert.equal(importResponse.status, 200);
+    assert.deepEqual(imported.data.skipped, []);
+    assert.deepEqual(imported.data.outcomes, []);
+    assert.deepEqual(imported.data.ignoredProviders, []);
+    assert.equal(imported.data.entries.length, 1);
+    assert.equal(imported.data.entries[0]?.name, 'transfer-test');
+    assert.deepEqual(imported.data.entries[0]?.config.env, { API_KEY: '<redacted>' });
+    assert.equal(
+      mcpServersDb.findCatalogEntryByName('transfer-test')?.config.env?.API_KEY,
+      'route-secret',
+    );
+  });
+});
+
 test('a custom model id may contain spaces, but no other whitespace', async () => {
   await withProviderServer(async (baseUrl) => {
     const postModel = async (id: string) => {

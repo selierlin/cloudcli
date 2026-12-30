@@ -1106,6 +1106,17 @@ test('opens the row menu above the dialog layer that hosts the matrix', async ()
   assertMenuOutranksDialog(document.querySelector('[role="menu"]'));
 });
 
+test('exports a single server from its row menu with only that server preselected', async () => {
+  const container = await renderMatrix();
+
+  selectMenuItem(container, 'mcpMatrix.row.menuLabel:{"name":"notion"}', 'mcpMatrix.row.export');
+
+  assert.ok(document.body.textContent?.includes('mcpMatrix.transfer.exportTitle'));
+  assert.ok(
+    document.body.textContent?.includes('mcpMatrix.transfer.selectedCount:{"selected":1,"total":3}'),
+  );
+});
+
 test('opens the column menu above the dialog layer too', async () => {
   const container = await renderMatrix();
 

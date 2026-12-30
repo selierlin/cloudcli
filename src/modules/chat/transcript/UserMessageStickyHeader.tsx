@@ -63,6 +63,10 @@ export default function UserMessageStickyHeader({
   // Mirrors `isBridging` for the scroll listener: comparing against the current
   // state is what makes the threshold asymmetric.
   const bridgingRef = useRef(false);
+  // Re-runs the mounted measurement when the rows change. Updated by the
+  // listener effect below so the anchor-change effect always calls the current
+  // closure without re-registering listeners on every streaming tick.
+  const updateCurrentRef = useRef<(() => void) | null>(null);
 
   useLayoutEffect(() => {
     const header = headerRef.current;
@@ -108,6 +112,7 @@ export default function UserMessageStickyHeader({
       setCurrentKey(coveringKey ?? nextKey);
     };
 
+    updateCurrentRef.current = updateCurrent;
     container.addEventListener('scroll', updateCurrent, { passive: true });
     window.addEventListener('resize', updateCurrent);
     const observer = typeof ResizeObserver === 'undefined'
@@ -117,11 +122,20 @@ export default function UserMessageStickyHeader({
     updateCurrent();
 
     return () => {
+      updateCurrentRef.current = null;
       container.removeEventListener('scroll', updateCurrent);
       window.removeEventListener('resize', updateCurrent);
       observer?.disconnect();
     };
   }, []);
+
+  // A session switch with cached messages, or new rows arriving, swaps the
+  // anchors while the pane keeps its size and scroll offset; no scroll or
+  // resize event follows, so the band would keep its previous (often empty)
+  // state until something unrelated resizes the pane.
+  useLayoutEffect(() => {
+    updateCurrentRef.current?.();
+  }, [anchorTexts]);
 
   const handleJump = useCallback(() => {
     const header = headerRef.current;

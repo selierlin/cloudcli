@@ -7,6 +7,7 @@ import { getDeviceId, getDeviceName, getDevicePlatform } from '@/shared/deviceId
 import { IS_PLATFORM } from '@/shared/utils';
 import { readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
 import type {
+  McpCatalogImportConflict,
   McpTestConnectionInput,
   MagpieUsagePeriod,
   ScheduledTaskInput,
@@ -630,6 +631,16 @@ export const api = {
     // Escape hatch: re-applies every entry from its switches when a projection
     // failed and no cell-level retry is left to press.
     mcpCatalogResync: () => post('/api/providers/mcp/catalog/resync', {}),
+    // Encrypts selected catalog entries into a portable token for another CloudCLI
+    // server; `ids` omitted exports every non-managed entry.
+    mcpCatalogExport: (payload: { passphrase: string; ids?: string[] }) =>
+      post('/api/providers/mcp/catalog/export', payload),
+    // Decrypts a transfer token and merges its entries into this catalog.
+    mcpCatalogImport: (payload: {
+      token: string;
+      passphrase: string;
+      conflict: McpCatalogImportConflict;
+    }) => post('/api/providers/mcp/catalog/import', payload),
 
     skills: (provider: string, { workspacePath }: { workspacePath?: string } = {}) =>
       get(`/api/providers/${encodeURIComponent(provider)}/skills${query({ workspacePath })}`),

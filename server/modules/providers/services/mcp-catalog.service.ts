@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
 import { appConfigDb, mcpServersDb } from '@/modules/database/index.js';
@@ -7,6 +8,9 @@ import type {
   LLMProvider,
   McpCatalogConfig,
   McpCatalogEntry,
+  McpCatalogExportResult,
+  McpCatalogImportConflict,
+  McpCatalogImportResult,
   McpCatalogProjectionOutcome,
   McpCatalogResyncProviderSummary,
   McpCatalogResyncResult,
@@ -49,10 +53,21 @@ type McpCatalogProjectionAdapter = {
   listExternallyManagedNames?(): string[];
 };
 
+type McpCatalogProviderEntry = {
+  id: LLMProvider;
+  mcp: McpCatalogProjectionAdapter;
+  /** Absent in tests that only exercise projection ordering; such providers count as installed. */
+  auth?: { checkInstalled(): { installed: boolean } };
+};
+
 type McpCatalogProviderSource = {
-  listProviders(): Array<{ id: LLMProvider; mcp: McpCatalogProjectionAdapter }>;
+  listProviders(): McpCatalogProviderEntry[];
   resolveProvider(provider: string): { mcp: McpCatalogProjectionAdapter };
 };
+
+/** Whether this machine can actually reach the harness; a source without an auth facet counts as installed. */
+const isProviderInstalled = (provider: McpCatalogProviderEntry): boolean =>
+  provider.auth ? provider.auth.checkInstalled().installed : true;
 
 /** Minimal `app_config` surface the one-shot seeder needs to run at most once. */
 type McpCatalogFlagStore = {
@@ -130,6 +145,273 @@ const notFoundError = (): AppError => new AppError('MCP catalog entry not found.
   code: 'MCP_CATALOG_ENTRY_NOT_FOUND',
   statusCode: 404,
 });
+
+/**
+ * Prefix and crypto parameters of an MCP catalog transfer token.
+ *
+ * The token is self-contained ciphertext: the target CloudCLI instance has its
+ * own master key, so the two sides cannot share one. A user-chosen passphrase
+ * derives the AES key with scrypt instead. The version in the prefix lets a
+ * future format change reject old tokens explicitly rather than misparse them.
+ */
+const TRANSFER_TOKEN_PREFIX = 'cloudcli-mcp:v1:';
+const TRANSFER_ENVELOPE_KIND = 'cloudcli-mcp-catalog';
+const TRANSFER_AAD = 'cloudcli-mcp:v1';
+const TRANSFER_SALT_BYTES = 16;
+const TRANSFER_IV_BYTES = 12;
+const TRANSFER_TAG_BYTES = 16;
+const TRANSFER_KEY_BYTES = 32;
+const TRANSFER_SCRYPT_OPTIONS = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+const TRANSFER_HEADER_BYTES = TRANSFER_SALT_BYTES + TRANSFER_IV_BYTES + TRANSFER_TAG_BYTES;
+const MAX_TRANSFER_TOKEN_LENGTH = 2_000_000;
+const MAX_TRANSFER_ENTRIES = 1000;
+const MAX_TRANSFER_PASSPHRASE_LENGTH = 1024;
+const TRANSFER_BODY_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+/** One catalog entry as it travels inside the encrypted transfer envelope. */
+type TransferEntry = {
+  name: string;
+  transport: McpTransport;
+  config: McpCatalogConfig;
+  enabled: Record<string, boolean>;
+};
+
+const invalidTransferTokenError = (): AppError => new AppError(
+  'The encrypted text is invalid or the passphrase is wrong.',
+  { code: 'MCP_CATALOG_INVALID_TOKEN', statusCode: 400 },
+);
+
+const invalidTransferPayloadError = (): AppError => new AppError(
+  'The encrypted text does not contain a valid MCP catalog.',
+  { code: 'MCP_CATALOG_IMPORT_INVALID_PAYLOAD', statusCode: 400 },
+);
+
+const resolveTransferPassphrase = (value: unknown): string => {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new AppError('passphrase is required.', {
+      code: 'MCP_CATALOG_PASSPHRASE_REQUIRED',
+      statusCode: 400,
+    });
+  }
+
+  if (value.length > MAX_TRANSFER_PASSPHRASE_LENGTH) {
+    throw new AppError('passphrase is too long.', {
+      code: 'MCP_CATALOG_PASSPHRASE_TOO_LONG',
+      statusCode: 400,
+    });
+  }
+
+  return value;
+};
+
+const encryptTransferEntries = (entries: TransferEntry[], passphrase: string): string => {
+  const salt = crypto.randomBytes(TRANSFER_SALT_BYTES);
+  const iv = crypto.randomBytes(TRANSFER_IV_BYTES);
+  const key = crypto.scryptSync(passphrase, salt, TRANSFER_KEY_BYTES, TRANSFER_SCRYPT_OPTIONS);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from(TRANSFER_AAD, 'utf8'));
+  const ciphertext = Buffer.concat([
+    cipher.update(JSON.stringify({
+      kind: TRANSFER_ENVELOPE_KIND,
+      version: 1,
+      entries,
+    }), 'utf8'),
+    cipher.final(),
+  ]);
+  const tag = cipher.getAuthTag();
+
+  return `${TRANSFER_TOKEN_PREFIX}${Buffer.concat([salt, iv, tag, ciphertext]).toString('base64url')}`;
+};
+
+const decryptTransferEntries = (token: string, passphrase: string): unknown => {
+  const normalized = token.replace(/\s+/g, '');
+  if (
+    !normalized.startsWith(TRANSFER_TOKEN_PREFIX)
+    || normalized.length > MAX_TRANSFER_TOKEN_LENGTH
+  ) {
+    throw invalidTransferTokenError();
+  }
+
+  const encoded = normalized.slice(TRANSFER_TOKEN_PREFIX.length);
+  if (!encoded || !TRANSFER_BODY_PATTERN.test(encoded)) {
+    throw invalidTransferTokenError();
+  }
+
+  const raw = Buffer.from(encoded, 'base64url');
+  if (raw.length <= TRANSFER_HEADER_BYTES) {
+    throw invalidTransferTokenError();
+  }
+
+  const salt = raw.subarray(0, TRANSFER_SALT_BYTES);
+  const iv = raw.subarray(TRANSFER_SALT_BYTES, TRANSFER_SALT_BYTES + TRANSFER_IV_BYTES);
+  const tag = raw.subarray(
+    TRANSFER_SALT_BYTES + TRANSFER_IV_BYTES,
+    TRANSFER_HEADER_BYTES,
+  );
+  const ciphertext = raw.subarray(TRANSFER_HEADER_BYTES);
+
+  let plaintext: string;
+  try {
+    const key = crypto.scryptSync(passphrase, salt, TRANSFER_KEY_BYTES, TRANSFER_SCRYPT_OPTIONS);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(Buffer.from(TRANSFER_AAD, 'utf8'));
+    decipher.setAuthTag(tag);
+    plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  } catch {
+    // Malformed ciphertext and a wrong passphrase fail the same way on purpose,
+    // so the error cannot be used to test guesses against a known token.
+    throw invalidTransferTokenError();
+  }
+
+  try {
+    return JSON.parse(plaintext);
+  } catch {
+    throw invalidTransferPayloadError();
+  }
+};
+
+const readTransferString = (source: Record<string, unknown>, key: string): string | undefined => {
+  const value = source[key];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== 'string') {
+    throw invalidTransferPayloadError();
+  }
+
+  return value;
+};
+
+const readTransferStringArray = (
+  source: Record<string, unknown>,
+  key: string,
+): string[] | undefined => {
+  const value = source[key];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+    throw invalidTransferPayloadError();
+  }
+
+  return [...value] as string[];
+};
+
+const readTransferStringMap = (
+  source: Record<string, unknown>,
+  key: string,
+): Record<string, string> | undefined => {
+  const value = source[key];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw invalidTransferPayloadError();
+  }
+
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.some(([, item]) => typeof item !== 'string')) {
+    throw invalidTransferPayloadError();
+  }
+
+  return Object.fromEntries(entries) as Record<string, string>;
+};
+
+const readTransferEnabled = (value: unknown): Record<string, boolean> => {
+  if (value === undefined) {
+    return {};
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw invalidTransferPayloadError();
+  }
+
+  const enabled: Record<string, boolean> = {};
+  for (const [provider, flag] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof flag !== 'boolean') {
+      throw invalidTransferPayloadError();
+    }
+    enabled[provider] = flag;
+  }
+
+  return enabled;
+};
+
+const parseTransferConfig = (value: unknown): McpCatalogConfig => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw invalidTransferPayloadError();
+  }
+  const source = value as Record<string, unknown>;
+  const config: McpCatalogConfig = {};
+  const command = readTransferString(source, 'command');
+  if (command !== undefined) config.command = command;
+  const args = readTransferStringArray(source, 'args');
+  if (args !== undefined) config.args = args;
+  const env = readTransferStringMap(source, 'env');
+  if (env !== undefined) config.env = env;
+  const cwd = readTransferString(source, 'cwd');
+  if (cwd !== undefined) config.cwd = cwd;
+  const url = readTransferString(source, 'url');
+  if (url !== undefined) config.url = url;
+  const headers = readTransferStringMap(source, 'headers');
+  if (headers !== undefined) config.headers = headers;
+  const envVars = readTransferStringArray(source, 'envVars');
+  if (envVars !== undefined) config.envVars = envVars;
+  const bearerTokenEnvVar = readTransferString(source, 'bearerTokenEnvVar');
+  if (bearerTokenEnvVar !== undefined) config.bearerTokenEnvVar = bearerTokenEnvVar;
+  const envHttpHeaders = readTransferStringMap(source, 'envHttpHeaders');
+  if (envHttpHeaders !== undefined) config.envHttpHeaders = envHttpHeaders;
+
+  return config;
+};
+
+/**
+ * Validates the whole decrypted envelope before any row is written, so a
+ * malformed entry rejects the whole import instead of leaving half of it behind.
+ */
+const parseTransferEntries = (payload: unknown): TransferEntry[] => {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw invalidTransferPayloadError();
+  }
+
+  const envelope = payload as Record<string, unknown>;
+  if (
+    envelope.kind !== TRANSFER_ENVELOPE_KIND
+    || envelope.version !== 1
+    || !Array.isArray(envelope.entries)
+    || envelope.entries.length === 0
+    || envelope.entries.length > MAX_TRANSFER_ENTRIES
+  ) {
+    throw invalidTransferPayloadError();
+  }
+
+  const names = new Set<string>();
+  return envelope.entries.map((raw) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw invalidTransferPayloadError();
+    }
+
+    const source = raw as Record<string, unknown>;
+    if (typeof source.name !== 'string' || source.name.trim().length === 0) {
+      throw invalidTransferPayloadError();
+    }
+    const name = source.name.trim();
+    if (names.has(name)) {
+      throw invalidTransferPayloadError();
+    }
+    names.add(name);
+
+    if (source.transport !== 'stdio' && source.transport !== 'http' && source.transport !== 'sse') {
+      throw invalidTransferPayloadError();
+    }
+
+    return {
+      name,
+      transport: source.transport,
+      config: parseTransferConfig(source.config),
+      enabled: readTransferEnabled(source.enabled),
+    };
+  });
+};
 
 /**
  * Re-applies the edit form's redaction markers against the stored definition.
@@ -477,6 +759,181 @@ export const createMcpCatalogService = (
     },
 
     /**
+     * Encrypts the selected catalog entries into a self-contained transfer token.
+     *
+     * The raw definitions (including secrets) are encrypted server-side with the
+     * caller's passphrase, so the plaintext never leaves the process. CloudCLI
+     * feature-owned `cloudcli-` entries are excluded: the target instance
+     * provisions those itself and refuses a user-written definition.
+     */
+    exportCatalogEntries(input: { ids?: string[]; passphrase: string }): McpCatalogExportResult {
+      const passphrase = resolveTransferPassphrase(input.passphrase);
+      const idFilter = input.ids ? new Set(input.ids) : null;
+      const entries = catalog.listCatalogEntries().filter((entry) => (
+        !isManagedCatalogName(entry.name)
+        && (!idFilter || idFilter.has(entry.id))
+      ));
+
+      if (entries.length === 0) {
+        throw new AppError('No MCP servers were selected for export.', {
+          code: 'MCP_CATALOG_EXPORT_EMPTY',
+          statusCode: 400,
+        });
+      }
+      if (entries.length > MAX_TRANSFER_ENTRIES) {
+        throw new AppError('Too many MCP servers to export at once.', {
+          code: 'MCP_CATALOG_EXPORT_TOO_LARGE',
+          statusCode: 400,
+        });
+      }
+
+      const token = encryptTransferEntries(
+        entries.map((entry) => ({
+          name: entry.name,
+          transport: entry.transport,
+          config: entry.config,
+          enabled: entry.enabled,
+        })),
+        passphrase,
+      );
+
+      return { token, count: entries.length };
+    },
+
+    /**
+     * Decrypts a transfer token and merges its catalog entries into this
+     * instance, preserving their per-harness switches where the harness is
+     * installed here.
+     *
+     * A token is fully validated before anything is written. Each entry is then
+     * committed to the catalog and projected best-effort into the harnesses its
+     * switches enable; a harness refusal is reported as an outcome rather than
+     * failing the import, matching the matrix's retryable failed-cell model.
+     * Existing names are either skipped or overwritten according to `conflict`.
+     * A switch carried over for a harness this machine does not have installed
+     * is stored off and reported in `ignoredProviders`, so the hidden column
+     * cannot poison a later resync.
+     */
+    async importCatalogEntries(input: {
+      token: string;
+      passphrase: string;
+      conflict?: McpCatalogImportConflict;
+    }): Promise<McpCatalogImportResult> {
+      if (typeof input.token !== 'string' || input.token.trim().length === 0) {
+        throw new AppError('token is required.', {
+          code: 'MCP_CATALOG_TOKEN_REQUIRED',
+          statusCode: 400,
+        });
+      }
+
+      const passphrase = resolveTransferPassphrase(input.passphrase);
+      const conflict = input.conflict ?? 'overwrite';
+      if (conflict !== 'skip' && conflict !== 'overwrite') {
+        throw new AppError('conflict must be "skip" or "overwrite".', {
+          code: 'MCP_CATALOG_INVALID_CONFLICT',
+          statusCode: 400,
+        });
+      }
+
+      const entries = parseTransferEntries(decryptTransferEntries(input.token, passphrase));
+      const targetProviders = providers.listProviders();
+      const external = readExternallyManagedNames();
+      const imported: McpCatalogEntry[] = [];
+      const skipped: string[] = [];
+      const outcomes: McpCatalogProjectionOutcome[] = [];
+      const ignoredProviderIds = new Set<LLMProvider>();
+      const installedByProvider = new Map<LLMProvider, boolean>();
+      const isInstalled = (provider: McpCatalogProviderEntry): boolean => {
+        const cached = installedByProvider.get(provider.id);
+        if (cached !== undefined) {
+          return cached;
+        }
+        const installed = isProviderInstalled(provider);
+        installedByProvider.set(provider.id, installed);
+        return installed;
+      };
+
+      for (const transfer of entries) {
+        if (isManagedCatalogName(transfer.name)) {
+          skipped.push(transfer.name);
+          continue;
+        }
+
+        const existing = catalog.findCatalogEntryByName(transfer.name);
+        if (existing && conflict === 'skip') {
+          skipped.push(transfer.name);
+          continue;
+        }
+
+        const saved = existing
+          ? catalog.updateCatalogEntry(existing.id, {
+            name: transfer.name,
+            transport: transfer.transport,
+            config: transfer.config,
+          })
+          : catalog.createCatalogEntry({
+            name: transfer.name,
+            transport: transfer.transport,
+            config: transfer.config,
+          });
+        if (!saved) {
+          throw notFoundError();
+        }
+
+        // Switches are committed before projection, as everywhere else: a
+        // refusal leaves the row at the user's intent so it can be retried.
+        let current = saved;
+        for (const provider of targetProviders) {
+          const requested = transfer.enabled[provider.id] === true;
+          const available = requested ? isInstalled(provider) : true;
+          if (requested && !available) {
+            ignoredProviderIds.add(provider.id);
+          }
+          const desired = requested && available;
+          const previousEnabled = existing?.enabled[provider.id] === true;
+          if (desired === previousEnabled) {
+            continue;
+          }
+
+          const switched = catalog.setCatalogAppEnabled(current.id, provider.id, desired);
+          if (!switched) {
+            throw notFoundError();
+          }
+          current = switched;
+        }
+
+        for (const provider of targetProviders) {
+          const desired = transfer.enabled[provider.id] === true && isInstalled(provider);
+          const previousEnabled = existing?.enabled[provider.id] === true;
+          if ((!desired && !previousEnabled) || external.get(provider.id)?.has(transfer.name)) {
+            continue;
+          }
+          // A harness this machine lacks has no CLI or config to rewrite; a
+          // removal here would only turn a stale switch into an import failure.
+          if (!isInstalled(provider)) {
+            continue;
+          }
+
+          outcomes.push(desired
+            ? await projectUpsert(current, provider.id)
+            : await projectRemove(current, provider.id));
+        }
+
+        const finalEntry = catalog.getCatalogEntry(current.id) ?? current;
+        imported.push(redactCatalogEntry(decorateEntry(finalEntry, external)));
+      }
+
+      return {
+        entries: imported,
+        skipped,
+        outcomes,
+        ignoredProviders: targetProviders
+          .filter((provider) => ignoredProviderIds.has(provider.id))
+          .map((provider) => provider.id),
+      };
+    },
+
+    /**
      * Creates a new catalog entry, or updates one when `input.id` is present,
      * then re-projects it into every enabled harness.
      *
@@ -592,7 +1049,9 @@ export const createMcpCatalogService = (
      * harness with no enabled entry was never written by the catalog, and the
      * structurally-unwritable harnesses (no `user` scope, or self-managed) can
      * never hold one — visiting them would only produce failures that no retry
-     * could clear.
+     * could clear. A harness not installed on this machine is skipped for the
+     * same reason: it has no CLI to rewrite through, and an old switch carrying
+     * over from another machine must not make every resync fail.
      */
     async resyncCatalogToProviders(): Promise<McpCatalogResyncResult> {
       const entries = catalog.listCatalogEntries();
@@ -601,6 +1060,9 @@ export const createMcpCatalogService = (
 
       for (const provider of providers.listProviders()) {
         if (!entries.some((entry) => entry.enabled[provider.id])) {
+          continue;
+        }
+        if (!isProviderInstalled(provider)) {
           continue;
         }
 

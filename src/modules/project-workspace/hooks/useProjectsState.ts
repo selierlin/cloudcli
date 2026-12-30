@@ -8,6 +8,7 @@ import type { ServerEvent,
   CreatedConversationSignal,
   LLMProvider,
   LoadingProgress,
+  OutlineJumpTarget,
   Project,
   RecentConversationListItem,
   ProjectSession,IsSessionProcessing,SessionAttentionLevel,SettingsMainTab } from '@/shared/types';
@@ -527,6 +528,12 @@ export function useProjectsState({
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [selectedSession, setSelectedSession] = useState<ProjectSession | null>(null);
+  /**
+   * The message the chat last landed on for a jump, so the quick-settings
+   * outline can mark it current. Kept per viewed session: changing the session
+   * id clears it, while an inline rename or a jump inside the same session keeps it.
+   */
+  const [outlineJumpTarget, setOutlineJumpTarget] = useState<OutlineJumpTarget | null>(null);
   // The most recently created local session, surfaced to the sidebar so its
   // Conversations feed can show the row without waiting for a refetch. Reuses
   // the workspace's own optimistic row, so both lists agree on identity.
@@ -616,6 +623,16 @@ export function useProjectsState({
    */
   const selectedSessionRef = useRef(selectedSession);
   selectedSessionRef.current = selectedSession;
+
+  useEffect(() => {
+    setOutlineJumpTarget(null);
+  }, [selectedSession?.id]);
+
+  /** Accepts a jump report only for the session currently being viewed. */
+  const reportOutlineJump = useCallback((target: OutlineJumpTarget) => {
+    if (selectedSessionRef.current?.id !== target.sessionId) return;
+    setOutlineJumpTarget(target);
+  }, []);
   const selectedProjectRef = useRef(selectedProject);
   selectedProjectRef.current = selectedProject;
   const projectsRef = useRef(projects);
@@ -1978,5 +1995,7 @@ export function useProjectsState({
     handleProjectDelete,
     handleSidebarRefresh,
     renameSession,
+    outlineJumpTarget,
+    reportOutlineJump,
   };
 }

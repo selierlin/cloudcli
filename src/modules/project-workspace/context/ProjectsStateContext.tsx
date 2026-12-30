@@ -31,6 +31,8 @@ type ProjectMainState = Pick<
   | 'handleNewSession'
   | 'refreshProjectsSilently'
   | 'renameSession'
+  | 'outlineJumpTarget'
+  | 'reportOutlineJump'
 > & {
   /** The session id the route names; null on the project-only route. */
   routeSessionId: string | null;
@@ -113,6 +115,8 @@ export function ProjectsStateProvider({
       handleNewSession: state.handleNewSession,
       refreshProjectsSilently: state.refreshProjectsSilently,
       renameSession: state.renameSession,
+      outlineJumpTarget: state.outlineJumpTarget,
+      reportOutlineJump: state.reportOutlineJump,
       routeSessionId: sessionId ?? null,
     }),
     [
@@ -125,8 +129,10 @@ export function ProjectsStateProvider({
       state.isLoadingProjects,
       state.newSessionTrigger,
       state.openSettings,
+      state.outlineJumpTarget,
       state.projects,
       state.refreshProjectsSilently,
+      state.reportOutlineJump,
       state.registerOptimisticSession,
       state.registerForkedSession,
       state.renameSession,

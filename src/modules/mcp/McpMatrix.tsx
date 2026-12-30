@@ -1,4 +1,4 @@
-import { Check, Globe, Info, Minus, MoreHorizontal, Pencil, Plus, RefreshCw, Server, Terminal, Trash2, Zap, type LucideIcon } from 'lucide-react';
+import { Check, Copy, Globe, Info, Minus, MoreHorizontal, Pencil, Plus, RefreshCw, Server, Terminal, Trash2, Upload, Zap, type LucideIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -20,6 +20,7 @@ import type {
 import { ActionMenu, Button, Input } from '@/shared/ui';
 import McpMatrixCell from '@/modules/mcp/McpMatrixCell';
 import McpServerFormModal from '@/modules/mcp/McpServerFormModal';
+import McpTransferModal from '@/modules/mcp/McpTransferModal';
 import {
   useMcpCatalog,
   getMcpCellKey,
@@ -113,6 +114,8 @@ export default function McpMatrix({
     applyBatch,
     remove,
     resync,
+    exportEntries,
+    importEntries,
     undo,
     undoBatch,
     dismissUndo,
@@ -127,6 +130,12 @@ export default function McpMatrix({
   const [isResyncing, setIsResyncing] = useState(false);
   // The entry the add/edit form is open for; `entry: null` means a new one.
   const [formTarget, setFormTarget] = useState<{ entry: McpCatalogEntry | null } | null>(null);
+  // Which copy dialog is open: exporting to or importing from another CloudCLI server.
+  const [transferMode, setTransferMode] = useState<{
+    mode: 'export' | 'import';
+    preselectEntryId?: string;
+  } | null>(null);
+  const hasExportableEntries = entries.some((entry) => !entry.name.startsWith('cloudcli-'));
 
   // Memoized on the state object, which keeps its identity across re-renders, so
   // the form does not reload its fields on every parent render.
@@ -316,7 +325,24 @@ export default function McpMatrix({
             </p>
           </div>
         </div>
-        <div className="flex flex-shrink-0 items-center gap-2">
+        <div className="flex flex-shrink-0 flex-wrap items-center justify-end gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setTransferMode({ mode: 'export' })}
+            disabled={!hasExportableEntries}
+          >
+            <Copy />
+            {t('mcpMatrix.transfer.exportButton')}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setTransferMode({ mode: 'import' })}
+          >
+            <Upload />
+            {t('mcpMatrix.transfer.importButton')}
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -541,14 +567,22 @@ export default function McpMatrix({
                           icon: Minus,
                           onSelect: () => handleRowBatch(entry, false),
                         },
-                        ...(isManaged ? [] : [{
-                          key: 'delete',
-                          label: t('mcpMatrix.row.delete'),
-                          icon: Trash2,
-                          isDanger: true,
-                          showDividerBefore: true,
-                          onSelect: () => handleDelete(entry),
-                        }]),
+                        ...(isManaged ? [] : [
+                          {
+                            key: 'export',
+                            label: t('mcpMatrix.row.export'),
+                            icon: Copy,
+                            onSelect: () => setTransferMode({ mode: 'export', preselectEntryId: entry.id }),
+                          },
+                          {
+                            key: 'delete',
+                            label: t('mcpMatrix.row.delete'),
+                            icon: Trash2,
+                            isDanger: true,
+                            showDividerBefore: true,
+                            onSelect: () => handleDelete(entry),
+                          },
+                        ]),
                       ]}
                     />
                   </td>
@@ -573,6 +607,17 @@ export default function McpMatrix({
           submitLabel={t(editingServer ? 'mcpMatrix.form.submitEdit' : 'mcpMatrix.form.submitAdd')}
           onClose={() => setFormTarget(null)}
           onSubmit={handleFormSubmit}
+        />
+      )}
+
+      {transferMode && (
+        <McpTransferModal
+          mode={transferMode.mode}
+          entries={entries}
+          preselectEntryId={transferMode.preselectEntryId}
+          onClose={() => setTransferMode(null)}
+          onExport={exportEntries}
+          onImport={importEntries}
         />
       )}
     </div>

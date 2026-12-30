@@ -28,9 +28,9 @@ SHARED_DB_PROVIDERS = {
 
 def turns_and_first(path, provider):
     # traecli 的 rollout jsonl 与 codex 同构，extract 直接按 codex 解析。
-    if provider == "traecli":
-        provider = extract.detect_provider(path)
     try:
+        if provider == "traecli":
+            provider = extract.detect_provider(path)
         turns = extract.parse_jsonl(path, provider)
     except Exception as e:  # noqa: BLE001
         return -1, f"(parse error: {e})"
@@ -88,12 +88,12 @@ def collect(db=DB, archived_only=False, provider=None):
     """结构化盘点，返回 list[dict]。CLI 与 ledger.py 共用同一份口径。
 
     每项：sid / provider / psid / name / project / jsonl_path / archived /
-    fork_parent / updated / size / turns / first / provider_only。
+    fork_parent / parent_sid / delegated / updated / size / turns / first / provider_only。
     size<0 表示路径登记了但文件不在；turns=-1 表示解析失败。
     """
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     q = ("select session_id, provider, provider_session_id, custom_name, project_path,"
-         " jsonl_path, isArchived, forked_from_session_id, updated_at from sessions")
+         " jsonl_path, isArchived, forked_from_session_id, parent_session_id, updated_at from sessions")
     cond = []
     if archived_only:
         cond.append("isArchived=1")
@@ -112,11 +112,11 @@ def collect(db=DB, archived_only=False, provider=None):
 
     items = []
     known_sids = set()
-    for sid, prov, psid, name, proj, jp, isarch, fork_parent, upd in rows:
+    for sid, prov, psid, name, proj, jp, isarch, fork_parent, parent_sid, upd in rows:
         size = -1
         nturns = -1
         first = ""
-        if jp and os.path.exists(jp):
+        if jp and os.path.isfile(jp):
             size = os.path.getsize(jp)
             nturns, first = turns_and_first(jp, prov)
         elif prov in indexes:
@@ -131,7 +131,9 @@ def collect(db=DB, archived_only=False, provider=None):
         items.append({
             "sid": sid, "provider": prov, "psid": psid, "name": name or "",
             "project": proj or "", "jsonl_path": jp or "", "archived": bool(isarch),
-            "fork_parent": fork_parent or "",
+            "fork_parent": fork_parent or "", "parent_sid": parent_sid or "",
+            "delegated": bool(parent_sid) or (nturns > 0 and isinstance(first, str)
+                                              and first.startswith("[CloudCLI delegated task]")),
             "updated": str(upd or ""), "size": size, "turns": nturns,
             "first": first, "provider_only": False,
         })
@@ -148,7 +150,8 @@ def collect(db=DB, archived_only=False, provider=None):
                 items.append({
                     "sid": sid, "provider": prov, "psid": sid, "name": info["title"],
                     "project": info["project"], "jsonl_path": "", "archived": info["archived"],
-                    "fork_parent": "", "updated": str(info["updated"]),
+                    "fork_parent": "", "parent_sid": "", "delegated": False,
+                    "updated": str(info["updated"]),
                     "size": info["size"], "turns": info["turns"], "first": info["first"],
                     "provider_only": True,
                 })

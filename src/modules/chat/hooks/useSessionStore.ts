@@ -787,6 +787,12 @@ async function refreshLatestSlotFromServer(
     }
   }
 
+  // Every request above may have outlived the caller's interest; check once
+  // more before the first slot write.
+  if (!canRequest()) {
+    return { applied: false, changed: false, deferred: true };
+  }
+
   let changed = false;
   if (
     latestPage.tokenUsage !== undefined
@@ -879,6 +885,9 @@ async function refreshCursorSlotFromServer(
     ...(slot.turnPageByteBudget === undefined ? {} : { byteBudget: slot.turnPageByteBudget }),
   };
   const tail = await requestSessionHistoryPage(sessionId, requestOptions);
+  if (!canRequest()) {
+    return { applied: false, changed: false, deferred: true };
+  }
   let tailInfo = tail.pageInfo;
   if (!tailInfo || tailInfo.mode !== 'cursor') {
     return { applied: false, changed: false, deferred: false };
@@ -944,6 +953,9 @@ async function refreshCursorSlotFromServer(
       ...requestOptions,
       cursor: tailInfo.nextCursor,
     });
+    if (!canRequest()) {
+      return { applied: false, changed, deferred: true };
+    }
     if (!older.pageInfo) {
       return { applied: false, changed, deferred: false };
     }
@@ -1145,6 +1157,7 @@ export function useSessionStore(
             ...cursorRequestOptions,
             cursor: cursorPageInfo.nextCursor,
           });
+          if (!canRequest()) return { slot, prependedCount };
 
           if (data.pageInfo?.reset) {
             // The cursor named rows the transcript no longer has. The server
@@ -1200,11 +1213,14 @@ export function useSessionStore(
               ...turnRequestOptions,
               cursor,
             });
+            if (!canRequest()) return { slot, prependedCount };
           } catch (error) {
+            if (!canRequest()) return { slot, prependedCount };
             if (!(error instanceof SessionHistoryRequestError) || error.code !== 'STALE_HISTORY_CURSOR') {
               throw error;
             }
             const fresh = await requestSessionHistoryPage(sessionId, turnRequestOptions);
+            if (!canRequest()) return { slot, prependedCount };
             slot.serverMessages = carrySegmentIdentitiesIntoServerMessages(
               fresh.messages,
               slot.serverMessages,
@@ -1254,6 +1270,7 @@ export function useSessionStore(
             limit: opts.limit ?? SESSION_MESSAGES_PAGE_SIZE,
             offset: slot.offset,
           });
+          if (!canRequest()) break;
           const olderMerge = mergeOlderServerPage(cachedMessages, data.messages);
           // A smaller `total` than the rows we already hold means the transcript
           // was truncated (e.g. a Claude/Codex rewind). In that case we refresh
@@ -1321,6 +1338,7 @@ export function useSessionStore(
           ...cursorRequestOptions,
           cursor: cursorPageInfo.newerCursor,
         });
+        if (!canRequest()) return { slot, appendedCount: 0 };
 
         if (data.pageInfo?.reset) {
           // Same rule as the older direction: a stale cursor is answered with a
@@ -1374,6 +1392,7 @@ export function useSessionStore(
           ...turnRequestOptions,
           cursor,
         });
+        if (!canRequest()) return { slot, appendedCount: 0 };
         const overlapLength = findLatestPageOverlapLength(slot.serverMessages, data.messages);
         const appendedMessages = data.messages.slice(overlapLength);
         const olderCursor = slot.turnPageInfo?.nextCursor ?? null;
@@ -1390,8 +1409,10 @@ export function useSessionStore(
         notify(sessionId);
         return { slot, appendedCount: appendedMessages.length };
       } catch (error) {
+        if (!canRequest()) return { slot, appendedCount: 0 };
         if (error instanceof SessionHistoryRequestError && error.code === 'STALE_HISTORY_CURSOR') {
           const fresh = await requestSessionHistoryPage(sessionId, turnRequestOptions);
+          if (!canRequest()) return { slot, appendedCount: 0 };
           slot.serverMessages = carrySegmentIdentitiesIntoServerMessages(
             fresh.messages,
             slot.serverMessages,

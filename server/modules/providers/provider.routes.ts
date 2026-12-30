@@ -23,6 +23,7 @@ import type {
   CustomProviderModelInput,
   LLMProvider,
   McpCatalogConfig,
+  McpCatalogImportConflict,
   McpScope,
   McpTestConnectionInput,
   McpTestConnectionSource,
@@ -505,6 +506,73 @@ const parseMcpCatalogTogglePayload = (payload: unknown): { provider: LLMProvider
   }
 
   return { provider: parseProvider(body.provider), enabled: body.enabled };
+};
+
+const readTransferPassphrase = (value: unknown): string => {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new AppError('passphrase is required.', {
+      code: 'MCP_CATALOG_PASSPHRASE_REQUIRED',
+      statusCode: 400,
+    });
+  }
+
+  return value;
+};
+
+const parseMcpCatalogExportPayload = (payload: unknown): { passphrase: string; ids?: string[] } => {
+  if (!payload || typeof payload !== 'object') {
+    throw new AppError('Request body must be an object.', {
+      code: 'INVALID_REQUEST_BODY',
+      statusCode: 400,
+    });
+  }
+
+  const body = payload as Record<string, unknown>;
+  const passphrase = readTransferPassphrase(body.passphrase);
+  if (body.ids === undefined) {
+    return { passphrase };
+  }
+
+  if (!Array.isArray(body.ids) || body.ids.some((id) => typeof id !== 'string')) {
+    throw new AppError('ids must be an array of strings.', {
+      code: 'INVALID_MCP_CATALOG_EXPORT',
+      statusCode: 400,
+    });
+  }
+
+  return { passphrase, ids: body.ids as string[] };
+};
+
+const parseMcpCatalogImportPayload = (payload: unknown): {
+  token: string;
+  passphrase: string;
+  conflict: McpCatalogImportConflict;
+} => {
+  if (!payload || typeof payload !== 'object') {
+    throw new AppError('Request body must be an object.', {
+      code: 'INVALID_REQUEST_BODY',
+      statusCode: 400,
+    });
+  }
+
+  const body = payload as Record<string, unknown>;
+  if (typeof body.token !== 'string' || body.token.trim().length === 0) {
+    throw new AppError('token is required.', {
+      code: 'MCP_CATALOG_TOKEN_REQUIRED',
+      statusCode: 400,
+    });
+  }
+
+  const passphrase = readTransferPassphrase(body.passphrase);
+  const conflict = body.conflict ?? 'overwrite';
+  if (conflict !== 'skip' && conflict !== 'overwrite') {
+    throw new AppError('conflict must be "skip" or "overwrite".', {
+      code: 'MCP_CATALOG_INVALID_CONFLICT',
+      statusCode: 400,
+    });
+  }
+
+  return { token: body.token, passphrase, conflict };
 };
 
 /** Both fields are optional: an empty body forks the whole conversation. */
@@ -1324,6 +1392,26 @@ router.get(
   '/mcp/catalog',
   asyncHandler(async (_req: Request, res: Response) => {
     res.json(createApiSuccessResponse({ entries: mcpCatalogService.listCatalog() }));
+  }),
+);
+
+/** Encrypts selected catalog entries into a passphrase-protected transfer token. */
+router.post(
+  '/mcp/catalog/export',
+  asyncHandler(async (req: Request, res: Response) => {
+    const payload = parseMcpCatalogExportPayload(req.body);
+    const result = mcpCatalogService.exportCatalogEntries(payload);
+    res.json(createApiSuccessResponse(result));
+  }),
+);
+
+/** Decrypts a transfer token and merges its entries into this instance's catalog. */
+router.post(
+  '/mcp/catalog/import',
+  asyncHandler(async (req: Request, res: Response) => {
+    const payload = parseMcpCatalogImportPayload(req.body);
+    const result = await mcpCatalogService.importCatalogEntries(payload);
+    res.json(createApiSuccessResponse(result));
   }),
 );
 

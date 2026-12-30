@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { RefObject } from 'react';
 
+import { createTouchCoastMonitor } from '@/modules/chat/utils/touchCoast';
+import type { TouchCoastMonitor } from '@/modules/chat/utils/touchCoast';
+
 /** How far beyond the viewport a transcript row keeps (or gains) its mounted content. */
 const LAZY_ROW_VIEWPORT_MARGIN_PX = 1200;
 
@@ -98,6 +101,10 @@ export function useLazyRowObserver(
   const warmHandlesRef = useRef(new Map<Element, LazyRowWarmHandle>());
   /** Re-arms the idle timer; set by the effect that owns the listeners. */
   const armWarmRef = useRef<(() => void) | null>(null);
+  /** Tracks the transcript's lifted-touch coast, so unmeasured rows wait for it to settle. */
+  const coastMonitorRef = useRef<TouchCoastMonitor | null>(null);
+  /** Intersections that arrived during the coast and wait for it to settle. */
+  const pendingMountsRef = useRef(new Set<Element>());
   const isSupported = typeof IntersectionObserver !== 'undefined';
 
   useEffect(() => () => {
@@ -108,11 +115,12 @@ export function useLazyRowObserver(
   useEffect(() => {
     heightsRef.current.clear();
     warmedKeysRef.current.clear();
+    pendingMountsRef.current.clear();
   }, [heightCacheScope]);
 
   useEffect(() => {
     const container = scrollContainerRef.current;
-    if (!isSupported || !warmEnabled || !container) return undefined;
+    if (!isSupported || !container) return undefined;
 
     let cancelled = false;
     let running = false;
@@ -121,6 +129,28 @@ export function useLazyRowObserver(
     // measuring batch writes would otherwise end the pass that wrote it.
     let inputSeq = 0;
     let timer: number | undefined;
+
+    const flushPendingMounts = () => {
+      if (pendingMountsRef.current.size === 0) return;
+      const pending = [...pendingMountsRef.current];
+      pendingMountsRef.current.clear();
+      const paneRect = container.getBoundingClientRect();
+      for (const element of pending) {
+        if (!element.isConnected) continue;
+        const rect = element.getBoundingClientRect();
+        // A hidden row has no height to mount, and a row the coast carried far
+        // outside the band is left for the next intersection instead of being
+        // mounted just because it was seen once during the fling.
+        if (rect.width === 0 && rect.height === 0) continue;
+        if (
+          rect.bottom < paneRect.top - LAZY_ROW_VIEWPORT_MARGIN_PX
+          || rect.top > paneRect.bottom + LAZY_ROW_VIEWPORT_MARGIN_PX
+        ) {
+          continue;
+        }
+        callbacksRef.current.get(element)?.(true);
+      }
+    };
 
     const pickBatch = (): LazyRowWarmHandle[] => {
       const paneTop = container.getBoundingClientRect().top;
@@ -149,7 +179,12 @@ export function useLazyRowObserver(
       running = true;
       const startedAt = inputSeq;
       try {
-        while (!cancelled && !touching && inputSeq === startedAt) {
+        while (
+          !cancelled
+          && !touching
+          && !coastMonitorRef.current?.isCoasting()
+          && inputSeq === startedAt
+        ) {
           const batch = pickBatch();
           if (batch.length === 0) break;
           try {
@@ -172,32 +207,47 @@ export function useLazyRowObserver(
     };
 
     const arm = () => {
+      if (!warmEnabled) return;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        if (!touching) void runPass();
+        if (!touching && !coastMonitorRef.current?.isCoasting()) void runPass();
       }, WARM_IDLE_MS);
     };
 
     const onInput = (event: Event) => {
-      inputSeq += 1;
+      if (warmEnabled) inputSeq += 1;
       if (event.type === 'touchstart') touching = true;
       if (event.type === 'touchend' || event.type === 'touchcancel') touching = false;
       arm();
     };
 
+    const onScroll = () => arm();
+
+    const coastMonitor = createTouchCoastMonitor(container, {
+      onSettle: () => {
+        if (cancelled) return;
+        flushPendingMounts();
+        if (warmEnabled) arm();
+      },
+    });
+    coastMonitorRef.current = coastMonitor;
+
     const inputEvents = ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'wheel', 'pointerdown', 'keydown'] as const;
     for (const type of inputEvents) container.addEventListener(type, onInput, { passive: true });
     // Scrolling re-arms the timer without counting as input: momentum after a
     // lift produces scroll events and no touch events.
-    container.addEventListener('scroll', arm, { passive: true });
+    container.addEventListener('scroll', onScroll, { passive: true });
     armWarmRef.current = arm;
     arm();
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      coastMonitor.dispose();
+      if (coastMonitorRef.current === coastMonitor) coastMonitorRef.current = null;
+      pendingMountsRef.current.clear();
       for (const type of inputEvents) container.removeEventListener(type, onInput);
-      container.removeEventListener('scroll', arm);
+      container.removeEventListener('scroll', onScroll);
       armWarmRef.current = null;
     };
   }, [isSupported, scrollContainerRef, warmEnabled]);
@@ -215,6 +265,24 @@ export function useLazyRowObserver(
             && entry.boundingClientRect.height === 0
           ) {
             continue;
+          }
+          if (entry.isIntersecting) {
+            const handle = warmHandlesRef.current.get(entry.target);
+            const hasMeasuredHeight = handle
+              ? heightsRef.current.has(handle.rowKey)
+              : false;
+            const alreadyMounted = handle?.isMounted() ?? false;
+            if (
+              coastMonitorRef.current?.isCoasting()
+              && !hasMeasuredHeight
+              && !alreadyMounted
+            ) {
+              pendingMountsRef.current.add(entry.target);
+              continue;
+            }
+            pendingMountsRef.current.delete(entry.target);
+          } else {
+            pendingMountsRef.current.delete(entry.target);
           }
           callbacksRef.current.get(entry.target)?.(entry.isIntersecting);
         }

@@ -58,7 +58,7 @@ def _noise(text):
 def iter_lines(path):
     """逐行读 transcript；dsh 的 `session.v4.jsonl.zstd` 透明解压。"""
     if not path.endswith((".zst", ".zstd")):
-        with open(path, errors="ignore") as f:
+        with open(path, errors="replace") as f:
             yield from f
         return
 
@@ -69,7 +69,7 @@ def iter_lines(path):
     if zstandard is not None:
         with open(path, "rb") as f:
             with zstandard.ZstdDecompressor().stream_reader(f) as r:
-                for line in r.read().decode("utf-8", "ignore").splitlines():
+                for line in r.read().decode("utf-8", "replace").splitlines():
                     yield line
         return
 
@@ -77,7 +77,7 @@ def iter_lines(path):
     if not exe:
         raise OSError(f"读 {path} 需要 zstandard 模块或 zstd 命令，两者都不可用")
     proc = subprocess.Popen([exe, "-dc", path], stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, text=True, errors="ignore")
+                            stderr=subprocess.DEVNULL, text=True, errors="replace")
     try:
         for line in proc.stdout:
             yield line
@@ -106,6 +106,8 @@ def detect_provider(path, sample=120):
             o = json.loads(line)
         except Exception:
             continue
+        if not isinstance(o, dict):
+            continue
         t = o.get("type")
         if t in ("user/message", "assistant/message", "turn/start"):
             return "dsh"
@@ -126,6 +128,7 @@ def parse_jsonl(path, provider):
     cur_user = None
     agents = []
     seen = set()
+    nonempty = valid = False
 
     def flush():
         if cur_user is not None:
@@ -135,10 +138,14 @@ def parse_jsonl(path, provider):
         line = line.strip()
         if not line:
             continue
+        nonempty = True
         try:
             o = json.loads(line)
-        except Exception:
+        except json.JSONDecodeError:
             continue
+        if not isinstance(o, dict) or not o.get("type"):
+            continue
+        valid = True
 
         if provider == "dsh":
             t = o.get("type")
@@ -233,6 +240,8 @@ def parse_jsonl(path, provider):
                 if a:
                     agents.append((None, a.replace("\n", " ")))
 
+    if nonempty and not valid:
+        raise ValueError("非空 transcript 无有效 JSON 事件")
     flush()
     return turns
 
@@ -340,7 +349,7 @@ def main():
             prov = detect_provider(path) if args.provider == "auto" else args.provider
             print(f"# {os.path.basename(path)}  provider={prov}  {path}")
             show(parse_jsonl(path, prov), args.max, args.start, args.limit)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             # 权限不足、读一半被删等同样只跳这一条。
             print(f"# SKIP（读取失败: {exc}）: {path}\n")
 

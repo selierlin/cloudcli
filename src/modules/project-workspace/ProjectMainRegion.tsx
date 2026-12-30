@@ -29,6 +29,7 @@ function ProjectMainRegion({
     handleNewSession,
     refreshProjectsSilently,
     renameSession,
+    reportOutlineJump,
     routeSessionId,
   } = useProjectMainState();
 
@@ -95,6 +96,7 @@ function ProjectMainRegion({
       onProjectSelect={handleProjectSelect}
       onProjectsRefresh={handleProjectsRefresh}
       onRenameSession={renameSession}
+      onJumpLanded={reportOutlineJump}
     />
   );
 }

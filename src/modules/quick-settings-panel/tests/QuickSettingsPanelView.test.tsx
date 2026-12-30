@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import QuickSettingsPanelView from '@/modules/quick-settings-panel/QuickSettingsPanelView';
+import type { OutlineJumpTarget } from '@/shared/types';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -16,6 +17,7 @@ vi.mock('@/shared/hooks/useDeviceSettings', () => ({
 const mainState = vi.hoisted(() => ({
   setActiveTab: vi.fn(),
   handleSessionSelect: vi.fn(),
+  outlineJumpTarget: null as OutlineJumpTarget | null,
 }));
 
 vi.mock('@/modules/project-workspace', () => ({
@@ -24,6 +26,7 @@ vi.mock('@/modules/project-workspace', () => ({
     selectedSession: { id: 'session-1' },
     handleSessionSelect: mainState.handleSessionSelect,
     setActiveTab: mainState.setActiveTab,
+    outlineJumpTarget: mainState.outlineJumpTarget,
   }),
 }));
 
@@ -66,10 +69,17 @@ vi.mock('@/modules/quick-settings-panel/QuickSettingsContent', () => ({
 }));
 
 vi.mock('@/modules/quick-settings-panel/QuickSettingsOutline', () => ({
-  default: ({ onJumpToMessage }: { onJumpToMessage: (timestamp: string, snippet: string) => void }) => (
+  default: ({
+    onJumpToMessage,
+    activeTarget,
+  }: {
+    onJumpToMessage: (timestamp: string, snippet: string) => void;
+    activeTarget?: OutlineJumpTarget | null;
+  }) => (
     <button
       type="button"
       data-testid="outline-jump"
+      data-active-session={activeTarget?.sessionId ?? ''}
       onClick={() => onJumpToMessage('2026-12-01T04:43:44.160Z', 'prompt text')}
     >
       jump
@@ -82,6 +92,7 @@ beforeEach(() => {
   deviceState.isMobile = false;
   mainState.setActiveTab.mockClear();
   mainState.handleSessionSelect.mockClear();
+  mainState.outlineJumpTarget = null;
 });
 
 it('renders the settings tab by default', () => {
@@ -167,4 +178,16 @@ it('jumping from the outline keeps a docked panel in the layout', () => {
   expect(mainState.setActiveTab).toHaveBeenCalledWith('chat');
   expect(mainState.handleSessionSelect).toHaveBeenCalled();
   expect(screen.getByRole('tabpanel')).toBeTruthy();
+});
+
+it('passes the reported jump target to the outline for the viewed session', () => {
+  mainState.outlineJumpTarget = {
+    sessionId: 'session-1',
+    timestamp: '2026-12-01T04:43:44.160Z',
+    snippet: 'prompt text',
+  };
+  render(<QuickSettingsPanelView selectedProject={null} />);
+  fireEvent.click(screen.getByRole('tab', { name: 'quickSettings.tabs.outline' }));
+
+  expect(screen.getByTestId('outline-jump').getAttribute('data-active-session')).toBe('session-1');
 });

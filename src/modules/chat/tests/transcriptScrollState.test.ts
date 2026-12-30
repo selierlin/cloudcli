@@ -20,6 +20,7 @@ const idle: TranscriptViewportSignals = {
   settlePending: false,
   upwardIntent: false,
   outOfRange: false,
+  hasNewer: false,
 };
 
 describe('transcript scroll state', () => {
@@ -45,6 +46,13 @@ describe('transcript scroll state', () => {
     // still following: releasing it may resume the pin without a new decision.
     expect(resolveTranscriptScrollState({ ...idle, gestureActive: true })).toBe('following');
     expect(canFollowTranscript({ ...idle, gestureActive: true })).toBe(false);
+  });
+
+  it('blocks automatic tail writes while a newer page is still unfetched', () => {
+    // The bottom of a search window is not the transcript's tail.
+    expect(resolveTranscriptScrollState({ ...idle, hasNewer: true })).toBe('following');
+    expect(canFollowTranscript({ ...idle, hasNewer: true })).toBe(false);
+    expect(canRestoreTranscriptPosition({ ...idle, hasNewer: true })).toBe(true);
   });
 
   it('blocks writes while the pane is past its start', () => {

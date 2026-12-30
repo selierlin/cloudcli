@@ -160,4 +160,22 @@ describe('TokenStatsLine', () => {
 
     assert.equal(opened, 1);
   });
+
+  it('keeps the mobile pill footprint stable before usage arrives', () => {
+    const empty = renderLine(null);
+    const loaded = renderLine({ used: 162_000 });
+
+    // Below `sm` the suffix is hidden in both states; showing it only for the
+    // zero placeholder makes the pill wider, which wraps the phone footer's
+    // tool row onto a second line until the live usage lands.
+    for (const { container } of [empty, loaded]) {
+      const label = container.querySelector('button > span > span');
+      assert.ok(label);
+      assert.match(label.className, /\bhidden\b/);
+      assert.match(label.className, /\bsm:inline\b/);
+      const count = container.querySelector('button > span');
+      assert.ok(count);
+      assert.match(count.className, /min-w-\[1\.625rem\]/);
+    }
+  });
 });

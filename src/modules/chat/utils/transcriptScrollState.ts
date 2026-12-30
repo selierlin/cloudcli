@@ -36,6 +36,8 @@ export type TranscriptViewportSignals = {
   readonly settlePending: boolean;
   /** The reader's pull is known before its `scroll` sample is dispatched. */
   readonly upwardIntent: boolean;
+  /** The loaded window ends before the real transcript tail (a newer page is still unfetched). */
+  readonly hasNewer: boolean;
   /** The pane is pulled past its start (rubber band), so it has no resting offset. */
   readonly outOfRange: boolean;
 };
@@ -61,6 +63,10 @@ export function canFollowTranscript(signals: TranscriptViewportSignals): boolean
     return false;
   }
   if (signals.loadingPage || signals.gestureActive || signals.outOfRange) return false;
+  // A turning window opened by a jump ends in the middle of the transcript:
+  // pinning its bottom would drag the reader away from the rows they asked
+  // for as soon as the next newer page is appended.
+  if (signals.hasNewer) return false;
   return resolveTranscriptScrollState(signals) === 'following';
 }
 

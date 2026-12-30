@@ -648,6 +648,56 @@ test('cursor refresh replaces the window when the lineage changed', async () => 
   );
 });
 
+test('cursor refresh discards a tail that landed after the reader moved on', async () => {
+  sessionMessages.mockReset();
+  sessionMessages.mockResolvedValueOnce(
+    cursorPageResponse([seqMessage('u2', 'user', 2), seqMessage('a2', 'assistant', 3)], {
+      nextCursor: 'older-1',
+      hasOlder: true,
+      startSeq: 2,
+      endSeq: 4,
+    }),
+  );
+  const tailGate: { release: (() => void) | null } = { release: null };
+  sessionMessages.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => { tailGate.release = resolve; });
+    return cursorPageResponse([seqMessage('u5', 'user', 10), seqMessage('a5', 'assistant', 11)], {
+      hasOlder: false,
+      startSeq: 10,
+      endSeq: 12,
+      headVersion: 'head-2',
+      lineage: 'lineage-2',
+      total: 2,
+    });
+  });
+  const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
+  const view = renderHook(() => useSessionStore({ mode: 'cursor' }));
+
+  await act(async () => {
+    await view.result.current.fetchFromServer('session-1', {
+      pageMode: 'turns',
+      byteBudget: 262_144,
+    });
+  });
+
+  let allow = true;
+  const pending = view.result.current.refreshLatestFromServer('session-1', {
+    canRequest: () => allow,
+  });
+  await new Promise((resolve) => { setTimeout(resolve, 0); });
+  assert.ok(tailGate.release);
+  allow = false;
+  tailGate.release();
+  const result = await pending;
+
+  assert.equal(result.deferred, true);
+  assert.deepEqual(
+    view.result.current.getMessages('session-1').map((entry) => entry.id),
+    ['u2', 'a2'],
+  );
+  assert.equal(view.result.current.getSessionSlot('session-1')?.turnPageInfo?.lineage, 'lineage-1');
+});
+
 test('a slot position reads the same from either paging contract', async () => {
   const { readLoadedRange } = await import('@/modules/chat/hooks/useSessionStore');
 
@@ -689,4 +739,134 @@ test('a slot position reads the same from either paging contract', async () => {
     }),
     { hasOlder: true, hasNewer: false, startSeq: 2, endSeq: 6 },
   );
+});
+
+test('drops a Turn page whose request stopped being current before its response arrived', async () => {
+  sessionMessages.mockReset();
+  sessionMessages.mockResolvedValueOnce(pageResponse(
+    [message('u2', 'user'), message('a2', 'assistant')],
+    'older-1',
+    true,
+    'newer-1',
+  ));
+  const olderGate: { release: (() => void) | null } = { release: null };
+  sessionMessages.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => { olderGate.release = resolve; });
+    return pageResponse([message('u1', 'user'), message('a1', 'assistant')], null, false, 'newer-1');
+  });
+  const newerGate: { release: (() => void) | null } = { release: null };
+  sessionMessages.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => { newerGate.release = resolve; });
+    return pageResponse([message('u3', 'user'), message('a3', 'assistant')], 'older-1', true, null);
+  });
+
+  const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
+  const view = renderHook(() => useSessionStore());
+  await act(async () => {
+    await view.result.current.fetchFromServer('session-1', { pageMode: 'turns' });
+  });
+
+  let allowOlder = true;
+  const olderPromise = view.result.current.fetchMore('session-1', {
+    canRequest: () => allowOlder,
+  });
+  await new Promise((resolve) => { setTimeout(resolve, 0); });
+  assert.ok(olderGate.release);
+  allowOlder = false;
+  olderGate.release();
+  const olderResult = await olderPromise;
+  assert.equal(olderResult.prependedCount, 0);
+  assert.deepEqual(
+    view.result.current.getMessages('session-1').map((entry) => entry.id),
+    ['u2', 'a2'],
+  );
+  assert.equal(view.result.current.getSessionSlot('session-1')?.turnPageInfo?.nextCursor, 'older-1');
+
+  let allowNewer = true;
+  const newerPromise = view.result.current.fetchNewer('session-1', {
+    canRequest: () => allowNewer,
+  });
+  await new Promise((resolve) => { setTimeout(resolve, 0); });
+  assert.ok(newerGate.release);
+  allowNewer = false;
+  newerGate.release();
+  const newerResult = await newerPromise;
+  assert.equal(newerResult.appendedCount, 0);
+  assert.deepEqual(
+    view.result.current.getMessages('session-1').map((entry) => entry.id),
+    ['u2', 'a2'],
+  );
+  assert.equal(view.result.current.getSessionSlot('session-1')?.turnPageInfo?.newerCursor, 'newer-1');
+});
+
+test('does not apply an offset reconciliation whose request stopped being current', async () => {
+  sessionMessages.mockReset();
+  sessionMessages
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        data: {
+          messages: [message('u2', 'user'), message('a2', 'assistant')],
+          total: 4,
+          hasMore: true,
+        },
+      }),
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        data: {
+          messages: [message('u1', 'user')],
+          total: 1,
+          hasMore: true,
+        },
+      }),
+    });
+  const latestGate: { release: (() => void) | null } = { release: null };
+  sessionMessages.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => { latestGate.release = resolve; });
+    return {
+      ok: true,
+      json: async () => ({
+        data: {
+          messages: [message('u2', 'user'), message('a2', 'assistant'), message('u3', 'user')],
+          total: 5,
+          hasMore: true,
+          tokenUsage: { inputTokens: 99 },
+        },
+      }),
+    };
+  });
+
+  const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
+  const view = renderHook(() => useSessionStore({ mode: 'turns' }));
+  await act(async () => {
+    await view.result.current.fetchFromServer('session-1');
+  });
+  assert.equal(view.result.current.getSessionSlot('session-1')?.turnPageInfo, null);
+  assert.deepEqual(
+    view.result.current.getMessages('session-1').map((entry) => entry.id),
+    ['u2', 'a2'],
+  );
+
+  let allow = true;
+  const pending = view.result.current.fetchMore('session-1', {
+    limit: 2,
+    canRequest: () => allow,
+  });
+  await new Promise((resolve) => { setTimeout(resolve, 0); });
+  assert.ok(latestGate.release);
+  allow = false;
+  latestGate.release();
+  const result = await pending;
+  assert.equal(result.prependedCount, 0);
+  const slot = view.result.current.getSessionSlot('session-1');
+  assert.deepEqual(
+    view.result.current.getMessages('session-1').map((entry) => entry.id),
+    ['u2', 'a2'],
+  );
+  assert.equal(slot?.tokenUsage, undefined);
+  assert.equal(slot?.total, 4);
+  assert.equal(slot?.offset, 2);
+  assert.equal(slot?.hasMore, true);
 });

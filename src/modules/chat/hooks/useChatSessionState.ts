@@ -3,7 +3,7 @@ import type { MutableRefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { api } from '@/shared/api';
-import type { MarkSessionIdle, SessionActivityMap,Project,ProjectSession,LLMProvider,NormalizedMessage,ChatMessage,DiffCalculator,TranscriptRevealRequest } from '@/shared/types';
+import type { MarkSessionIdle, SessionActivityMap,Project,ProjectSession,LLMProvider,NormalizedMessage,ChatMessage,DiffCalculator,TranscriptRevealRequest,OutlineJumpTarget } from '@/shared/types';
 import { readLoadedRange } from '@/modules/chat/hooks/useSessionStore';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessagePagination';
@@ -13,6 +13,28 @@ import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { findSearchTargetIndex, hasCertainQuoteSource, resolveSearchWindowSize } from '@/modules/chat/utils/searchTargetLocator';
 import { getTranscriptMessageKey } from '@/modules/chat/utils/messageKeys';
 import { writeTranscriptScroll } from '@/modules/chat/utils/transcriptScrollWrite';
+import { createTouchCoastMonitor } from '@/modules/chat/utils/touchCoast';
+import type { TouchCoastMonitor } from '@/modules/chat/utils/touchCoast';
+import {
+  abortPageTransaction,
+  accumulateBoundaryWheel as accumulateBoundaryWheelState,
+  beginPageRequest,
+  clearBoundaryWheel as clearBoundaryWheelState,
+  completePageCommit,
+  createTranscriptPaginationState,
+  failPageRequest,
+  finishPageWithoutCommit,
+  isPageRequestLoading,
+  parkBoundaryWheel,
+  resolvePageRequest,
+  takeBoundaryWheelForRestore,
+  takeNewerBoundaryWheelForAppend,
+  takePendingResumeDirection,
+} from '@/modules/chat/utils/transcriptPaginationState';
+import type {
+  PageDirection,
+  TranscriptPaginationState,
+} from '@/modules/chat/utils/transcriptPaginationState';
 import { alignWindowStartToTurn, tailWindowStart } from '@/modules/chat/utils/transcriptWindow';
 import {
   runTranscriptJump,
@@ -94,6 +116,28 @@ const TOP_LOAD_LOCK_MIN_PROGRESS_PX = 20;
 
 /** How close to the start reading counts as "reaching for the next page". */
 const HISTORY_START_TRIGGER_PX = 96;
+
+/**
+ * Loaded reading room kept above or below the viewport before the next page is
+ * requested, so a slow page does not leave the reader wheel-stuck at the edge.
+ */
+const PAGE_PREFETCH_SCREENS = 1.5;
+
+/** Whether the reader is close enough to the start of the loaded window to prefetch older rows. */
+function isNearOlderPageBoundary(container: HTMLElement): boolean {
+  return container.scrollTop <= Math.max(
+    HISTORY_START_TRIGGER_PX,
+    container.clientHeight * PAGE_PREFETCH_SCREENS,
+  );
+}
+
+/** Whether the reader is close enough to the end of the loaded window to prefetch newer rows. */
+function isNearNewerPageBoundary(container: HTMLElement): boolean {
+  return container.scrollHeight - container.scrollTop - container.clientHeight <= Math.max(
+    NEAR_TAIL_GAP_PX,
+    container.clientHeight * PAGE_PREFETCH_SCREENS,
+  );
+}
 
 /** Messages kept below a search hit so it lands mid-viewport rather than at the edge. */
 const SEARCH_TARGET_CONTEXT_MESSAGES = 20;
@@ -254,6 +298,13 @@ const READER_INPUT_LIVE_MS = 300;
  * of its own; groupConsecutiveTools stamps the group with the run's FIRST
  * timestamp, so the group row is the nearest, not an exact, match.
  */
+/** Normalizes a message timestamp to a string for outline jump targets. */
+function toOutlineTimestamp(timestamp: ChatMessage['timestamp']): string {
+  if (typeof timestamp === 'string') return timestamp;
+  const date = timestamp instanceof Date ? timestamp : new Date(timestamp);
+  return Number.isNaN(date.getTime()) ? String(timestamp) : date.toISOString();
+}
+
 function findRenderedMessageElement(
   container: HTMLElement,
   timestamp: unknown,
@@ -322,6 +373,8 @@ type UseChatSessionStateArgs = {
   /** Highest live seq observed per session; sent as `lastSeq` on subscribe. */
   lastSeqRef: MutableRefObject<Map<string, number>>;
   sessionStore: SessionStore;
+  /** Reports the message a jump actually landed on, so the outline can mark it current. */
+  onJumpLanded?: (target: OutlineJumpTarget) => void;
 };
 
 type ScrollRestoreState = {
@@ -344,6 +397,40 @@ type ScrollRestoreState = {
   tailAnchor: HTMLElement | null;
   tailAnchorOffset: number | null;
 };
+
+/** Wheel line-mode delta in CSS pixels; browsers vary, but this is close enough for an overscroll budget. */
+const WHEEL_LINE_HEIGHT_PX = 16;
+
+function wheelDeltaPixels(event: WheelEvent, container: HTMLElement): number {
+  if (event.ctrlKey) return 0;
+  if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || event.deltaY === 0) return 0;
+  const scale = event.deltaMode === 1
+    ? WHEEL_LINE_HEIGHT_PX
+    : event.deltaMode === 2
+      ? container.clientHeight
+      : 1;
+  return event.deltaY * scale;
+}
+
+/** Whether a nested scrollable element under the pointer consumes this wheel before the transcript does. */
+function isWheelConsumedByInnerScroller(
+  event: WheelEvent,
+  container: HTMLElement,
+  deltaY: number,
+): boolean {
+  let node = event.target instanceof Element ? event.target : null;
+  while (node && node !== container) {
+    if (node instanceof HTMLElement) {
+      const overflowY = window.getComputedStyle(node).overflowY;
+      if (/(auto|scroll)/.test(overflowY) && node.scrollHeight > node.clientHeight + 1) {
+        if (deltaY < 0 && node.scrollTop > 0) return true;
+        if (deltaY > 0 && node.scrollTop + node.clientHeight < node.scrollHeight - 1) return true;
+      }
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
 
 function captureScrollRestoreState(container: HTMLDivElement): ScrollRestoreState | null {
   const containerBounds = container.getBoundingClientRect();
@@ -511,9 +598,39 @@ export function useChatSessionState({
   statusCheckSentAtRef,
   lastSeqRef,
   sessionStore,
+  onJumpLanded,
 }: UseChatSessionStateArgs) {
   const { t } = useTranslation('chat');
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(selectedSession?.id || null);
+  const activeSessionId = selectedSession?.id || currentSessionId || null;
+  const activeSessionIdRef = useRef(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
+  /** Single owner of the page transaction, parked edge wheel, and last completion. */
+  const paginationRef = useRef<TranscriptPaginationState>(createTranscriptPaginationState());
+  /** Monotonic identity for page requests; stale responses must not mutate a newer transaction. */
+  const nextPageRequestIdRef = useRef(1);
+  /** Page request that currently owns the shared `isLoadingMoreRef` lock, if any. */
+  const loadingPageRequestIdRef = useRef<number | null>(null);
+  /**
+   * Whether the loaded window stops before the real transcript tail. Read from
+   * the live store slot so async callbacks see a newer page the moment it has
+   * landed, even before React state catches up.
+   */
+  const hasUnloadedNewerMessages = useCallback(() => {
+    const sessionId = activeSessionIdRef.current;
+    if (!sessionId) return false;
+    const slot = sessionStore.getSessionSlot?.(sessionId);
+    return slot ? readLoadedRange(slot).hasNewer : false;
+  }, [sessionStore]);
+  const hasUnloadedOlderMessages = useCallback(() => {
+    const sessionId = activeSessionIdRef.current;
+    if (!sessionId) return false;
+    const slot = sessionStore.getSessionSlot?.(sessionId);
+    return slot ? readLoadedRange(slot).hasOlder : false;
+  }, [sessionStore]);
+  const clearBoundaryWheel = useCallback((direction?: PageDirection) => {
+    paginationRef.current = clearBoundaryWheelState(paginationRef.current, direction);
+  }, []);
   const [isLoadingSessionMessages, setIsLoadingSessionMessages] = useState(false);
   const [isLoadingMoreMessages, setIsLoadingMoreMessages] = useState(false);
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
@@ -564,17 +681,21 @@ export function useChatSessionState({
   const [loadAllTooLarge, setLoadAllTooLarge] = useState(false);
   const [showLoadAllOverlay, setShowLoadAllOverlay] = useState(false);
   /**
-   * Bumped by every arm of `pendingScrollRestoreRef`.
-   *
-   * It is the consuming layout effect's dependency because the restore must land
-   * on the commit that mounts the widened render window, and nothing else in the
-   * dependency space reliably changes then: widening the window (pagination,
-   * "load earlier", "load all") changes geometry while the store — and therefore
-   * `chatMessages.length` — stays the same. Keying the effect on that length left
-   * the armed state alive past its own commit, so it fired on a later, unrelated
-   * one (a streamed row) and moved the viewport.
+   * Explicit commit version for layout work: every armed restore, and every
+   * pagination window change that needs no restore, bumps it. It is the single
+   * consuming layout effect's driver because the target commit cannot be
+   * identified reliably from row counts — local window growth and page appends
+   * both change geometry and the render window without changing the store.
    */
-  const [scrollRestoreEpoch, setScrollRestoreEpoch] = useState(0);
+  const [transcriptLayoutEpoch, setTranscriptLayoutEpoch] = useState(0);
+  /** Mirrors `transcriptLayoutEpoch` synchronously so a page transaction can record its commit version. */
+  const transcriptLayoutEpochRef = useRef(0);
+  const requestTranscriptLayoutCommit = useCallback((): number => {
+    const nextVersion = transcriptLayoutEpochRef.current + 1;
+    transcriptLayoutEpochRef.current = nextVersion;
+    setTranscriptLayoutEpoch(nextVersion);
+    return nextVersion;
+  }, []);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const wasNearTopRef = useRef(false);
@@ -659,6 +780,14 @@ export function useChatSessionState({
   const readerInputSeqRef = useRef(0);
   /** Wall clock of the last reader input, for `READER_INPUT_LIVE_MS`. */
   const lastReaderInputAtRef = useRef(0);
+  /**
+   * Tracks a lifted touch's coast on the transcript container. iOS owns the
+   * offset while decelerating, so page and window restores must wait for the
+   * coast to settle rather than write `scrollTop` into the animation.
+   */
+  const touchCoastRef = useRef<TouchCoastMonitor | null>(null);
+  /** Latest settle handler, so the touch monitor stays attached across callback identity changes. */
+  const coastSettleHandlerRef = useRef<(() => void) | null>(null);
   /** The sole queued streaming follow write, shared across transcript updates. */
   const followFrameRef = useRef<number | null>(null);
   /** Minimum deadline before an animated handoff may be considered settled. */
@@ -684,6 +813,27 @@ export function useChatSessionState({
   /** Older-history request lifecycle; see `historyStartPagination`. */
   const historyStartPageRef = useRef<HistoryStartPageState>({ status: 'ready', requestKey: null });
   const pendingScrollRestoreRef = useRef<ScrollRestoreState | null>(null);
+  /** Layout commit version that armed the pending restore; future commits must wait for it. */
+  const pendingRestoreVersionRef = useRef<number | null>(null);
+  /**
+   * Cancels pagination owned by the transcript leaving the screen. Only a page
+   * request's own loading lock is released; load-all shares `isLoadingMoreRef`
+   * but owns it through a null page-request id, so it is left to its own
+   * settlement. The pending restore belongs to the abandoned render window.
+   */
+  const abortActivePagination = useCallback(() => {
+    if (loadingPageRequestIdRef.current !== null) {
+      loadingPageRequestIdRef.current = null;
+      isLoadingMoreRef.current = false;
+      setIsLoadingMoreMessages(false);
+    }
+    historyStartPageRef.current = resetHistoryStartPage();
+    paginationRef.current = clearBoundaryWheelState(
+      abortPageTransaction(paginationRef.current),
+    );
+    pendingScrollRestoreRef.current = null;
+    pendingRestoreVersionRef.current = null;
+  }, []);
   /** The queued frame of the restore's pinned-row settle loop. */
   const anchorSettleFrameRef = useRef<number | null>(null);
   /**
@@ -770,6 +920,7 @@ export function useChatSessionState({
     jumpGenerationRef.current += 1;
     const generation = jumpGenerationRef.current;
     jumpActiveRef.current = true;
+    clearBoundaryWheel();
     return {
       canContinue: () => jumpGenerationRef.current === generation,
       release: () => {
@@ -784,11 +935,13 @@ export function useChatSessionState({
         const container = scrollContainerRef.current;
         if (!container) return;
         const gap = container.scrollHeight - container.scrollTop - container.clientHeight;
-        if (gap >= NEAR_TAIL_GAP_PX) setIsUserScrolledUp(true);
+        // A turning window stops short of the real tail, so landing on its
+        // bottom still leaves the reader away from the newest rows.
+        if (hasUnloadedNewerMessages() || gap >= NEAR_TAIL_GAP_PX) setIsUserScrolledUp(true);
         else if (isUserScrolledUpRef.current) setIsUserScrolledUp(false);
       },
     };
-  }, [setIsUserScrolledUp]);
+  }, [clearBoundaryWheel, hasUnloadedNewerMessages, setIsUserScrolledUp]);
   /**
    * Drops a jump's claim on the viewport. Called when the reader asks for the
    * tail, when the session changes, and when the jump itself has landed.
@@ -796,7 +949,8 @@ export function useChatSessionState({
   const cancelTranscriptJump = useCallback(() => {
     jumpGenerationRef.current += 1;
     jumpActiveRef.current = false;
-  }, []);
+    clearBoundaryWheel();
+  }, [clearBoundaryWheel]);
   // Bound automatic work even if whole pages collapse into one process summary.
   const initialFillStepsRef = useRef(MAX_INITIAL_FILL_STEPS);
   const pendingInitialScrollRef = useRef(true);
@@ -844,8 +998,7 @@ export function useChatSessionState({
     windowGrowthLockRef.current = false;
     cancelTranscriptJump();
     topLoadLockRef.current = false;
-    historyStartPageRef.current = resetHistoryStartPage();
-    pendingScrollRestoreRef.current = null;
+    abortActivePagination();
     cancelAnchorSettle();
     initialFillStepsRef.current = MAX_INITIAL_FILL_STEPS;
     pendingInitialScrollRef.current = true;
@@ -859,13 +1012,11 @@ export function useChatSessionState({
       clearTimeout(loadAllFinishedTimerRef.current);
       loadAllFinishedTimerRef.current = null;
     }
-  }, [newSessionTrigger, onSessionIdle, cancelAnchorSettle, cancelTranscriptJump]);
+  }, [abortActivePagination, newSessionTrigger, onSessionIdle, cancelAnchorSettle, cancelTranscriptJump]);
 
   /* ---------------------------------------------------------------- */
   /*  Derive processing state for the viewed session                  */
   /* ---------------------------------------------------------------- */
-
-  const activeSessionId = selectedSession?.id || currentSessionId || null;
 
   // The activity indicator always reflects the latest status of the session
   // being viewed — never stale local UI state from the last time it was
@@ -882,9 +1033,7 @@ export function useChatSessionState({
   processingSessionsRef.current = processingSessions;
 
   const isActiveRef = useRef(isActive);
-  const activeSessionIdRef = useRef(activeSessionId);
   isActiveRef.current = isActive;
-  activeSessionIdRef.current = activeSessionId;
 
   const latestRefreshExecutorRef = useRef<(sessionId: string) => Promise<boolean | void>>(
     async () => true,
@@ -1032,9 +1181,10 @@ export function useChatSessionState({
       // follow write here would race it between frames.
       settlePending: anchorSettleRef.current !== null,
       upwardIntent: upwardIntentRef.current,
+      hasNewer: hasUnloadedNewerMessages(),
       outOfRange: (container?.scrollTop ?? 0) < 0,
     };
-  }, []);
+  }, [hasUnloadedNewerMessages]);
 
   const followTranscriptLayout = useCallback((durationMs = 0) => {
     const scheduledSessionId = activeSessionIdRef.current;
@@ -1434,9 +1584,10 @@ export function useChatSessionState({
   const scrollToLatest = useCallback(() => {
     setIsUserScrolledUp(false);
     upwardIntentRef.current = false;
+    clearBoundaryWheel();
     scrollToBottom();
     followTranscriptLayout();
-  }, [followTranscriptLayout, scrollToBottom, setIsUserScrolledUp]);
+  }, [clearBoundaryWheel, followTranscriptLayout, scrollToBottom, setIsUserScrolledUp]);
 
   const isNearBottom = useCallback(() => {
     const container = scrollContainerRef.current;
@@ -1452,16 +1603,20 @@ export function useChatSessionState({
    *
    * The state captured by `captureScrollRestoreState` is the baseline, so it is
    * taken before the window is widened — the caller may hold it across an await
-   * and hand it in once the page has landed. Bumping the epoch is what makes the
-   * restore land on that commit (see `scrollRestoreEpoch`). A capture that found
-   * no baseline (`null`) arms nothing: the window still widens, it just does so
-   * without this commit owing the viewport a position.
+   * and hand it in once the page has landed. Bumping the layout epoch is what
+   * makes the restore land on that commit. A capture that found no baseline
+   * (`null`) arms nothing: the window still widens, it just does so without this
+   * commit owing the viewport a position.
+   *
+   * Returns the commit version the restore is tied to, or null when unarmed.
    */
-  const armScrollRestore = useCallback((state: ScrollRestoreState | null) => {
-    if (!state) return;
+  const armScrollRestore = useCallback((state: ScrollRestoreState | null): number | null => {
+    if (!state) return null;
     pendingScrollRestoreRef.current = state;
-    setScrollRestoreEpoch((previous) => previous + 1);
-  }, []);
+    const version = requestTranscriptLayoutCommit();
+    pendingRestoreVersionRef.current = version;
+    return version;
+  }, [requestTranscriptLayoutCommit]);
 
   /**
    * Grows the render window by `rows` and keeps the reader on the row they were
@@ -1477,22 +1632,32 @@ export function useChatSessionState({
   const loadOlderMessages = useCallback(
     async (container: HTMLDivElement, reason: 'scroll' | 'initial' = 'scroll') => {
       if (!isActive) return;
-      if (!container || isLoadingMoreRef.current || isLoadingMoreMessages) return;
+      const session = selectedSession;
+      if (!container || isLoadingMoreRef.current) return;
       if (allMessagesLoadedRef.current) return;
-      if (!hasMoreMessages || !selectedSession || !selectedProject) return;
+      if (!hasMoreMessages || !session || !selectedProject) return;
 
-      const slotBeforeRequest = sessionStore.getSessionSlot(selectedSession.id);
+      const slotBeforeRequest = sessionStore.getSessionSlot(session.id);
       // No slot means the transcript has not been hydrated yet, so there is no
       // range to compare a page against.
       if (!slotBeforeRequest) return;
       if (!canStartHistoryStartPage(historyStartPageRef.current, hasMoreMessages)) return;
-      const requestKey = historyStartProgressKey(selectedSession.id, slotBeforeRequest);
+      if (paginationRef.current.transaction.status !== 'idle') return;
+      const requestKey = historyStartProgressKey(session.id, slotBeforeRequest);
       historyStartPageRef.current = startHistoryStartPage(
         historyStartPageRef.current,
         requestKey,
       );
 
+      const requestId = nextPageRequestIdRef.current;
+      nextPageRequestIdRef.current += 1;
+      paginationRef.current = beginPageRequest(paginationRef.current, {
+        requestId,
+        sessionId: session.id,
+        direction: 'older',
+      });
       isLoadingMoreRef.current = true;
+      loadingPageRequestIdRef.current = requestId;
       setIsLoadingMoreMessages(true);
       // Capture a baseline for both paths. An opening fill normally follows the
       // tail, but if the reader takes the viewport while the page is in flight,
@@ -1502,26 +1667,36 @@ export function useChatSessionState({
       noteTranscriptEvent('P0', container, SESSION_MESSAGES_PAGE_SIZE);
 
       try {
-        const result = await sessionStore.fetchMore(selectedSession.id, {
+        const result = await sessionStore.fetchMore(session.id, {
           limit: SESSION_MESSAGES_PAGE_SIZE,
           canRequest: () => (
             isActiveRef.current
-            && activeSessionIdRef.current === selectedSession.id
+            && activeSessionIdRef.current === session.id
+            && loadingPageRequestIdRef.current === requestId
+            && isPageRequestLoading(paginationRef.current, requestId, session.id)
           ),
         });
         const { slot, prependedCount } = result;
-        // The reader can switch sessions while the page is in flight. These
-        // totals describe the transcript that was on screen when the request
-        // started; folding them into the new one shows the wrong "showing
-        // N / M" and keeps offering pages that do not exist.
-        if (!isActiveRef.current || activeSessionIdRef.current !== selectedSession.id) {
-          historyStartPageRef.current = resetHistoryStartPage();
+        const ownsRequest = isPageRequestLoading(paginationRef.current, requestId, session.id);
+        // The reader can switch sessions, or the tab can deactivate, while the
+        // page is in flight. A stale answer must not fold its totals into the
+        // transcript now on screen, nor mutate whatever transaction is current.
+        if (!isActiveRef.current || activeSessionIdRef.current !== session.id) {
+          if (ownsRequest) {
+            historyStartPageRef.current = resetHistoryStartPage();
+            paginationRef.current = failPageRequest(paginationRef.current, {
+              requestId,
+              sessionId: session.id,
+            });
+            paginationRef.current = clearBoundaryWheelState(paginationRef.current);
+          }
           return;
         }
+        if (!ownsRequest) return;
         const range = readLoadedRange(slot);
         historyStartPageRef.current = finishHistoryStartPage(historyStartPageRef.current, {
           requestedKey: requestKey,
-          progressKey: historyStartProgressKey(selectedSession.id, slot),
+          progressKey: historyStartProgressKey(session.id, slot),
           hasOlderHistory: range.hasOlder,
         }).state;
         setHasMoreMessages(range.hasOlder);
@@ -1532,6 +1707,15 @@ export function useChatSessionState({
         }
 
         if (prependedCount === 0) {
+          clearBoundaryWheel('older');
+          const finished = finishPageWithoutCommit(paginationRef.current, {
+            requestId,
+            sessionId: session.id,
+          });
+          paginationRef.current = finished.state;
+          // Zero rows have no window commit to wait for, but the resume check
+          // still runs after this render, exactly as the commit path's does.
+          requestTranscriptLayoutCommit();
           if (!slot.hasMore && !slot.turnPageInfo?.newerCursor) {
             allMessagesLoadedRef.current = true;
             setAllMessagesLoaded(true);
@@ -1549,8 +1733,40 @@ export function useChatSessionState({
         // Committing inside a spring measures against a viewport that is moving
         // by itself, so wait for the edge first — see `waitForScrollableEdge`.
         await waitForScrollableEdge(container);
-        if (!isActiveRef.current || activeSessionIdRef.current !== selectedSession.id) {
+        if (!isActiveRef.current || activeSessionIdRef.current !== session.id) {
+          if (isPageRequestLoading(paginationRef.current, requestId, session.id)) {
+            historyStartPageRef.current = resetHistoryStartPage();
+            paginationRef.current = failPageRequest(paginationRef.current, {
+              requestId,
+              sessionId: session.id,
+            });
+            paginationRef.current = clearBoundaryWheelState(paginationRef.current);
+          }
           return;
+        }
+        if (!isPageRequestLoading(paginationRef.current, requestId, session.id)) {
+          return;
+        }
+        // A page that landed while the reader's lifted touch is still coasting
+        // waits the coast out: committing now would prepend rows and write the
+        // restore into the platform's deceleration.
+        const coast = touchCoastRef.current;
+        if (coast?.isCoasting()) {
+          await coast.whenSettled();
+          if (!isActiveRef.current || activeSessionIdRef.current !== session.id) {
+            if (isPageRequestLoading(paginationRef.current, requestId, session.id)) {
+              historyStartPageRef.current = resetHistoryStartPage();
+              paginationRef.current = failPageRequest(paginationRef.current, {
+                requestId,
+                sessionId: session.id,
+              });
+              paginationRef.current = clearBoundaryWheelState(paginationRef.current);
+            }
+            return;
+          }
+          if (!isPageRequestLoading(paginationRef.current, requestId, session.id)) {
+            return;
+          }
         }
         noteTranscriptEvent(
           'P1', container, prependedCount, Date.now() - requestStartedAt,
@@ -1569,9 +1785,23 @@ export function useChatSessionState({
         const otherWriterPending = viewport.jumpActive
           || viewport.restorePending
           || viewport.settlePending;
+        let commitVersion: number | null = null;
         if (reason === 'scroll' || (readerTookOver && !otherWriterPending)) {
-          armScrollRestore(latestScrollRestoreState(container, scrollRestoreState));
+          commitVersion = armScrollRestore(
+            latestScrollRestoreState(container, scrollRestoreState),
+          );
         }
+        if (commitVersion === null) {
+          // The window still grows even without an anchor restore; its commit
+          // must be identifiable so the transaction can finish on this render.
+          clearBoundaryWheel('older');
+          commitVersion = requestTranscriptLayoutCommit();
+        }
+        paginationRef.current = resolvePageRequest(paginationRef.current, {
+          requestId,
+          sessionId: session.id,
+          commitVersion,
+        });
         // A Turn page holds however many rows fit the byte budget — often far
         // more than the legacy row-page size — so the render window must grow
         // by the rows actually prepended, or the window top would fall further
@@ -1588,37 +1818,74 @@ export function useChatSessionState({
           setShowLoadAllOverlay(false);
         }
       } catch (error) {
-        historyStartPageRef.current = failHistoryStartPage(historyStartPageRef.current);
+        // Only the live owner may fail the history request; an abandoned or
+        // superseded request's error must not disturb a newer request's state.
+        if (isPageRequestLoading(paginationRef.current, requestId, session.id)) {
+          historyStartPageRef.current = failHistoryStartPage(historyStartPageRef.current);
+          paginationRef.current = failPageRequest(paginationRef.current, {
+            requestId,
+            sessionId: session.id,
+          });
+          paginationRef.current = clearBoundaryWheelState(paginationRef.current, 'older');
+        }
         throw error;
       } finally {
-        isLoadingMoreRef.current = false;
-        setIsLoadingMoreMessages(false);
+        if (loadingPageRequestIdRef.current === requestId) {
+          loadingPageRequestIdRef.current = null;
+          isLoadingMoreRef.current = false;
+          setIsLoadingMoreMessages(false);
+        }
       }
     },
-    [applyTokenBudget, armScrollRestore, hasMoreMessages, isActive, isLoadingMoreMessages,
-      readViewportSignals, selectedProject, selectedSession, sessionStore],
+    [applyTokenBudget, armScrollRestore, clearBoundaryWheel, hasMoreMessages, isActive,
+      readViewportSignals, requestTranscriptLayoutCommit, selectedProject, selectedSession, sessionStore],
   );
 
   const loadNewerMessages = useCallback(async () => {
     if (!isActive || !selectedSession || !selectedProject) return;
-    if (isLoadingMoreRef.current || isLoadingMoreMessages) return;
-    const currentSlot = sessionStore.getSessionSlot(selectedSession.id);
+    const session = selectedSession;
+    if (isLoadingMoreRef.current) return;
+    if (paginationRef.current.transaction.status !== 'idle') return;
+    const currentSlot = sessionStore.getSessionSlot(session.id);
     if (!currentSlot?.turnPageInfo?.newerCursor) return;
 
+    // Fetching a newer page must never hand the viewport to the follow writer:
+    // the appended page grows the document below a reader who is still inside
+    // the turning window, not at the live tail.
+    setIsUserScrolledUp(true);
+    const requestId = nextPageRequestIdRef.current;
+    nextPageRequestIdRef.current += 1;
+    paginationRef.current = beginPageRequest(paginationRef.current, {
+      requestId,
+      sessionId: session.id,
+      direction: 'newer',
+    });
     isLoadingMoreRef.current = true;
+    loadingPageRequestIdRef.current = requestId;
     setIsLoadingMoreMessages(true);
     try {
-      const { slot, appendedCount } = await sessionStore.fetchNewer(selectedSession.id, {
+      const { slot, appendedCount } = await sessionStore.fetchNewer(session.id, {
         canRequest: () => (
           isActiveRef.current
-          && activeSessionIdRef.current === selectedSession.id
+          && activeSessionIdRef.current === session.id
+          && loadingPageRequestIdRef.current === requestId
+          && isPageRequestLoading(paginationRef.current, requestId, session.id)
         ),
       });
+      const ownsRequest = isPageRequestLoading(paginationRef.current, requestId, session.id);
       // Same rule as the older page: the answer belongs to the session that
       // asked for it (see `loadOlderMessages`).
-      if (!isActiveRef.current || activeSessionIdRef.current !== selectedSession.id) {
+      if (!isActiveRef.current || activeSessionIdRef.current !== session.id) {
+        if (ownsRequest) {
+          paginationRef.current = failPageRequest(paginationRef.current, {
+            requestId,
+            sessionId: session.id,
+          });
+          paginationRef.current = clearBoundaryWheelState(paginationRef.current, 'newer');
+        }
         return;
       }
+      if (!ownsRequest) return;
       const range = readLoadedRange(slot);
       setHasMoreMessages(range.hasOlder);
       setHasNewerMessages(range.hasNewer);
@@ -1627,17 +1894,146 @@ export function useChatSessionState({
         applyTokenBudget((slot.tokenUsage as Record<string, unknown> | null) ?? null);
       }
       if (appendedCount > 0) {
+        const commitVersion = requestTranscriptLayoutCommit();
+        paginationRef.current = resolvePageRequest(paginationRef.current, {
+          requestId,
+          sessionId: session.id,
+          commitVersion,
+        });
         setVisibleMessageCount((previous) => previous + appendedCount);
+      } else {
+        clearBoundaryWheel('newer');
+        const finished = finishPageWithoutCommit(paginationRef.current, {
+          requestId,
+          sessionId: session.id,
+        });
+        paginationRef.current = finished.state;
+        requestTranscriptLayoutCommit();
       }
 
       const loadedEveryDirection = !slot.hasMore && !slot.turnPageInfo?.newerCursor;
       allMessagesLoadedRef.current = loadedEveryDirection;
       setAllMessagesLoaded(loadedEveryDirection);
+    } catch (error) {
+      if (isPageRequestLoading(paginationRef.current, requestId, session.id)) {
+        paginationRef.current = failPageRequest(paginationRef.current, {
+          requestId,
+          sessionId: session.id,
+        });
+        paginationRef.current = clearBoundaryWheelState(paginationRef.current, 'newer');
+      }
+      throw error;
     } finally {
-      isLoadingMoreRef.current = false;
-      setIsLoadingMoreMessages(false);
+      if (loadingPageRequestIdRef.current === requestId) {
+        loadingPageRequestIdRef.current = null;
+        isLoadingMoreRef.current = false;
+        setIsLoadingMoreMessages(false);
+      }
     }
-  }, [applyTokenBudget, isActive, isLoadingMoreMessages, selectedProject, selectedSession, sessionStore]);
+  }, [applyTokenBudget, clearBoundaryWheel, isActive, requestTranscriptLayoutCommit, selectedProject, selectedSession, sessionStore, setIsUserScrolledUp]);
+
+  /**
+   * Starts the next page from a reader gesture while loaded content still forms
+   * a prefetch reserve. The reader keeps scrolling natively during the request
+   * instead of hitting the edge and parking there until the page lands.
+   */
+  const prefetchOlderPage = useCallback((container: HTMLDivElement) => {
+    if (!isActiveRef.current || !isNearOlderPageBoundary(container)) return;
+    if (touchCoastRef.current?.isCoasting()) return;
+    if (
+      isLoadingMoreRef.current
+      || jumpActiveRef.current
+      || pendingScrollRestoreRef.current
+      || paginationRef.current.transaction.status !== 'idle'
+    ) return;
+    if (container.scrollTop < 0 || allMessagesLoadedRef.current) return;
+    // Local rows are cheaper than a request and must be rendered first.
+    if (unrenderedRowsRef.current) {
+      if (windowGrowthLockRef.current) {
+        // Symmetric with the pager guard: at a physical top the restore write
+        // emits no scroll event, so a fresh wheel gesture releases the guard.
+        if (container.scrollTop > 0) return;
+        windowGrowthLockRef.current = false;
+      }
+      windowGrowthLockRef.current = true;
+      growVisibleWindow(VISIBLE_WINDOW_GROWTH_ROWS);
+      return;
+    }
+    if (topLoadLockRef.current) {
+      // At a physical top a restore write produces no further scroll event, so
+      // a fresh upward wheel gesture is what releases the previous page's guard.
+      if (container.scrollTop > 0) return;
+      topLoadLockRef.current = false;
+    }
+    void loadOlderMessages(container).catch((error) => {
+      console.error('Error prefetching older messages:', error);
+    });
+  }, [growVisibleWindow, loadOlderMessages]);
+
+  const prefetchNewerPage = useCallback((container: HTMLDivElement) => {
+    if (!isActiveRef.current || !isNearNewerPageBoundary(container)) return;
+    if (touchCoastRef.current?.isCoasting()) return;
+    if (
+      jumpActiveRef.current
+      || pendingScrollRestoreRef.current
+      || paginationRef.current.transaction.status !== 'idle'
+    ) return;
+    void loadNewerMessages().catch((error) => {
+      console.error('Error prefetching newer messages:', error);
+    });
+  }, [loadNewerMessages]);
+
+  /**
+   * Starts the opposite-direction page whose wheel travel was parked while the
+   * previous request held the pager lock. It only resumes at the matching
+   * physical boundary, so an interrupted request never chains pages by itself.
+   */
+  const resumeParkedBoundaryPage = useCallback((direction: PageDirection) => {
+    if (!isActiveRef.current || isLoadingMoreRef.current) return;
+    if (paginationRef.current.transaction.status !== 'idle') return;
+    const wheel = paginationRef.current.pendingWheel;
+    if (!wheel || wheel.direction !== direction) return;
+    if (wheel.sessionId !== activeSessionIdRef.current) {
+      paginationRef.current = clearBoundaryWheelState(paginationRef.current);
+      return;
+    }
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    if (direction === 'older') {
+      if (container.scrollTop > 0) return;
+      prefetchOlderPage(container);
+      return;
+    }
+    if (container.scrollHeight - container.scrollTop - container.clientHeight > 0) return;
+    prefetchNewerPage(container);
+  }, [prefetchNewerPage, prefetchOlderPage]);
+
+  /** Parks wheel travel that arrives after the loaded window has already hit its edge. */
+  const accumulateBoundaryWheel = useCallback((
+    direction: PageDirection,
+    deltaPixels: number,
+    container: HTMLDivElement,
+  ) => {
+    if (!isActiveRef.current || deltaPixels === 0) return;
+    const sessionId = activeSessionIdRef.current;
+    if (!sessionId) return;
+    const atBoundary = direction === 'older'
+      ? container.scrollTop <= 0
+      : container.scrollHeight - container.scrollTop - container.clientHeight <= 0;
+    const canAccumulate = !jumpActiveRef.current && (
+      direction === 'older'
+        ? !allMessagesLoadedRef.current && hasUnloadedOlderMessages()
+        : hasUnloadedNewerMessages()
+    );
+    paginationRef.current = accumulateBoundaryWheelState(paginationRef.current, {
+      sessionId,
+      direction,
+      deltaPixels,
+      atBoundary,
+      canAccumulate,
+      containerHeight: container.clientHeight,
+    });
+  }, [hasUnloadedNewerMessages, hasUnloadedOlderMessages]);
 
   /**
    * Drops a search jump's claim on the viewport.
@@ -1836,7 +2232,10 @@ export function useChatSessionState({
       // resolving under it, moves `scrollTop` down through the same range, and
       // releasing on that let a release 41 px from the bottom re-arm the follow
       // mid-deceleration.
-      if (nearBottom && movedDown && Date.now() - lastReaderInputAtRef.current <= READER_INPUT_LIVE_MS) {
+      // The bottom of a turning window is not the live tail: handing the
+      // viewport back here let the next newer page pin the reader to its end.
+      if (nearBottom && movedDown && !hasUnloadedNewerMessages()
+        && Date.now() - lastReaderInputAtRef.current <= READER_INPUT_LIVE_MS) {
         upwardIntentRef.current = false;
         setIsUserScrolledUp(false);
       }
@@ -1852,6 +2251,13 @@ export function useChatSessionState({
       height: container.scrollHeight,
       top: container.scrollTop,
     };
+
+    // The platform owns the offset until a lifted touch stops coasting. Paging
+    // and window growth would prepend rows and write a restore `scrollTop`
+    // into that animation, which WebKit discards or uses to end the coast — the
+    // flash the reader sees. `onSettle` re-emits a scroll sample so the pager
+    // runs once the pane is stationary.
+    if (touchCoastRef.current?.isCoasting()) return;
 
     const scrolledNearTop = container.scrollTop < HISTORY_START_TRIGGER_PX;
     // A tail write in a barely scrollable pane is not a request for history.
@@ -1920,8 +2326,16 @@ export function useChatSessionState({
       }
     }
 
+    if (
+      movedDown
+      && Date.now() - lastReaderInputAtRef.current <= READER_INPUT_LIVE_MS
+      && isNearNewerPageBoundary(container)
+    ) {
+      prefetchNewerPage(container);
+    }
+
     if (!allMessagesLoadedRef.current) {
-      if (!scrolledNearTop) { topLoadLockRef.current = false; return; }
+      if (!isNearOlderPageBoundary(container)) { topLoadLockRef.current = false; return; }
       if (!transcriptScrollable) return;
       // Past the top edge the pane is rubber-banding, not sitting still: the
       // position belongs to the platform's spring, and a page inserted into it
@@ -1948,9 +2362,16 @@ export function useChatSessionState({
         }
         return;
       }
+      // Prefetch may start well below the top, but a restore landing there must
+      // not chain requests without the reader still heading up.
+      const readerHeadingUp = movedUp || (
+        upwardIntentRef.current
+        && Date.now() - lastReaderInputAtRef.current <= READER_INPUT_LIVE_MS
+      );
+      if (!scrolledNearTop && !readerHeadingUp) return;
       await loadOlderMessages(container);
     }
-  }, [growVisibleWindow, hasMoreMessages, isActive, isNearBottom, loadOlderMessages, setIsUserScrolledUp]);
+  }, [growVisibleWindow, hasMoreMessages, hasUnloadedNewerMessages, isActive, isNearBottom, loadOlderMessages, prefetchNewerPage, setIsUserScrolledUp]);
 
   const wasChatActiveRef = useRef(isActive);
 
@@ -1995,18 +2416,70 @@ export function useChatSessionState({
     });
   }, []);
 
-  // Consumes the armed restore on the commit that follows arming. The epoch (not
-  // the store length) is the driver: the window can be widened without the store
-  // changing, and an armed state that outlives its own commit would move the
-  // viewport on some later one.
+  // Single layout commit for restore, page append replay, and opposite-page
+  // resume. The order is explicit rather than left to the declaration order of
+  // three effects: a restore lands first, a reactivated tab only restores when
+  // no restore owned this commit, a newer append replays its wheel, the
+  // transaction tied to this exact commit version finishes, and only then may
+  // an opposite-direction page resume from parked input.
   useLayoutEffect(() => {
     const becameActive = isActive && !wasChatActiveRef.current;
     wasChatActiveRef.current = isActive;
-    if (!isActive || !scrollContainerRef.current) return;
+    if (!isActive) return;
 
     const container = scrollContainerRef.current;
-    if (pendingScrollRestoreRef.current) {
-      const { height, top, anchor, anchorOffset, tailAnchor, tailAnchorOffset } = pendingScrollRestoreRef.current;
+    if (!container) {
+      // A commit that owns no container can never finish; do not leave the
+      // pager locked or replay the abandoned window's restore/wheel if the pane
+      // mounts again later.
+      if (
+        paginationRef.current.transaction.status !== 'idle'
+        || paginationRef.current.pendingWheel !== null
+        || pendingScrollRestoreRef.current !== null
+        || pendingRestoreVersionRef.current !== null
+        || loadingPageRequestIdRef.current !== null
+      ) {
+        abortActivePagination();
+      }
+      return;
+    }
+
+    let handledRestore = false;
+    const pendingRestore = pendingScrollRestoreRef.current;
+    const pendingRestoreVersion = pendingRestoreVersionRef.current;
+    if (
+      pendingRestore
+      && (pendingRestoreVersion === null || pendingRestoreVersion <= transcriptLayoutEpoch)
+    ) {
+      handledRestore = true;
+      const { height, top, anchor, anchorOffset, tailAnchor, tailAnchorOffset } = pendingRestore;
+      // Wheel travel that hit the top while the older page was in flight is
+      // replayed on top of the anchor compensation, so those gestures are not
+      // swallowed by the wait. If the page cannot absorb all of it at the
+      // physical top, keep the remainder for the next page instead of dropping
+      // the reader's input.
+      const takenWheel = takeBoundaryWheelForRestore(
+        paginationRef.current,
+        activeSessionIdRef.current ?? '',
+      );
+      paginationRef.current = takenWheel.state;
+      const parkedWheel = takenWheel.wheel;
+      let remainingBoundaryWheel = 0;
+      if (
+        parkedWheel?.direction === 'older'
+        && parkedWheel.sessionId === activeSessionIdRef.current
+        && container.scrollTop >= 0
+      ) {
+        remainingBoundaryWheel = parkedWheel.pixels;
+      }
+      const applyBoundaryShift = (restoredTop: number): { target: number; applied: number } => {
+        if (remainingBoundaryWheel === 0) return { target: restoredTop, applied: 0 };
+        const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+        const target = Math.max(0, Math.min(maxTop, restoredTop - remainingBoundaryWheel));
+        const applied = target - restoredTop;
+        remainingBoundaryWheel = Math.max(0, remainingBoundaryWheel + applied);
+        return { target, applied };
+      };
       // How far the reader moved the pane themselves while the page was in
       // flight. `top` and `anchorOffset` were sampled when the request started,
       // so a drag in between is counted twice by the rect comparison — once as
@@ -2030,6 +2503,14 @@ export function useChatSessionState({
         // because the write below is skipped while the pane is past the top
         // edge, and the settle loop still has to know what it is aiming at.
         const anchorTargetOffset = nextAnchorOffset - insertedAbove;
+        const topBefore = container.scrollTop;
+        const restoredTop = topBefore + insertedAbove;
+        const { target, applied } = applyBoundaryShift(restoredTop);
+        // Moving the viewport up for the parked wheel travel shifts the anchor
+        // down by the same amount; the settle loop must aim at that position,
+        // not pull it back to the unshifted offset.
+        const landingAnchorTarget = anchorTargetOffset - applied;
+        const writeSource = applied !== 0 ? 'boundaryWheel' : 'restoreAnchor';
         // A pane past the top edge is mid-spring: the platform owns the offset
         // and discards any write made there, and a write also ends the spring so
         // the content lands in one frame instead of animating home. Leave the
@@ -2037,10 +2518,10 @@ export function useChatSessionState({
         // spring releases.
         if (container.scrollTop >= 0) {
           writeTranscriptScroll(container, {
-            source: 'restoreAnchor',
-            target: container.scrollTop + insertedAbove,
+            source: writeSource,
+            target,
           });
-          noteScrollWrite('restoreAnchor', container);
+          noteScrollWrite(writeSource, container);
           // Recorded so the pager's guard can tell a landing on this write from
           // the reader moving down again (see the guard in `handleScroll`).
           programmaticScrollTopRef.current = container.scrollTop;
@@ -2057,17 +2538,17 @@ export function useChatSessionState({
         // insertion from geometry that is still settling.
         startAnchorSettle(
           anchor,
-          anchorTargetOffset,
+          landingAnchorTarget,
           container.scrollTop >= 0
             ? {
-                delta: insertedAbove,
+                delta: target - topBefore,
                 anchorTop: nextAnchorOffset,
                 scrollHeight: container.scrollHeight,
                 targetOffset: container.scrollTop,
               }
             : undefined,
         );
-        payRestoreCommitDrift(anchor, anchorTargetOffset);
+        payRestoreCommitDrift(anchor, landingAnchorTarget);
       } else if (tailAnchor?.isConnected && tailAnchorOffset !== null) {
         // No pinned row survived to the commit. The tail wrapper's top only
         // moves when content is inserted above it, so its displacement is the
@@ -2078,22 +2559,26 @@ export function useChatSessionState({
             - tailAnchorOffset + readerShift,
           0,
         );
+        const { target, applied } = applyBoundaryShift(container.scrollTop + insertedAbove);
+        const writeSource = applied !== 0 ? 'boundaryWheel' : 'restoreTail';
         writeTranscriptScroll(container, {
-          source: 'restoreTail',
-          target: container.scrollTop + insertedAbove,
+          source: writeSource,
+          target,
         });
-        noteScrollWrite('restoreTail', container);
+        noteScrollWrite(writeSource, container);
         programmaticScrollTopRef.current = container.scrollTop;
         noteTranscriptEvent('RS', container, 'tail', Math.round(insertedAbove), top);
       } else {
         // `scrollHeight` growth is the insertion plus whatever lazy rows above
         // measured, and no part of it is the reader's own travel.
         insertedAbove = Math.max(container.scrollHeight - height, 0);
+        const { target, applied } = applyBoundaryShift(container.scrollTop + insertedAbove);
+        const writeSource = applied !== 0 ? 'boundaryWheel' : 'restoreHeight';
         writeTranscriptScroll(container, {
-          source: 'restoreHeight',
-          target: container.scrollTop + insertedAbove,
+          source: writeSource,
+          target,
         });
-        noteScrollWrite('restoreHeight', container);
+        noteScrollWrite(writeSource, container);
         programmaticScrollTopRef.current = container.scrollTop;
         noteTranscriptEvent('RS', container, 'height', Math.round(insertedAbove), top);
       }
@@ -2101,15 +2586,34 @@ export function useChatSessionState({
       // request that armed it: only here is the page's geometry known, and only
       // a page the reader can actually scroll through may latch it.
       topLoadLockRef.current = insertedAbove > TOP_LOAD_LOCK_MIN_PROGRESS_PX;
+      if (
+        remainingBoundaryWheel > 0
+        && activeSessionIdRef.current
+        && hasUnloadedOlderMessages()
+      ) {
+        paginationRef.current = parkBoundaryWheel(paginationRef.current, {
+          sessionId: activeSessionIdRef.current,
+          direction: 'older',
+          pixels: remainingBoundaryWheel,
+        });
+      }
       pendingScrollRestoreRef.current = null;
-      return;
+      pendingRestoreVersionRef.current = null;
     }
 
     // A jump or an armed settle loop owns the offset across the tab switch too:
     // the jump's retry chain keeps running while the tab is hidden and the
     // settle loop's frames resume on the first visible one, so writing a saved
-    // position here would fight whichever lands next.
-    if (becameActive && canRestoreTranscriptPosition(readViewportSignals())) {
+    // position here would fight whichever lands next. A restore on this commit
+    // already handled the viewport and keeps this lowest-priority branch out,
+    // and a page commit still owed to a later epoch must not be overwritten.
+    if (
+      !handledRestore
+      && pendingScrollRestoreRef.current === null
+      && paginationRef.current.transaction.status !== 'awaitingCommit'
+      && becameActive
+      && canRestoreTranscriptPosition(readViewportSignals())
+    ) {
       writeTranscriptScroll(container, {
         source: 'tabReactivate',
         target: isUserScrolledUp
@@ -2117,7 +2621,104 @@ export function useChatSessionState({
           : container.scrollHeight,
       });
     }
-  }, [isActive, isUserScrolledUp, payRestoreCommitDrift, readViewportSignals, scrollRestoreEpoch, startAnchorSettle]);
+
+    // Replays wheel travel parked at a sought window's bottom once the appended
+    // newer page is actually in the DOM, rather than scrolling during the fetch.
+    const awaitingNewer = paginationRef.current.transaction;
+    if (
+      awaitingNewer.status === 'awaitingCommit'
+      && awaitingNewer.direction === 'newer'
+      && awaitingNewer.commitVersion <= transcriptLayoutEpoch
+    ) {
+      const takenWheel = takeNewerBoundaryWheelForAppend(paginationRef.current);
+      paginationRef.current = takenWheel.state;
+      const wheel = takenWheel.wheel;
+      if (
+        wheel
+        && isActiveRef.current
+        && wheel.sessionId === activeSessionIdRef.current
+        && container.scrollTop >= 0
+      ) {
+        const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+        const target = Math.min(maxTop, container.scrollTop + wheel.pixels);
+        const applied = Math.max(0, target - container.scrollTop);
+        if (applied > 0) {
+          writeTranscriptScroll(container, { source: 'boundaryWheel', target });
+          noteScrollWrite('boundaryWheel', container);
+          programmaticScrollTopRef.current = container.scrollTop;
+        }
+        const leftover = wheel.pixels - applied;
+        if (leftover > 0 && hasUnloadedNewerMessages()) {
+          paginationRef.current = parkBoundaryWheel(paginationRef.current, {
+            sessionId: wheel.sessionId,
+            direction: 'newer',
+            pixels: leftover,
+          }, container.clientHeight);
+        }
+      }
+    }
+
+    // Only a transaction whose commit is present in this render may finish; a
+    // future epoch waits for its own commit, and a coalesced later epoch still
+    // includes its target rows.
+    const committing = paginationRef.current.transaction;
+    if (
+      committing.status === 'awaitingCommit'
+      && committing.commitVersion <= transcriptLayoutEpoch
+    ) {
+      paginationRef.current = completePageCommit(
+        paginationRef.current,
+        { requestId: committing.requestId, sessionId: committing.sessionId },
+        transcriptLayoutEpoch,
+      ).state;
+    }
+
+    // Consume the completion's resume decision once, whether or not a parked
+    // wheel can resume, so a later unrelated commit cannot replay it.
+    const resume = takePendingResumeDirection(paginationRef.current);
+    paginationRef.current = resume.state;
+    if (resume.direction) resumeParkedBoundaryPage(resume.direction);
+  }, [abortActivePagination, hasUnloadedNewerMessages, hasUnloadedOlderMessages, isActive, isUserScrolledUp, payRestoreCommitDrift, readViewportSignals, resumeParkedBoundaryPage, startAnchorSettle, transcriptLayoutEpoch]);
+
+  // Resume any prefetch the coast held back once the pane is stationary, so a
+  // fling that stops within the prefetch reserve still loads the next page
+  // without requiring another gesture.
+  useEffect(() => {
+    coastSettleHandlerRef.current = () => {
+      const container = scrollContainerRef.current;
+      if (!container || !isActiveRef.current) return;
+      if (isNearOlderPageBoundary(container) && hasUnloadedOlderMessages()) {
+        prefetchOlderPage(container);
+      }
+      if (isNearNewerPageBoundary(container) && hasUnloadedNewerMessages()) {
+        prefetchNewerPage(container);
+      }
+    };
+    return () => {
+      coastSettleHandlerRef.current = null;
+    };
+  }, [hasUnloadedNewerMessages, hasUnloadedOlderMessages, prefetchNewerPage, prefetchOlderPage]);
+
+  // Tracks the transcript's post-touch coast so paging and window growth do not
+  // restore the viewport while iOS is still decelerating it. Re-created when
+  // the chat pane activates or its project changes, since the container may
+  // only exist once a project is selected.
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return undefined;
+    const monitor = createTouchCoastMonitor(container, {
+      onSettle: () => {
+        if (!container.isConnected) return;
+        coastSettleHandlerRef.current?.();
+        container.dispatchEvent(new Event('scroll'));
+      },
+    });
+    touchCoastRef.current = monitor;
+    return () => {
+      monitor.dispose();
+      if (touchCoastRef.current === monitor) touchCoastRef.current = null;
+    };
+  }, [isActive, selectedProject?.projectId]);
 
   // Reset scroll/pagination state on session change
   useEffect(() => {
@@ -2140,7 +2741,7 @@ export function useChatSessionState({
     setPrependedRowCount(0);
     topLoadLockRef.current = false;
     windowGrowthLockRef.current = false;
-    pendingScrollRestoreRef.current = null;
+    abortActivePagination();
     cancelAnchorSettle();
     wasNearTopRef.current = false;
     lastScrollTopSampleRef.current = null;
@@ -2149,7 +2750,15 @@ export function useChatSessionState({
     touchOriginYRef.current = null;
     touchActiveRef.current = false;
     setIsUserScrolledUp(false);
-  }, [selectedProject?.projectId, selectedSession?.id, setIsUserScrolledUp, cancelAnchorSettle, cancelTranscriptJump]);
+  }, [abortActivePagination, selectedProject?.projectId, selectedSession?.id, setIsUserScrolledUp, cancelAnchorSettle, cancelTranscriptJump]);
+
+  // A background tab must not keep parked wheel travel, a pending restore, or
+  // a page request whose loading lock would block the next paged gesture when
+  // the tab becomes active again.
+  useEffect(() => {
+    if (isActive) return;
+    abortActivePagination();
+  }, [abortActivePagination, isActive]);
 
   // Initial scroll to bottom — robust to lazy content reflow.
   // The previous implementation fired one scrollToBottom() at +200ms and
@@ -2188,6 +2797,12 @@ export function useChatSessionState({
         pendingInitialScrollRef.current = false;
         return;
       }
+      // A window that still has newer pages was opened by a jump, not a tail
+      // load; its bottom is not where the reader should land.
+      if (hasUnloadedNewerMessages()) {
+        pendingInitialScrollRef.current = false;
+        return;
+      }
       writeTranscriptScroll(container, { source: 'initialScroll', target: container.scrollHeight });
       noteScrollWrite('initialScroll', container);
       programmaticScrollTopRef.current = container.scrollTop;
@@ -2208,7 +2823,7 @@ export function useChatSessionState({
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [activeSessionId, chatMessages.length, isActive, isLoadingSessionMessages, scrollToBottom]);
+  }, [activeSessionId, chatMessages.length, hasUnloadedNewerMessages, isActive, isLoadingSessionMessages, scrollToBottom]);
 
   // Session replay/subscription remains active regardless of which main tab is
   // visible. Only persisted-history HTTP traffic is visibility-gated below.
@@ -2242,7 +2857,6 @@ export function useChatSessionState({
     setTotalMessages(0);
     setVisibleMessageCount(INITIAL_VISIBLE_MESSAGES);
     setPrependedRowCount(0);
-    setIsLoadingMoreMessages(false);
     setAllMessagesLoaded(false);
     allMessagesLoadedRef.current = false;
     setIsLoadingAllMessages(false);
@@ -2254,7 +2868,7 @@ export function useChatSessionState({
     // reader; a different transcript has no such page.
     topLoadLockRef.current = false;
     windowGrowthLockRef.current = false;
-    historyStartPageRef.current = resetHistoryStartPage();
+    abortActivePagination();
     if (loadAllOverlayTimerRef.current) {
       clearTimeout(loadAllOverlayTimerRef.current);
       loadAllOverlayTimerRef.current = null;
@@ -2263,7 +2877,7 @@ export function useChatSessionState({
       clearTimeout(loadAllFinishedTimerRef.current);
       loadAllFinishedTimerRef.current = null;
     }
-  }, []);
+  }, [abortActivePagination]);
 
   const paginatedSessionIdRef = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -2398,16 +3012,22 @@ export function useChatSessionState({
   useEffect(() => {
     if (!externalMessageUpdate || !selectedSession || !selectedProject) return;
 
+    const requestedSessionId = selectedSession.id;
     const reloadExternalMessages = async () => {
       try {
         // Skip store refresh during active streaming
         if (!isProcessing) {
-          const shouldStickToBottom = isActiveRef.current && isNearBottom();
-          await requestLatestMessages(selectedSession.id);
+          const shouldStickToBottom = isActiveRef.current && isNearBottom() && !hasUnloadedNewerMessages();
+          await requestLatestMessages(requestedSessionId);
 
           if (shouldStickToBottom) {
             setTimeout(() => {
-              if (!isUserScrolledUpRef.current) {
+              if (
+                isActiveRef.current &&
+                activeSessionIdRef.current === requestedSessionId &&
+                !isUserScrolledUpRef.current &&
+                !hasUnloadedNewerMessages()
+              ) {
                 scrollToBottom();
               }
             }, 200);
@@ -2421,6 +3041,7 @@ export function useChatSessionState({
     reloadExternalMessages();
   }, [
     externalMessageUpdate,
+    hasUnloadedNewerMessages,
     requestLatestMessages,
     scrollToBottom,
     selectedProject,
@@ -2604,6 +3225,13 @@ export function useChatSessionState({
         onTargetFound: (row) => {
           row.classList.add('search-highlight-flash');
           setTimeout(() => row.classList.remove('search-highlight-flash'), 4000);
+          if (jumpSessionId) {
+            onJumpLanded?.({
+              sessionId: jumpSessionId,
+              timestamp: toOutlineTimestamp(targetTimestamp),
+              snippet: target.snippet ?? target.quote ?? targetMessage.displayText ?? targetMessage.content ?? '',
+            });
+          }
         },
         onWrite: (container) => {
           programmaticScrollTopRef.current = container.scrollTop;
@@ -2810,12 +3438,21 @@ export function useChatSessionState({
       upwardIntentRef.current = false;
     };
     const handleWheel = (event: WheelEvent) => {
+      const container = scrollContainerRef.current;
+      if (!container) return;
+      const deltaPixels = wheelDeltaPixels(event, container);
+      if (deltaPixels === 0) return;
+      if (isWheelConsumedByInnerScroller(event, container, deltaPixels)) return;
       readerInputSeqRef.current += 1;
       lastReaderInputAtRef.current = Date.now();
-      if (event.deltaY < 0) armUpwardIntent();
-      if (event.deltaY > 0) {
+      if (deltaPixels < 0) {
+        armUpwardIntent();
+        accumulateBoundaryWheel('older', deltaPixels, container);
+        prefetchOlderPage(container);
+      } else {
         releaseUpwardIntent();
-        if (isNearBottom()) void loadNewerMessages();
+        accumulateBoundaryWheel('newer', deltaPixels, container);
+        prefetchNewerPage(container);
       }
     };
     const handleTouchStart = (event: TouchEvent) => {
@@ -2830,17 +3467,21 @@ export function useChatSessionState({
       lastReaderInputAtRef.current = Date.now();
       const originY = touchOriginYRef.current;
       const currentY = event.touches[0]?.clientY;
+      const container = scrollContainerRef.current;
       // A finger travelling down pulls the transcript down, so the reader is
       // heading toward older messages.
       if (originY !== null && currentY !== undefined && currentY - originY > TOUCH_UP_INTENT_MIN_TRAVEL_PX) {
         armUpwardIntent();
+        clearBoundaryWheel('newer');
+        if (container) prefetchOlderPage(container);
       }
       // Travelling back up is the reader returning to the tail. Releasing the
       // latch itself still waits for the viewport to reach the bottom, so a
       // brief downward flick mid-read does not hand the viewport back.
       if (originY !== null && currentY !== undefined && originY - currentY > TOUCH_UP_INTENT_MIN_TRAVEL_PX) {
         releaseUpwardIntent();
-        if (isNearBottom()) void loadNewerMessages();
+        clearBoundaryWheel('older');
+        if (container) prefetchNewerPage(container);
       }
     };
     const handleTouchEnd = () => {
@@ -2889,7 +3530,7 @@ export function useChatSessionState({
       container.removeEventListener('touchcancel', handleTouchEnd);
       container.removeEventListener('pointerdown', handlePointerDown);
     };
-  }, [followTranscriptLayout, handleScroll, isNearBottom, loadNewerMessages]);
+  }, [accumulateBoundaryWheel, clearBoundaryWheel, followTranscriptLayout, handleScroll, prefetchNewerPage, prefetchOlderPage]);
 
   // "Load all" overlay visibility is driven by scroll-to-top in handleScroll;
   // timers are cleared on session change via the reset effect above.
@@ -2908,6 +3549,8 @@ export function useChatSessionState({
     if (!isActive) return;
     if (!selectedSession || !selectedProject) return;
     if (isLoadingAllMessages) return;
+    if (isLoadingMoreRef.current) return;
+    if (paginationRef.current.transaction.status !== 'idle') return;
     if (loadAllTooLarge) {
       // Already refused for size: asking again would only refuse again. The
       // click still deserves an answer, so surface the explanation pill.
@@ -2916,6 +3559,7 @@ export function useChatSessionState({
     }
     const requestSessionId = selectedSession.id;
     allMessagesLoadedRef.current = true;
+    loadingPageRequestIdRef.current = null;
     isLoadingMoreRef.current = true;
     setIsLoadingAllMessages(true);
     setShowLoadAllOverlay(true);
@@ -2984,7 +3628,9 @@ export function useChatSessionState({
       }
       allMessagesLoadedRef.current = false;
     } finally {
-      isLoadingMoreRef.current = false;
+      if (loadingPageRequestIdRef.current === null) {
+        isLoadingMoreRef.current = false;
+      }
       setIsLoadingAllMessages(false);
     }
   }, [armScrollRestore, isActive, selectedSession, selectedProject, isLoadingAllMessages, loadAllTooLarge, sessionStore, setIsUserScrolledUp, showLoadAllPill]);
@@ -3036,12 +3682,21 @@ export function useChatSessionState({
         && readerInputSeqRef.current === inputSeqAtStart
       ),
       waitFrames: TRANSCRIPT_JUMP_ROW_WAIT_FRAMES,
+      onTargetFound: () => {
+        if (jumpSessionId) {
+          onJumpLanded?.({
+            sessionId: jumpSessionId,
+            timestamp: toOutlineTimestamp(message.timestamp),
+            snippet: message.displayText ?? message.content ?? '',
+          });
+        }
+      },
       onWrite: (container) => {
         programmaticScrollTopRef.current = container.scrollTop;
       },
       onDone: jump.release,
     });
-  }, [chatMessages, claimTranscriptJump, requestTranscriptReveal, selectedSession?.id]);
+  }, [chatMessages, claimTranscriptJump, onJumpLanded, requestTranscriptReveal, selectedSession?.id]);
 
   // Scrolls to the reply a quote in a later turn was taken from, and flashes
   // it. Goes through the search jump because it needs the same things: the

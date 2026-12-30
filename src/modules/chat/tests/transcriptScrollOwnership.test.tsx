@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { NormalizedMessage, Project, ProjectSession } from '@/shared/types';
+import type { NormalizedMessage, OutlineJumpTarget, Project, ProjectSession } from '@/shared/types';
 
 /**
  * The transcript's scroll position is written from five places coordinated by
@@ -300,6 +300,7 @@ async function renderChatSessionState(options: {
   session: ProjectSession;
   store: ReturnType<typeof createStore>;
   isActive?: boolean;
+  onJumpLanded?: (target: OutlineJumpTarget) => void;
 }) {
   const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
 
@@ -314,6 +315,7 @@ async function renderChatSessionState(options: {
         statusCheckSentAtRef: { current: new Map() },
         lastSeqRef: { current: new Map() },
         sessionStore: options.store as never,
+        onJumpLanded: options.onJumpLanded,
       }),
     { initialProps: { session: options.session, isActive: options.isActive } as { session: ProjectSession; isActive?: boolean } },
   );
@@ -1229,6 +1231,34 @@ describe('search jump ownership', () => {
    * the target ended at the edge instead of centred. The jump owns the viewport
    * until the loop has measured the row centred.
    */
+  it('reports the message a search jump actually landed on', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(30)]]);
+    const store = createStore(messages);
+    const searchSession = {
+      id: SESSION_A,
+      __searchTargetSnippet: 'message 12',
+      __searchTargetTimestamp: '2026-01-01T00:00:12.000Z',
+    } as unknown as ProjectSession;
+    const onJumpLanded = vi.fn();
+
+    const { result } = await renderChatSessionState({ session: searchSession, store, onJumpLanded });
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    const targetRow = createScrollAwareRow(container, 1000, 50, '2026-01-01T00:00:12.000Z');
+    container.element.appendChild(targetRow);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    drainSettleLoop();
+
+    assert.deepEqual(onJumpLanded.mock.calls, [[{
+      sessionId: SESSION_A,
+      timestamp: '2026-01-01T00:00:12.000Z',
+      snippet: 'message 12',
+    }]]);
+  });
+
   it('keeps the top pager quiet until the jump lands', async () => {
     const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(30)]]);
     const store = createStore(messages, { hasMore: true, total: 500 });
@@ -1372,6 +1402,89 @@ describe('search jump ownership', () => {
       [],
       'a lift after the jump must leave the reader where the drag stopped',
     );
+  });
+
+  it('keeps the reader on the turning window when a newer page appends below', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(30)]]);
+    const overrides: SlotOverrides = { newerCursor: 'newer-1', total: 60 };
+    const store = createStore(messages, overrides);
+    const searchSession = {
+      id: SESSION_A,
+      __searchTargetSnippet: 'message 12',
+      __searchTargetTimestamp: '2026-01-01T00:00:12.000Z',
+    } as unknown as ProjectSession;
+
+    let finishNewerFetch: (() => void) | null = null;
+    store.fetchNewer.mockImplementation((sessionId: string) => new Promise((resolve) => {
+      finishNewerFetch = () => {
+        const appended = buildMessages(60).slice(30);
+        messages.set(SESSION_A, [...messages.get(SESSION_A)!, ...appended]);
+        overrides.newerCursor = null;
+        resolve({ slot: store.getSessionSlot(sessionId), appendedCount: appended.length });
+      };
+    }));
+
+    const { result, rerender } = await renderChatSessionState({
+      session: searchSession,
+      store,
+      isActive: false,
+    });
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    await act(async () => {
+      rerender({ session: searchSession, isActive: true });
+    });
+    const targetRow = createScrollAwareRow(container, 1000, 50, '2026-01-01T00:00:12.000Z');
+    container.element.appendChild(targetRow);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    drainSettleLoop();
+    assert.equal(container.element.scrollTop, 775, 'the jump lands on the row');
+    assert.equal(result.current.isUserScrolledUp, true);
+
+    // The reader wheels down to the bottom of the loaded window. It still has
+    // a newer page, so this is not the transcript's tail and must not hand the
+    // viewport to the follow writer.
+    await act(async () => {
+      container.element.scrollTop = 4500;
+      const wheelDown = new Event('wheel');
+      Object.defineProperty(wheelDown, 'deltaY', { value: 120 });
+      container.element.dispatchEvent(wheelDown);
+      container.element.dispatchEvent(new Event('scroll'));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchNewer.mock.calls.length, 1);
+    assert.equal(result.current.isUserScrolledUp, true, 'the window bottom is not the real tail');
+
+    // The appended page commits and the cursor is exhausted. The follow must
+    // still stand down: otherwise it writes the new bottom and skips the
+    // rows in between.
+    container.setScrollHeight(8000);
+    container.writes.length = 0;
+    await act(async () => {
+      finishNewerFetch?.();
+      await Promise.resolve();
+    });
+    drainSettleLoop();
+    assert.equal(result.current.isUserScrolledUp, true);
+    assert.ok(
+      container.writes.every((offset) => offset < 7000),
+      `an appended newer page must not pin the reader to its end; got ${JSON.stringify(container.writes)}`,
+    );
+
+    // Once the real tail is loaded, scrolling down to it hands the viewport
+    // back as usual.
+    await act(async () => {
+      container.element.scrollTop = 7500;
+      const wheelDownAtTail = new Event('wheel');
+      Object.defineProperty(wheelDownAtTail, 'deltaY', { value: 120 });
+      container.element.dispatchEvent(wheelDownAtTail);
+      container.element.dispatchEvent(new Event('scroll'));
+      await Promise.resolve();
+    });
+    assert.equal(result.current.isUserScrolledUp, false);
   });
 
   it('restores the follow when a jump lands back on the tail from a latched viewport', async () => {
@@ -2007,6 +2120,729 @@ describe('paging at the top of the loaded window', () => {
     drainSettleLoop();
   });
 
+  it('holds a page landing mid-coast until the lifted touch settles', async () => {
+    const tail = buildMessages(20);
+    const older = buildMessages(20).map((message, index) => ({
+      ...message,
+      id: `older-${index}`,
+    }));
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, tail]]);
+    const store = createStore(messages, { hasMore: true, total: 40 });
+    const session = { id: SESSION_A } as ProjectSession;
+
+    const { result, rerender } = await renderChatSessionState({ session, store });
+    const container = createContainer(5000, 500);
+    document.body.appendChild(container.element);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+      rerender({ session, isActive: false });
+    });
+    act(() => {
+      rerender({ session, isActive: true });
+    });
+
+    const { row } = createGeometryAwareRow(container, 100, 50);
+    container.element.appendChild(row);
+    container.element.scrollTop = 0;
+    container.writes.length = 0;
+
+    let landPage: (() => void) | null = null;
+    store.fetchMore.mockImplementationOnce(() => new Promise((resolve) => {
+      landPage = () => resolve({
+        slot: {
+          fetchedAt: 1,
+          status: 'idle' as const,
+          total: 40,
+          hasMore: false,
+          offset: tail.length + older.length,
+          turnPageInfo: null,
+        },
+        prependedCount: older.length,
+      });
+    }));
+
+    await act(async () => {
+      container.element.dispatchEvent(new Event('scroll'));
+    });
+    assert.equal(store.fetchMore.mock.calls.length, 1);
+
+    // The finger lifts with momentum on the pane. The page lands while the
+    // platform still owns the offset; committing it now would prepend rows and
+    // write the restore into the deceleration.
+    act(() => {
+      container.element.dispatchEvent(new TouchEvent('touchstart'));
+      container.element.dispatchEvent(new TouchEvent('touchmove'));
+      container.element.dispatchEvent(new TouchEvent('touchend'));
+    });
+    await act(async () => {
+      landPage?.();
+      await Promise.resolve();
+    });
+    assert.deepEqual(
+      container.writes,
+      [],
+      'a page must not be committed while the platform coasts',
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(120);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      runAnimationFrame();
+    });
+    await act(async () => undefined);
+
+    assert.equal(
+      container.element.scrollTop,
+      50,
+      'once the coast settles, the restore moves by the 50px the page inserted',
+    );
+
+    container.element.remove();
+    drainSettleLoop();
+  });
+
+  it('resumes older-page prefetch once a lifted touch coast settles', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(20)]]);
+    const store = createStore(messages, { hasMore: true, total: 200 });
+    const session = { id: SESSION_A } as ProjectSession;
+
+    const { result, rerender } = await renderChatSessionState({ session, store });
+    const container = createContainer(5000, 500);
+    const pane = container.element;
+    document.body.appendChild(pane);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+      rerender({ session, isActive: false });
+    });
+    act(() => {
+      rerender({ session, isActive: true });
+    });
+
+    pane.scrollTop = 400;
+    container.writes.length = 0;
+    act(() => {
+      pane.dispatchEvent(new TouchEvent('touchstart'));
+      pane.dispatchEvent(new TouchEvent('touchmove'));
+      pane.dispatchEvent(new TouchEvent('touchend'));
+      // Coasting frames emit scroll samples, but no request may start from them.
+      pane.dispatchEvent(new Event('scroll'));
+    });
+    assert.equal(
+      store.fetchMore.mock.calls.length,
+      0,
+      'a coasting scroll must not start the next page',
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(120);
+      await Promise.resolve();
+    });
+    assert.equal(
+      store.fetchMore.mock.calls.length,
+      1,
+      'the deferred prefetch resumes once the pane is stationary',
+    );
+
+    pane.remove();
+    drainSettleLoop();
+  });
+
+});
+
+describe('directional page prefetch and boundary wheel replay', () => {
+  it('requests the older page from an upward wheel before the pane reaches the top', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(20)]]);
+    const store = createStore(messages, { hasMore: true, total: 200 });
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const container = createContainer(5000, 500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container.element;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: false });
+    });
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+    });
+
+    container.element.scrollTop = 700;
+    await act(async () => {
+      container.element.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      await Promise.resolve();
+    });
+
+    assert.equal(
+      store.fetchMore.mock.calls.length,
+      1,
+      'the request starts while older rows are still on screen',
+    );
+  });
+
+  it('replays upward wheel travel parked at the top when the older page lands', async () => {
+    const tail = buildMessages(20);
+    const older = buildMessages(20).map((message, index) => ({
+      ...message,
+      id: `older-${index}`,
+    }));
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, tail]]);
+    const store = createStore(messages, { hasMore: true, total: 40 });
+    let landPage: (() => void) | null = null;
+    store.fetchMore.mockImplementationOnce(() => new Promise((resolve) => {
+      landPage = () => {
+        messages.set(SESSION_A, [...older, ...tail]);
+        resolve({
+          slot: {
+            fetchedAt: 1,
+            status: 'idle' as const,
+            total: 40,
+            hasMore: false,
+            offset: 40,
+            turnPageInfo: null,
+          },
+          prependedCount: older.length,
+        });
+      };
+    }));
+
+    let rowContentTop = 100;
+    const getMessages = store.getMessages.getMockImplementation()!;
+    store.getMessages.mockImplementation((sessionId: string) => {
+      const list = getMessages(sessionId);
+      if (list.length === 40) rowContentTop = 2100;
+      return list;
+    });
+
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const container = createContainer(6000, 500);
+    const pane = container.element;
+    pane.getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500, width: 400 }) as DOMRect;
+    pane.getClientRects = () => [pane.getBoundingClientRect()] as unknown as DOMRectList;
+    const row = document.createElement('div');
+    row.setAttribute('data-message-timestamp', '2026-01-01T00:00:00.000Z');
+    row.getBoundingClientRect = () => {
+      const top = rowContentTop - pane.scrollTop;
+      return { top, bottom: top + 100, height: 100, width: 400 } as DOMRect;
+    };
+    pane.appendChild(row);
+    document.body.appendChild(pane);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: false });
+    });
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+    });
+
+    pane.scrollTop = 90;
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchMore.mock.calls.length, 1, 'the wheel starts the prefetch');
+
+    pane.scrollTop = 0;
+    act(() => {
+      for (let notch = 0; notch < 3; notch += 1) {
+        pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      }
+    });
+
+    await act(async () => {
+      landPage?.();
+      await Promise.resolve();
+    });
+    drainSettleLoop();
+
+    assert.equal(
+      pane.scrollTop,
+      1640,
+      'the page restores the anchor and then replays the 360px the reader wheeled',
+    );
+    assert.equal(
+      Math.round(row.getBoundingClientRect().top),
+      460,
+      'the anchor moves down by the parked wheel travel instead of staying put',
+    );
+    pane.remove();
+  });
+
+  it('carries parked wheel travel into the next older page when the first page is too short', async () => {
+    const tail = buildMessages(20);
+    const firstOlder = buildMessages(10).map((message, index) => ({
+      ...message,
+      id: `older-a-${index}`,
+    }));
+    const secondOlder = buildMessages(10).map((message, index) => ({
+      ...message,
+      id: `older-b-${index}`,
+    }));
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, tail]]);
+    const store = createStore(messages, { hasMore: true, total: 100 });
+    const pendingPages: Array<() => void> = [];
+    let pageIndex = 0;
+    store.fetchMore.mockImplementation(() => new Promise((resolve) => {
+      const extra = pageIndex === 0 ? firstOlder : secondOlder;
+      const offset = 20 + (pageIndex + 1) * extra.length;
+      pageIndex += 1;
+      pendingPages.push(() => {
+        messages.set(SESSION_A, [...extra, ...messages.get(SESSION_A)!]);
+        resolve({
+          slot: {
+            fetchedAt: 1,
+            status: 'idle' as const,
+            total: 100,
+            hasMore: true,
+            offset,
+            turnPageInfo: null,
+          },
+          prependedCount: extra.length,
+        });
+      });
+    }));
+
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const container = createContainer(2000, 500);
+    const pane = container.element;
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: false });
+    });
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+    });
+
+    pane.scrollTop = 0;
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchMore.mock.calls.length, 1);
+    act(() => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+    });
+
+    // The first page only adds 138px, so 222px of the parked 360px cannot be
+    // replayed yet and must wait for the following page.
+    container.setScrollHeight(2000 + 138);
+    await act(async () => {
+      pendingPages.shift()?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(pane.scrollTop, 0, 'a 138px page cannot absorb 360px of wheel travel');
+
+    // A new upward wheel at the physical top releases the pager guard and
+    // combines its travel with the carried remainder.
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      await Promise.resolve();
+    });
+    assert.equal(
+      store.fetchMore.mock.calls.length,
+      2,
+      'the guard must release at scrollTop 0 where a restore write emits no scroll event',
+    );
+
+    container.setScrollHeight(2000 + 138 + 800);
+    await act(async () => {
+      pendingPages.shift()?.();
+      await Promise.resolve();
+    });
+    assert.equal(
+      pane.scrollTop,
+      458,
+      'the 800px page applies the 222px remainder plus the new 120px notch',
+    );
+  });
+
+  it('withdraws parked wheel travel when the reader reverses direction', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(20)]]);
+    const store = createStore(messages, { hasMore: true, total: 100 });
+    let landPage: (() => void) | null = null;
+    store.fetchMore.mockImplementationOnce(() => new Promise((resolve) => {
+      landPage = () => resolve({
+        slot: {
+          fetchedAt: 1,
+          status: 'idle' as const,
+          total: 100,
+          hasMore: false,
+          offset: 40,
+          turnPageInfo: null,
+        },
+        prependedCount: 20,
+      });
+    }));
+
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const container = createContainer(2000, 500);
+    const pane = container.element;
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: false });
+    });
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+    });
+
+    pane.scrollTop = 0;
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchMore.mock.calls.length, 1);
+
+    container.setScrollHeight(2000 + 500);
+    await act(async () => {
+      landPage?.();
+      await Promise.resolve();
+    });
+    assert.equal(pane.scrollTop, 500, 'the reversed gesture drops the parked older travel');
+  });
+
+  it('replays downward wheel travel at a sought window bottom after the newer page appends', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(2)]]);
+    const overrides: SlotOverrides = { total: 6, newerCursor: 'newer-1' };
+    const store = createStore(messages, overrides);
+    const container = createContainer(1000, 500);
+    let finishNewer: (() => void) | null = null;
+    store.fetchNewer.mockImplementation((sessionId: string) => new Promise((resolve) => {
+      finishNewer = () => {
+        const appended = buildMessages(4).slice(2);
+        messages.set(SESSION_A, [...messages.get(SESSION_A)!, ...appended]);
+        overrides.newerCursor = null;
+        container.setScrollHeight(1500);
+        resolve({ slot: store.getSessionSlot(sessionId), appendedCount: appended.length });
+      };
+    }));
+
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const pane = container.element;
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: false });
+    });
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+    });
+
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchNewer.mock.calls.length, 1);
+
+    await act(async () => {
+      finishNewer?.();
+      await Promise.resolve();
+    });
+    assert.equal(
+      pane.scrollTop,
+      740,
+      'the appended page keeps the reader at the old bottom and replays the 240px wheeled',
+    );
+  });
+
+  it('carries unused downward wheel travel into the next newer page', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(2)]]);
+    const overrides: SlotOverrides = { total: 10, newerCursor: 'newer-1' };
+    const store = createStore(messages, overrides);
+    const container = createContainer(1000, 500);
+    const pendingPages: Array<() => void> = [];
+    let pageIndex = 0;
+    store.fetchNewer.mockImplementation((sessionId: string) => new Promise((resolve) => {
+      const index = pageIndex;
+      pageIndex += 1;
+      pendingPages.push(() => {
+        const appended = buildMessages(2 + (index + 1) * 2).slice(2 + index * 2);
+        messages.set(SESSION_A, [...messages.get(SESSION_A)!, ...appended]);
+        overrides.newerCursor = index === 0 ? 'newer-1' : null;
+        container.setScrollHeight(index === 0 ? 1060 : 1400);
+        resolve({ slot: store.getSessionSlot(sessionId), appendedCount: appended.length });
+      });
+    }));
+
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const pane = container.element;
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: false });
+    });
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+    });
+
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchNewer.mock.calls.length, 1);
+
+    await act(async () => {
+      pendingPages.shift()?.();
+      await Promise.resolve();
+    });
+    assert.equal(
+      pane.scrollTop,
+      560,
+      'a 60px appended page consumes only 60px of the parked 240px',
+    );
+
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchNewer.mock.calls.length, 2);
+
+    await act(async () => {
+      pendingPages.shift()?.();
+      await Promise.resolve();
+    });
+    assert.equal(
+      pane.scrollTop,
+      860,
+      'the next page applies the 180px remainder plus the new 120px notch',
+    );
+  });
+
+  it('keeps newer wheel travel parked during an older response and resumes the newer page', async () => {
+    const tail = buildMessages(20);
+    const older = buildMessages(20).map((message, index) => ({
+      ...message,
+      id: `older-${index}`,
+    }));
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, tail]]);
+    const overrides: SlotOverrides = {
+      hasMore: true,
+      total: 100,
+      newerCursor: 'newer-1',
+    };
+    const store = createStore(messages, overrides);
+    let landOlder: (() => void) | null = null;
+    store.fetchMore.mockImplementationOnce(() => new Promise((resolve) => {
+      landOlder = () => {
+        messages.set(SESSION_A, [...older, ...messages.get(SESSION_A)!]);
+        container.setScrollHeight(1500);
+        resolve({
+          slot: {
+            fetchedAt: 1,
+            status: 'idle' as const,
+            total: 100,
+            hasMore: true,
+            offset: 40,
+            turnPageInfo: {
+              mode: 'turns' as const,
+              snapshotVersion: 'snapshot-1',
+              nextCursor: null,
+              newerCursor: 'newer-1',
+              partial: { older: false, newer: false },
+            },
+          },
+          prependedCount: older.length,
+        });
+      };
+    }));
+    let landNewer: (() => void) | null = null;
+    store.fetchNewer.mockImplementation((sessionId: string) => new Promise((resolve) => {
+      landNewer = () => {
+        const appended = buildMessages(24).slice(20);
+        messages.set(SESSION_A, [...messages.get(SESSION_A)!, ...appended]);
+        overrides.newerCursor = null;
+        container.setScrollHeight(1800);
+        resolve({ slot: store.getSessionSlot(sessionId), appendedCount: appended.length });
+      };
+    }));
+
+    const container = createContainer(1000, 500);
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const pane = container.element;
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: false });
+    });
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+    });
+
+    pane.scrollTop = 0;
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchMore.mock.calls.length, 1);
+
+    // While the older page is on the wire the reader reverses to the window
+    // bottom: the first downward wheel withdraws the older travel, the next two
+    // park 240px for the newer page (the pager lock blocks starting it now).
+    pane.scrollTop = 500;
+    act(() => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+    });
+    assert.equal(store.fetchNewer.mock.calls.length, 0);
+
+    await act(async () => {
+      landOlder?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(
+      store.fetchNewer.mock.calls.length,
+      1,
+      'once the older restore commits, the parked newer page request starts',
+    );
+
+    await act(async () => {
+      landNewer?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(
+      pane.scrollTop,
+      1240,
+      'the newer commit replays the 240px parked during the older request',
+    );
+  });
+
+  it('keeps older wheel travel parked during a newer response and resumes the older page', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(2)]]);
+    const overrides: SlotOverrides = {
+      hasMore: true,
+      total: 100,
+      newerCursor: 'newer-1',
+    };
+    const store = createStore(messages, overrides);
+    let landNewer: (() => void) | null = null;
+    store.fetchNewer.mockImplementation((sessionId: string) => new Promise((resolve) => {
+      landNewer = () => {
+        const appended = buildMessages(4).slice(2);
+        messages.set(SESSION_A, [...messages.get(SESSION_A)!, ...appended]);
+        overrides.newerCursor = null;
+        container.setScrollHeight(1060);
+        resolve({ slot: store.getSessionSlot(sessionId), appendedCount: appended.length });
+      };
+    }));
+    const older = buildMessages(10).map((message, index) => ({
+      ...message,
+      id: `older-${index}`,
+    }));
+    let landOlder: (() => void) | null = null;
+    store.fetchMore.mockImplementationOnce(() => new Promise((resolve) => {
+      landOlder = () => {
+        messages.set(SESSION_A, [...older, ...messages.get(SESSION_A)!]);
+        container.setScrollHeight(1060 + 500);
+        resolve({
+          slot: {
+            fetchedAt: 1,
+            status: 'idle' as const,
+            total: 100,
+            hasMore: false,
+            offset: messages.get(SESSION_A)!.length,
+            turnPageInfo: null,
+          },
+          prependedCount: older.length,
+        });
+      };
+    }));
+
+    const container = createContainer(1000, 500);
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const pane = container.element;
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: false });
+    });
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+    });
+
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchNewer.mock.calls.length, 1);
+
+    // The reader reverses to the top while the newer page is in flight: the
+    // first upward wheel withdraws the newer travel, the next two park 240px.
+    pane.scrollTop = 0;
+    act(() => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+    });
+    assert.equal(store.fetchMore.mock.calls.length, 0);
+
+    await act(async () => {
+      landNewer?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(
+      store.fetchMore.mock.calls.length,
+      1,
+      'once the newer commit lands, the parked older page request starts',
+    );
+
+    await act(async () => {
+      landOlder?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(
+      pane.scrollTop,
+      260,
+      'the older commit replays the 240px parked during the newer request',
+    );
+  });
 });
 
 describe('render-window growth restore', () => {
@@ -3847,5 +4683,573 @@ describe('older-history restore', () => {
       'the row on screen when the page arrived must stay where it was, not jump back to where it was at the request',
     );
     pane.remove();
+  });
+});
+
+describe('pagination transaction ownership', () => {
+  it('resumes the opposite page after a zero-row response with no window commit', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(20)]]);
+    const overrides: SlotOverrides = {
+      hasMore: true,
+      total: 100,
+      newerCursor: 'newer-1',
+    };
+    const store = createStore(messages, overrides);
+    let landOlder: (() => void) | null = null;
+    store.fetchMore.mockImplementationOnce(() => new Promise((resolve) => {
+      landOlder = () => resolve({
+        slot: store.getSessionSlot(SESSION_A),
+        prependedCount: 0,
+      });
+    }));
+
+    const container = createContainer(1000, 500);
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const pane = container.element;
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: false });
+    });
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+    });
+
+    pane.scrollTop = 0;
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchMore.mock.calls.length, 1);
+
+    // Reverse to the window bottom while the older page is in flight: the
+    // first wheel withdraws older travel and the next two park newer travel.
+    pane.scrollTop = 500;
+    act(() => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+    });
+    assert.equal(store.fetchNewer.mock.calls.length, 0);
+
+    await act(async () => {
+      landOlder?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(
+      store.fetchNewer.mock.calls.length,
+      1,
+      'a zero-row older response still resumes the newer wheel parked during it',
+    );
+    container.element.remove();
+  });
+
+  it('drops a page aborted by deactivation and releases its loading lock', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(20)]]);
+    const overrides: SlotOverrides = { hasMore: true, total: 100 };
+    const store = createStore(messages, overrides);
+    let landOlder: (() => void) | null = null;
+    store.fetchMore.mockImplementationOnce(() => new Promise((resolve) => {
+      landOlder = () => resolve({
+        slot: store.getSessionSlot(SESSION_A),
+        prependedCount: 20,
+      });
+    }));
+
+    const container = createContainer(1000, 500);
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const pane = container.element;
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+    });
+
+    pane.scrollTop = 0;
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchMore.mock.calls.length, 1);
+
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: false });
+    });
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+    });
+
+    await act(async () => {
+      landOlder?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(
+      result.current.visibleMessageCount,
+      100,
+      'the aborted response must not widen the render window',
+    );
+    assert.equal(result.current.isLoadingMoreMessages, false, 'the loading lock was released');
+
+    pane.scrollTop = 0;
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      await Promise.resolve();
+    });
+    assert.equal(
+      store.fetchMore.mock.calls.length,
+      2,
+      'a fresh gesture can start another page after the stale response settles',
+    );
+    container.element.remove();
+  });
+
+  it('does not start load-all while a paged request owns the loading lock', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(20)]]);
+    const overrides: SlotOverrides = { hasMore: true, total: 100 };
+    const store = createStore(messages, overrides);
+    let landOlder: (() => void) | null = null;
+    store.fetchMore.mockImplementationOnce(() => new Promise((resolve) => {
+      landOlder = () => resolve({
+        slot: store.getSessionSlot(SESSION_A),
+        prependedCount: 0,
+      });
+    }));
+
+    const container = createContainer(1000, 500);
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const pane = container.element;
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: false });
+    });
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+    });
+
+    pane.scrollTop = 0;
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchMore.mock.calls.length, 1);
+    store.fetchFromServer.mockClear();
+
+    await act(async () => {
+      void result.current.loadAllMessages();
+      await Promise.resolve();
+    });
+    assert.equal(
+      store.fetchFromServer.mock.calls.length,
+      0,
+      'load-all must not share the page lock while a paged request is in flight',
+    );
+
+    await act(async () => {
+      landOlder?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(result.current.isLoadingAllMessages, false);
+
+    store.fetchFromServer.mockClear();
+    await act(async () => {
+      void result.current.loadAllMessages();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(
+      store.fetchFromServer.mock.calls.length,
+      1,
+      'load-all can start once the page request releases the lock',
+    );
+    container.element.remove();
+  });
+
+  it('switches sessions without waiting for the old page and keeps the new lock intact', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([
+      [SESSION_A, buildMessages(20)],
+      [SESSION_B, buildMessages(20)],
+    ]);
+    const overrides: SlotOverrides = { hasMore: true, total: 100 };
+    const store = createStore(messages, overrides);
+    let landA: (() => void) | null = null;
+    let landB: (() => void) | null = null;
+    store.fetchMore.mockImplementation((sessionId: string) => new Promise((resolve) => {
+      const land = () => resolve({
+        slot: store.getSessionSlot(sessionId),
+        prependedCount: 20,
+      });
+      if (sessionId === SESSION_A) landA = land;
+      else landB = land;
+    }));
+
+    const container = createContainer(1000, 500);
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const pane = container.element;
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: false });
+    });
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+    });
+
+    pane.scrollTop = 0;
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchMore.mock.calls.length, 1);
+    assert.equal(store.fetchMore.mock.calls[0]?.[0], SESSION_A);
+    const optionsA = (store.fetchMore.mock.calls[0] as unknown as [
+      string,
+      { canRequest?: () => boolean },
+    ])[1];
+    assert.equal(optionsA.canRequest?.(), true);
+
+    await act(async () => {
+      rerender({ session: { id: SESSION_B } as ProjectSession, isActive: true });
+      await Promise.resolve();
+    });
+    assert.equal(result.current.hasMoreMessages, true, 'the next session has older pages');
+    assert.equal(optionsA.canRequest?.(), false, 'leaving the session invalidates its request');
+
+    pane.scrollTop = 0;
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      await Promise.resolve();
+    });
+    assert.equal(
+      store.fetchMore.mock.calls.length,
+      2,
+      'the next session pages without waiting for the abandoned request',
+    );
+    assert.equal(store.fetchMore.mock.calls[1]?.[0], SESSION_B);
+    assert.equal(result.current.isLoadingMoreMessages, true);
+    const optionsB = (store.fetchMore.mock.calls[1] as unknown as [
+      string,
+      { canRequest?: () => boolean },
+    ])[1];
+
+    await act(async () => {
+      landA?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(optionsB.canRequest?.(), true);
+    assert.equal(
+      result.current.isLoadingMoreMessages,
+      true,
+      'the old response must not release the new session\'s loading lock',
+    );
+    assert.equal(result.current.visibleMessageCount, 100, 'nor widen its render window');
+
+    await act(async () => {
+      landB?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(result.current.isLoadingMoreMessages, false);
+    assert.equal(result.current.visibleMessageCount, 120);
+    container.element.remove();
+  });
+
+  it('keeps a same-session request exclusive across deactivation and recovery', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(20)]]);
+    const overrides: SlotOverrides = { hasMore: true, total: 100 };
+    const store = createStore(messages, overrides);
+    const lands: Array<() => void> = [];
+    store.fetchMore.mockImplementation(() => new Promise((resolve) => {
+      lands.push(() => resolve({
+        slot: store.getSessionSlot(SESSION_A),
+        prependedCount: 20,
+      }));
+    }));
+
+    const container = createContainer(1000, 500);
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const pane = container.element;
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: false });
+    });
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+    });
+
+    pane.scrollTop = 0;
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchMore.mock.calls.length, 1);
+
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: false });
+    });
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+    });
+
+    pane.scrollTop = 0;
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      await Promise.resolve();
+    });
+    assert.equal(
+      store.fetchMore.mock.calls.length,
+      2,
+      'reactivation can page immediately without waiting for the aborted request',
+    );
+    const optionsOld = (store.fetchMore.mock.calls[0] as unknown as [
+      string,
+      { canRequest?: () => boolean },
+    ])[1];
+    const optionsNew = (store.fetchMore.mock.calls[1] as unknown as [
+      string,
+      { canRequest?: () => boolean },
+    ])[1];
+    assert.equal(optionsOld.canRequest?.(), false);
+    assert.equal(optionsNew.canRequest?.(), true);
+
+    await act(async () => {
+      lands[0]?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(
+      result.current.isLoadingMoreMessages,
+      true,
+      'the aborted response must not release the new request\'s lock',
+    );
+    assert.equal(result.current.visibleMessageCount, 100);
+    assert.equal(optionsNew.canRequest?.(), true);
+
+    await act(async () => {
+      lands[1]?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(result.current.isLoadingMoreMessages, false);
+    assert.equal(result.current.visibleMessageCount, 120);
+    container.element.remove();
+  });
+
+  it('does not replay a consumed completion on a later unrelated commit', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(20)]]);
+    const overrides: SlotOverrides = {
+      hasMore: true,
+      total: 100,
+      newerCursor: 'newer-1',
+    };
+    const store = createStore(messages, overrides);
+    let landOlder: (() => void) | null = null;
+    store.fetchMore.mockImplementationOnce(() => new Promise((resolve) => {
+      landOlder = () => resolve({
+        slot: store.getSessionSlot(SESSION_A),
+        prependedCount: 0,
+      });
+    }));
+
+    const container = createContainer(1000, 500);
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const pane = container.element;
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: false });
+    });
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+    });
+
+    pane.scrollTop = 0;
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchMore.mock.calls.length, 1);
+
+    // Park newer travel while the older request is in flight.
+    pane.scrollTop = 500;
+    act(() => {
+      for (let index = 0; index < 3; index += 1) {
+        pane.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+      }
+    });
+    // Complete away from the bottom so the completion's one-shot resume cannot run.
+    pane.scrollTop = 200;
+    await act(async () => {
+      landOlder?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchNewer.mock.calls.length, 0);
+
+    // A later unrelated commit at the bottom must not replay the consumed completion.
+    pane.scrollTop = 500;
+    act(() => {
+      result.current.setIsUserScrolledUp(false);
+    });
+    assert.equal(
+      store.fetchNewer.mock.calls.length,
+      0,
+      'an old completion must not drive a later commit\'s resume',
+    );
+    container.element.remove();
+  });
+
+  it('clears a pending restore and page lock when the container disappears', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(20)]]);
+    const overrides: SlotOverrides = { hasMore: true, total: 100 };
+    const store = createStore(messages, overrides);
+    let landOlder: (() => void) | null = null;
+    store.fetchMore.mockImplementationOnce(() => new Promise((resolve) => {
+      landOlder = () => resolve({
+        slot: store.getSessionSlot(SESSION_A),
+        prependedCount: 20,
+      });
+    }));
+
+    const container = createContainer(1000, 500);
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    let pane = container.element;
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: false });
+    });
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+    });
+
+    pane.scrollTop = 0;
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      await Promise.resolve();
+    });
+    assert.equal(store.fetchMore.mock.calls.length, 1);
+
+    container.setScrollHeight(1500);
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = null;
+    await act(async () => {
+      landOlder?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(
+      result.current.isLoadingMoreMessages,
+      false,
+      'a commit with no container must release the page lock',
+    );
+
+    container.writes.length = 0;
+    pane = container.element;
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    act(() => {
+      result.current.setIsUserScrolledUp(false);
+    });
+    assert.equal(
+      container.writes.includes(500),
+      false,
+      'the abandoned restore must not replay on the remounted container',
+    );
+    container.element.remove();
+  });
+
+  it('drops parked wheel travel when the container disappears', async () => {
+    const messages = new Map<string, NormalizedMessage[]>([[SESSION_A, buildMessages(20)]]);
+    const overrides: SlotOverrides = {
+      hasMore: true,
+      total: 100,
+      newerCursor: 'newer-1',
+    };
+    const store = createStore(messages, overrides);
+    let landOlder: (() => void) | null = null;
+    store.fetchMore.mockImplementationOnce(() => new Promise((resolve) => {
+      landOlder = () => resolve({
+        slot: store.getSessionSlot(SESSION_A),
+        prependedCount: 0,
+      });
+    }));
+
+    const container = createContainer(1000, 500);
+    const { result, rerender } = await renderChatSessionState({
+      session: { id: SESSION_A } as ProjectSession,
+      store,
+    });
+    const pane = container.element;
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    await act(async () => undefined);
+    act(() => {
+      result.current.setIsUserScrolledUp(true);
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: false });
+    });
+    act(() => {
+      rerender({ session: { id: SESSION_A } as ProjectSession, isActive: true });
+    });
+
+    pane.scrollTop = 0;
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      await Promise.resolve();
+    });
+    pane.scrollTop = 500;
+    act(() => {
+      for (let index = 0; index < 3; index += 1) {
+        pane.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+      }
+    });
+
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = null;
+    await act(async () => {
+      landOlder?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    pane.scrollTop = 500;
+    (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = pane;
+    act(() => {
+      result.current.setIsUserScrolledUp(false);
+    });
+    assert.equal(
+      store.fetchNewer.mock.calls.length,
+      0,
+      'wheel travel parked before the container vanished must not resume after remount',
+    );
+    container.element.remove();
   });
 });

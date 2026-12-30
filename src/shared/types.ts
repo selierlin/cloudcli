@@ -1455,6 +1455,23 @@ export type McpCatalogResyncResult = {
   providers: McpCatalogResyncProviderSummary[];
 };
 
+/** The passphrase-encrypted transfer token for copying MCP catalog entries to another CloudCLI server, plus how many entries it carries. */
+export type McpCatalogExportResult = {
+  token: string;
+  count: number;
+};
+
+/** How an MCP catalog import treats an entry whose name already exists in the target catalog. */
+export type McpCatalogImportConflict = 'skip' | 'overwrite';
+
+/** What an import wrote or skipped: redacted catalog entries, skipped conflict names, the per-harness projection outcomes, and harnesses whose switches were ignored because they are not installed here. */
+export type McpCatalogImportResult = {
+  entries: McpCatalogEntry[];
+  skipped: string[];
+  outcomes: McpCatalogProjectionOutcome[];
+  ignoredProviders: McpProvider[];
+};
+
 /** Whether the MCP server form is being filled in field by field or pasted in as raw JSON, which selects the form's input mode. */
 type McpImportMode = 'form' | 'json';
 
@@ -1727,6 +1744,13 @@ export type ProviderCliUpdateResult = {
 
 /** One lightweight user-turn entry returned by the session outline endpoint. */
 export type SessionOutlineItem = {
+  timestamp: string;
+  snippet: string;
+};
+
+/** The transcript message the chat last landed on for a jump; shared by the chat and workspace state so the quick-settings outline can mark the current entry. */
+export type OutlineJumpTarget = {
+  sessionId: string;
   timestamp: string;
   snippet: string;
 };
