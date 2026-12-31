@@ -8,7 +8,8 @@ import type { Project, RecentConversationListItem } from '@/shared/types';
 import SidebarNewConversation from '@/modules/sidebar/SidebarNewConversation';
 
 /**
- * #1686: the Conversations tab listed chats and had no way to start one.
+ * #1686: the Conversations tab's new-session bar starts a chat in the open
+ * project, or in the project used last when none is open.
  */
 
 const t = ((key: string, options?: string | { defaultValue?: string; project?: string }) => {
@@ -42,7 +43,7 @@ const renderRow = (overrides: Partial<Parameters<typeof SidebarNewConversation>[
       selectedProject={null}
       recentConversations={[]}
       hasLoadedRecentConversations
-      onNewSession={(target) => started.push(target.displayName)}
+      onNewSession={(target) => started.push(target.displayName || target.fullPath)}
       onShowAllProjects={() => started.push('(all projects)')}
       t={t}
       {...overrides}
@@ -178,4 +179,22 @@ test('offers no menu for a single project, and nothing at all without one', () =
     <SidebarNewConversation projects={[]} selectedProject={null} recentConversations={[]} hasLoadedRecentConversations onNewSession={() => {}} onShowAllProjects={() => {}} t={t} />,
   );
   assert.equal(container.innerHTML, '');
+});
+
+test('a project without a display name is named by its path', () => {
+  const nameless = { projectId: 'p-nameless', fullPath: '/home/dev/nameless' } as Project;
+  const started = renderRow({ projects: [nameless], selectedProject: nameless });
+
+  fireEvent.click(startButton('/home/dev/nameless'));
+
+  assert.deepEqual(started, ['/home/dev/nameless']);
+});
+
+test('a project without a display name is named by its path in the menu too', () => {
+  const nameless = { projectId: 'p-nameless', fullPath: '/home/dev/nameless' } as Project;
+  renderRow({ projects: [api, nameless], selectedProject: api, recentConversations: [] });
+
+  fireEvent.click(screen.getByRole('button', { name: 'New Session in another project' }));
+
+  assert.deepEqual(screen.getAllByRole('menuitem').map((item) => item.textContent), ['/home/dev/nameless']);
 });

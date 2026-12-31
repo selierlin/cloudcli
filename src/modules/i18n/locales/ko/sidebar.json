@@ -173,9 +173,8 @@
     "restartRequired": "업데이트가 설치됨 — 적용하려면 서버를 재시작하세요"
   },
   "recent": {
-    "pinnedTitle": "고정된 대화",
-    "unpinnedTitle": "최근 대화",
-    "newSession": "새 세션",
+    "pinnedTitle": "고정됨",
+    "totalCount": "대화 총 {{count}}개",
     "newSessionIn": "{{project}}에서 새 세션",
     "newSessionChooseProject": "다른 프로젝트에서 새 세션",
     "newSessionAllProjects": "모든 프로젝트",

@@ -227,13 +227,12 @@
     "noMatchingSessions": "No running sessions match this search."
   },
   "recent": {
-    "newSession": "New Session",
     "newSessionIn": "New Session in {{project}}",
     "newSessionChooseProject": "New Session in another project",
     "newSessionAllProjects": "All projects",
     "title": "Recent conversations",
-    "pinnedTitle": "Pinned conversations",
-    "unpinnedTitle": "Recent conversations",
+    "pinnedTitle": "Pinned",
+    "totalCount": "{{count}} conversations",
     "emptyTitle": "No conversations yet",
     "emptyDescription": "Your most recently updated conversations will appear here.",
     "loadFailed": "Could not load recent conversations",

@@ -174,9 +174,8 @@
     "restartRequired": "更新が適用されていません。サーバーを再起動してください"
   },
   "recent": {
-    "pinnedTitle": "固定された会話",
-    "unpinnedTitle": "最近の会話",
-    "newSession": "新しいセッション",
+    "pinnedTitle": "固定",
+    "totalCount": "会話 {{count}} 件",
     "newSessionIn": "{{project}} で新しいセッション",
     "newSessionChooseProject": "別のプロジェクトで新しいセッション",
     "newSessionAllProjects": "すべてのプロジェクト",

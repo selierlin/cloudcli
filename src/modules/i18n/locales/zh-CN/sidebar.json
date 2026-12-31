@@ -234,9 +234,8 @@
   },
   "recent": {
     "title": "最近的对话",
-    "pinnedTitle": "已置顶的对话",
-    "unpinnedTitle": "最近的对话",
-    "newSession": "新建会话",
+    "pinnedTitle": "已置顶",
+    "totalCount": "共 {{count}} 个对话",
     "newSessionIn": "在 {{project}} 中新建会话",
     "newSessionChooseProject": "在其他项目中新建会话",
     "newSessionAllProjects": "所有项目",

@@ -119,8 +119,6 @@ const renderList = (
       onDeleteSession={noop}
       onRequestBatchArchive={noop}
       projects={projects}
-      selectedProject={null}
-      onNewSession={noop}
       t={t}
     />
   );

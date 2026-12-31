@@ -71,8 +71,6 @@ const renderList = (
     onDeleteSession={noop}
     onRequestBatchArchive={noop}
     projects={[]}
-    selectedProject={null}
-    onNewSession={noop}
     t={t}
   />,
 );
@@ -174,7 +172,7 @@ test('collapsing a parent hides its children and the collapse survives a title u
     attentionSessions={new Map<string, SessionAttentionLevel>()} currentTime={NOW}
     onConversationSelect={noop} onLoadMore={noop} onRetry={noop}
     onRenameSession={noop} onTogglePinned={noop} onArchiveSession={noop} onDeleteSession={noop}
-    onRequestBatchArchive={noop} projects={[]} selectedProject={null} onNewSession={noop}
+    onRequestBatchArchive={noop} projects={[]}
     t={t}
   />);
   assert.deepEqual(Array.from(container.querySelectorAll('[data-session-id]')).map((row) => row.getAttribute('data-session-id')), ['parent']);

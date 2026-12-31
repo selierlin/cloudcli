@@ -61,7 +61,10 @@ function scrollSentinelIntoView(isIntersecting = true): void {
   });
 }
 
-const t = ((key: string, fallback?: string) => fallback ?? key) as unknown as SidebarProjectListProps['t'];
+const t = ((key: string, fallback?: string | { count: number }, options?: { count: number }) => {
+  if (typeof fallback === 'string') return fallback.replace('{{count}}', String(options?.count));
+  return fallback?.count === undefined ? key : `${key} ${fallback.count}`;
+}) as unknown as SidebarProjectListProps['t'];
 const NOW = new Date('2026-08-21T10:00:00.000Z');
 const noop = () => {};
 
@@ -107,8 +110,6 @@ function renderList(state: ListState, onLoadMore: () => void) {
       onDeleteSession={noop}
       onRequestBatchArchive={noop}
       projects={[]}
-      selectedProject={null}
-      onNewSession={noop}
       t={t}
     />
   );
@@ -219,4 +220,29 @@ test('without IntersectionObserver the list keeps the load button', () => {
 
   fireEvent.click(screen.getByText('Load older conversations'));
   assert.equal(onLoadMore.mock.calls.length, 1);
+});
+
+test.each([0, 1, 2])('two conversations with %i pinned show only the applicable grouping', (pins) => {
+  const items = conversations(2).map((item, index) => ({ ...item, isPinned: index < pins }));
+  renderList({ items }, noop);
+  assert.ok(screen.getByText('Recent conversations'));
+  assert.equal(screen.queryAllByText('Pinned').length, pins ? 1 : 0);
+  assert.equal(screen.queryAllByRole('separator').length, pins === 1 ? 1 : 0);
+  const pill = screen.getByLabelText('100 conversations');
+  assert.equal(pill.title, '100 conversations');
+  assert.equal(pill.textContent, '100');
+});
+
+test('the header owns selection feedback and cancel while managing', () => {
+  renderList({ items: conversations(2) }, noop);
+  const header = screen.getByText('Recent conversations').parentElement!;
+  fireEvent.click(screen.getByText('sessions.manageSessions'));
+  assert.ok(header.contains(screen.getByText('sessions.selectedCount 0')));
+  fireEvent.click(screen.getByText('sessions.selectAll'));
+  assert.ok(header.contains(screen.getByText('sessions.selectedCount 2')));
+  const cancel = screen.getByText('actions.cancel');
+  assert.ok(header.contains(cancel));
+  fireEvent.click(cancel);
+  assert.ok(screen.getByText('sessions.manageSessions'));
+  assert.equal(screen.queryByText('sessions.deselectAll'), null);
 });

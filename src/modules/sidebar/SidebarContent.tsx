@@ -1313,22 +1313,26 @@ export default function SidebarContent({
         t={t}
       />
 
+      {/* Outside the scroller so it stays reachable while the list scrolls;
+          the one-character case still shows the list, so wait for the search
+          itself rather than any typed text. */}
+      {searchMode === 'conversations' && !showConversationSearch && (
+        <SidebarNewConversation
+          projects={sortedProjects}
+          selectedProject={projectListProps.selectedProject}
+          recentConversations={recentConversations}
+          hasLoadedRecentConversations={hasRecentConversationsSettled}
+          onNewSession={projectListProps.onNewSession}
+          onShowAllProjects={() => onSearchModeChange('projects')}
+          t={t}
+        />
+      )}
+
       {/* The right inset lives on the far side of the scroller, so a classic
           bar inset by it would leave a strip of bare background between itself
           and the sidebar's edge. Keeping only the left inset puts the bar flush
           against that edge, and the rows gain back the six pixels. */}
       <ScrollArea ref={autoHideScrollbarRef} className="flex-1 overflow-y-auto overscroll-contain md:py-2 md:pl-1.5">
-        {searchMode === 'conversations' && !searchFilter.trim() && (
-          <SidebarNewConversation
-            projects={sortedProjects}
-            selectedProject={projectListProps.selectedProject}
-            recentConversations={recentConversations}
-            hasLoadedRecentConversations={hasRecentConversationsSettled}
-            onNewSession={projectListProps.onNewSession}
-            onShowAllProjects={() => onSearchModeChange('projects')}
-            t={t}
-          />
-        )}
         {searchMode === 'scheduledTasks' ? (
           <ScheduledTaskSidebarPanel />
         ) : showConversationSearch ? (
@@ -1517,8 +1521,6 @@ export default function SidebarContent({
             onForkSession={onForkRecentSession}
             onRequestBatchArchive={onRequestBatchArchive}
             projects={projectListProps.projects}
-            selectedProject={projectListProps.selectedProject}
-            onNewSession={projectListProps.onNewSession}
             t={t}
           />
         ) : searchMode === 'running' ? (

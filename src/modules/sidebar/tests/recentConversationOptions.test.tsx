@@ -76,8 +76,6 @@ const renderList = (overrides: {
     onForkSession={overrides.onForkSession}
     onRequestBatchArchive={noop}
     projects={[]}
-    selectedProject={null}
-    onNewSession={noop}
     t={t}
   />,
 );

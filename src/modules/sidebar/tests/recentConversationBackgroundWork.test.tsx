@@ -69,8 +69,6 @@ const renderList = (conversations: RecentConversationListItem[], state: RowState
     onDeleteSession={noop}
     onRequestBatchArchive={noop}
     projects={[]}
-    selectedProject={null}
-    onNewSession={noop}
     t={t}
   />,
 );

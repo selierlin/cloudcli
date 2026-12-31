@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, MouseEvent } from 'react';
-import { Check, ChevronRight, Folder, Loader2, MessageSquare, MoreHorizontal, Pin, Plus } from 'lucide-react';
+import { Check, ChevronRight, Loader2, MessageSquare, MoreHorizontal, Pin } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
-import { ActionMenu, Button, LLMProviderLogo } from '@/shared/ui';
+import { Button, LLMProviderLogo } from '@/shared/ui';
 import { SESSION_OWNERSHIP_DRAG_MIME } from '@/shared/constants';
 import { cn, formatCompactAge } from '@/shared/utils';
 import type { LLMProvider, Project, ProjectSession, RecentConversationListItem, SessionAttentionLevel, SessionWithProvider } from '@/shared/types';
@@ -44,11 +44,8 @@ type SidebarRecentConversationsProps = {
   /** Branches this session into an independent one; absent when its provider cannot. */
   onForkSession?: (session: SessionWithProvider) => void;
   onRequestBatchArchive: (sessionIds: string[], onCompleted: (archivedSessionIds: string[]) => void) => void;
-  /** Active projects, used by the new-session entry when no project is selected. */
+  /** Active projects, used to tell which sessions already own children. */
   projects: Project[];
-  /** The projects state keeps this synced to the session open in the chat window. */
-  selectedProject: Project | null;
-  onNewSession: (project: Project) => void;
   t: TFunction;
 };
 
@@ -557,8 +554,6 @@ export default function SidebarRecentConversations({
   onForkSession,
   onRequestBatchArchive,
   projects,
-  selectedProject,
-  onNewSession,
   t,
 }: SidebarRecentConversationsProps) {
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
@@ -740,46 +735,6 @@ export default function SidebarRecentConversations({
     setSelectedSessionIds(new Set());
   };
 
-  // New-session entry for the conversations tab. The projects state keeps
-  // `selectedProject` synced to the session open in the chat window, so it is
-  // the session's owning project whenever one is open; without one, fall back
-  // to picking a project from the menu.
-  const renderNewSessionControl = () => {
-    if (selectedProject) {
-      return (
-        <button
-          type="button"
-          title={t('sessions.newSession')}
-          aria-label={t('sessions.newSession')}
-          className="flex h-7 w-7 flex-none items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          onClick={() => onNewSession(selectedProject)}
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </button>
-      );
-    }
-
-    return (
-      <ActionMenu
-        label={t('sessions.newSession')}
-        ariaLabel={t('sessions.newSession')}
-        icon={Plus}
-        iconOnly
-        portal
-        variant="ghost"
-        size="sm"
-        disabled={projects.length === 0}
-        triggerClassName="h-7 w-7 text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:size-3.5"
-        items={projects.map((project) => ({
-          key: project.projectId,
-          label: project.displayName || project.fullPath || project.path || project.projectId,
-          icon: Folder,
-          onSelect: () => onNewSession(project),
-        }))}
-      />
-    );
-  };
-
   const requestBatchArchive = () => {
     onRequestBatchArchive([...selectedSessionIds], (archivedSessionIds) => {
       const archivedSessionIdSet = new Set(archivedSessionIds);
@@ -929,10 +884,11 @@ export default function SidebarRecentConversations({
         <p className="mt-1 text-xs text-muted-foreground">
           {t('recent.emptyDescription', 'Your most recently updated conversations will appear here.')}
         </p>
-        <div className="mt-3 flex justify-center">{renderNewSessionControl()}</div>
       </div>
     );
   }
+
+  const totalLabel = t('recent.totalCount', '{{count}} conversations', { count: total });
 
   return (
     <div
@@ -942,35 +898,39 @@ export default function SidebarRecentConversations({
       onDragLeave={handleListDragLeave}
       onDrop={handleListDrop}
     >
-      {/* Sticky so the new-session and manage controls stay reachable while the
-          list scrolls. The opaque background keeps rows from showing through;
-          the negative margin cancels the list's `px-1` so the stuck header
-          covers the full width, with `px-3` restoring the original inset. */}
-      <div className="sticky top-0 z-10 -mx-1 flex items-center justify-between border-b border-border/30 bg-background px-3 pb-1.5 pt-0.5">
-        <span className="text-[11px] font-medium text-muted-foreground">
+      {/* Sticky so the manage control stays reachable while the list scrolls.
+          The opaque background keeps rows from showing through; the negative
+          margin cancels the list's `px-1` so the stuck header covers the full
+          width, with `px-3` restoring the original inset. */}
+      <div className="sticky top-0 z-10 -mx-1 mb-1.5 flex items-center gap-1.5 border-b border-border/30 bg-background px-3 pb-1.5 pt-0.5">
+        <span className="min-w-0 truncate text-xs font-medium text-foreground">
           {t('recent.title', 'Recent conversations')}
         </span>
-        <div className="flex items-center gap-2">
-          <span className="text-[10px] tabular-nums text-muted-foreground/70">{total}</span>
-          {renderNewSessionControl()}
-          {!isManaging && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 px-2 text-[11px]"
-              onClick={() => setIsManaging(true)}
-            >
-              {t('sessions.manageSessions')}
-            </Button>
-          )}
+        <span
+          className="rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-[10px] tabular-nums text-muted-foreground"
+          title={totalLabel}
+          aria-label={totalLabel}
+        >
+          {total}
+        </span>
+        <div className="ml-auto flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+          {isManaging && <span>{t('sessions.selectedCount', { count: selectedSessionIds.size })}</span>}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-10 px-2 text-[11px] md:h-7"
+            onClick={isManaging ? exitManaging : () => setIsManaging(true)}
+          >
+            {isManaging ? t('actions.cancel') : t('sessions.manageSessions')}
+          </Button>
         </div>
       </div>
 
       {pinnedConversations.length > 0 && (
-        <div className="mb-2">
+        <div>
           <div className="flex items-center gap-1.5 px-2 pb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground/80">
             <Pin className="h-3 w-3" />
-            {t('recent.pinnedTitle', 'Pinned conversations')}
+            {t('recent.pinnedTitle', 'Pinned')}
           </div>
           <SidebarSessionTree
             rows={pinnedTreeRows}
@@ -989,9 +949,7 @@ export default function SidebarRecentConversations({
       {unpinnedConversations.length > 0 && (
         <div>
           {pinnedConversations.length > 0 && (
-            <div className="px-2 pb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground/80">
-              {t('recent.unpinnedTitle', 'Recent conversations')}
-            </div>
+            <hr className="my-1.5 border-t border-border/30" />
           )}
           <SidebarSessionTree
             rows={unpinnedTreeRows}
@@ -1035,6 +993,7 @@ export default function SidebarRecentConversations({
           areAllSelected={areAllSelectableSessionsSelected}
           onToggleSelectAll={toggleSelectAll}
           onArchive={requestBatchArchive}
+          selectionInHeader
           onCancel={exitManaging}
           t={t}
         />

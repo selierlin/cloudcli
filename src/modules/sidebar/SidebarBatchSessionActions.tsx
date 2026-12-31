@@ -10,6 +10,7 @@ type SidebarBatchSessionActionsProps = {
   onToggleSelectAll: () => void;
   onArchive: () => void;
   onCancel: () => void;
+  selectionInHeader?: boolean;
   permanentDelete?: boolean;
   t: TFunction;
 };
@@ -25,6 +26,7 @@ export default function SidebarBatchSessionActions({
   onToggleSelectAll,
   onArchive,
   onCancel,
+  selectionInHeader = false,
   permanentDelete = false,
   t,
 }: SidebarBatchSessionActionsProps) {
@@ -34,13 +36,15 @@ export default function SidebarBatchSessionActions({
         <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={onToggleSelectAll} disabled={selectableCount === 0}>
           {areAllSelected ? t('sessions.deselectAll') : t('sessions.selectAll')}
         </Button>
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-          {t('sessions.selectedCount', { count: selectedCount })}
-        </span>
+        {!selectionInHeader && (
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            {t('sessions.selectedCount', { count: selectedCount })}
+          </span>
+        )}
         <Button
           variant="destructive"
           size="sm"
-          className="h-8 gap-1.5 px-2 text-xs"
+          className="ml-auto h-8 gap-1.5 px-2 text-xs"
           onClick={onArchive}
           disabled={selectedCount === 0}
         >
@@ -49,9 +53,11 @@ export default function SidebarBatchSessionActions({
             ? t('sessions.deleteSelectedPermanently', { count: selectedCount })
             : t('sessions.archiveSelected', { count: selectedCount })}
         </Button>
-        <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={onCancel}>
-          {t('actions.cancel')}
-        </Button>
+        {!selectionInHeader && (
+          <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={onCancel}>
+            {t('actions.cancel')}
+          </Button>
+        )}
       </div>
     </div>
   );

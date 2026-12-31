@@ -55,11 +55,16 @@ function orderProjectsForNewSession(
   return [...ordered.values()];
 }
 
+/** The label a project goes by on the bar and its menu. */
+function projectLabel(project: Project): string {
+  return project.displayName || project.fullPath || project.path || project.projectId;
+}
+
 /**
- * Rendered by SidebarContent at the top of the Conversations tab, which listed
- * chats and had no way to start one: that took a trip to Projects, opening a
- * project there and pressing its "New Session". The button starts a chat in the
- * project in use; the menu beside it starts one in another.
+ * Rendered by SidebarContent above the conversation list in the Conversations
+ * tab, outside the scroller so it stays reachable while the list scrolls. The
+ * button starts a chat in the project in use; the menu beside it starts one in
+ * another.
  */
 export default function SidebarNewConversation({
   projects,
@@ -85,16 +90,16 @@ export default function SidebarNewConversation({
   const chooseProjectLabel = t('recent.newSessionChooseProject', 'New Session in another project');
 
   return (
-    <div className="flex items-center gap-1 px-1 pb-2" data-testid="conversations-new-session">
+    <div className="flex flex-shrink-0 items-center gap-1 px-1 pb-2 md:pb-0 md:pl-2.5 md:pr-1 md:pt-2" data-testid="conversations-new-session">
       <button
         type="button"
         onClick={() => onNewSession(target)}
-        title={t('recent.newSessionIn', { project: target.displayName, defaultValue: 'New Session in {{project}}' })}
+        title={t('recent.newSessionIn', { project: projectLabel(target), defaultValue: 'New Session in {{project}}' })}
         className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-border/70 bg-background px-3 py-2 text-left text-sm font-medium text-foreground transition-colors hover:bg-accent/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
       >
         <Plus className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
-        <span className="flex-shrink-0">{t('recent.newSession', 'New Session')}</span>
-        <span className="min-w-0 truncate font-normal text-muted-foreground">{target.displayName}</span>
+        <span className="flex-shrink-0">{t('sessions.newSession', 'New Session')}</span>
+        <span className="min-w-0 truncate font-normal text-muted-foreground">{projectLabel(target)}</span>
       </button>
       {others.length > 0 && (
         <ActionMenu
@@ -110,7 +115,7 @@ export default function SidebarNewConversation({
           items={[
             ...others.slice(0, MAX_OTHER_PROJECTS).map((project) => ({
               key: project.projectId,
-              label: project.displayName,
+              label: projectLabel(project),
               icon: Folder,
               onSelect: () => onNewSession(project),
             })),
