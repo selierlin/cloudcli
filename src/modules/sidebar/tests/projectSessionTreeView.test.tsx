@@ -223,6 +223,8 @@ test('Conversations nests a loaded parent under the same tree chrome as Projects
     onRequestBatchArchive={noop} projects={[]}
   />);
   assert.ok(container.querySelector('[data-testid="recent-conversation-tree"]'));
+  assert.equal(container.querySelector('[data-session-id="child"]'), null);
+  fireEvent.click(screen.getByRole('button', { name: 'sessions.expandForks Original' }));
   assert.deepEqual(Array.from(container.querySelectorAll('[data-session-id]')).map((row) => row.getAttribute('data-session-id')),
     ['root', 'child', 'unrelated']);
   assert.equal(container.querySelector('[data-session-id="child"]')?.getAttribute('data-parent-session-id'), 'root');

@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import { Activity, Archive, CalendarClock, Folder, MessageSquare, MoreHorizontal } from 'lucide-react';
+import { Archive, CalendarClock, Folder, MessageSquare, MoreHorizontal } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
@@ -19,7 +19,6 @@ type ModeTab = {
 type SidebarModeTabsProps = {
   searchMode: SidebarSearchMode;
   onSearchModeChange: (mode: SidebarSearchMode) => void;
-  runningSessionsCount: number;
   t: TFunction;
 };
 
@@ -34,21 +33,18 @@ type SidebarModeTabsProps = {
 export default function SidebarModeTabs({
   searchMode,
   onSearchModeChange,
-  runningSessionsCount,
   t,
 }: SidebarModeTabsProps) {
   const tabs: ModeTab[] = [
     { mode: 'projects', label: t('search.modeProjects'), icon: Folder, showLabel: true },
     { mode: 'conversations', label: t('search.modeConversations'), icon: MessageSquare, showLabel: true },
     { mode: 'scheduledTasks', label: t('search.modeScheduledTasks'), icon: CalendarClock, showLabel: false },
-    { mode: 'running', label: t('search.runningTooltip', 'Running sessions'), icon: Activity, showLabel: false },
     { mode: 'archived', label: t('search.archiveOnlyTooltip', 'Archive only'), icon: Archive, showLabel: false },
   ];
 
   const activeIndex = tabs.findIndex((tab) => tab.mode === searchMode);
   const { rowRef, mirrorRef, visibleIndexes } = useTabOverflow(tabs.length, activeIndex);
   const hiddenTabs = tabs.filter((_, index) => !visibleIndexes.includes(index));
-  const runningBadgeText = runningSessionsCount > 99 ? '99+' : String(runningSessionsCount);
   const moreLabel = t('search.modeMore', 'More');
 
   const renderTab = (tab: ModeTab, canGrow: boolean) => {
@@ -68,21 +64,9 @@ export default function SidebarModeTabs({
           isActive
             ? 'bg-card border-border/50 text-foreground shadow-sm dark:bg-accent dark:border-foreground/[0.08] dark:shadow-none'
             : 'text-muted-foreground hover:text-foreground',
-          isActive && tab.mode === 'running' && 'ring-1 ring-emerald-500/15',
         )}
       >
-        {tab.mode === 'running' ? (
-          <span className="relative flex h-3 w-3 items-center justify-center">
-            <Activity className={cn('h-3 w-3', runningSessionsCount > 0 && 'text-emerald-500')} />
-            {runningSessionsCount > 0 && (
-              <span className="absolute -right-2.5 -top-2 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-emerald-500 px-0.5 text-[8px] font-semibold leading-none text-n-white shadow-sm ring-1 ring-background">
-                {runningBadgeText}
-              </span>
-            )}
-          </span>
-        ) : (
-          <Icon className="h-3 w-3" />
-        )}
+        <Icon className="h-3 w-3" />
         {tab.showLabel && <span className="truncate">{tab.label}</span>}
       </button>
     );

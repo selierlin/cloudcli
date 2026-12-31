@@ -10,7 +10,7 @@ import { fitTabsInRow } from '@/modules/sidebar/hooks/useTabOverflow';
  * measuring itself needs a laid-out DOM and is not exercised here.
  */
 
-// Projects, Conversations, Running, Archive, roughly at their rendered widths.
+// Projects, Conversations, Scheduled tasks, Archive, roughly at their rendered widths.
 const WIDTHS = [88, 124, 30, 32];
 const TRIGGER_WIDTH = 30;
 

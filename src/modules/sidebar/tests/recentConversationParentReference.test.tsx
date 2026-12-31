@@ -121,6 +121,7 @@ test('a child whose parent is on the page nests under it and drops the reference
     }),
   ]);
 
+  fireEvent.click(screen.getByRole('button', { name: 'sessions.expandForks' }));
   assert.deepEqual(
     Array.from(container.querySelectorAll('[data-session-id]')).map((row) => row.getAttribute('data-session-id')),
     ['parent', 'child'],
@@ -161,6 +162,7 @@ test('collapsing a parent hides its children and the collapse survives a title u
   ];
   const { container, rerender } = renderList(conversations);
 
+  fireEvent.click(screen.getByRole('button', { name: 'sessions.expandForks' }));
   fireEvent.click(screen.getByRole('button', { name: 'sessions.collapseForks' }));
   assert.deepEqual(Array.from(container.querySelectorAll('[data-session-id]')).map((row) => row.getAttribute('data-session-id')), ['parent']);
 

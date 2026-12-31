@@ -16,7 +16,6 @@ type SidebarHeaderProps = {
   isMobile: boolean;
   isLoading: boolean;
   projectsCount: number;
-  runningSessionsCount: number;
   archivedSessionsCount: number;
   isArchivedSessionsLoading: boolean;
   searchFilter: string;
@@ -69,7 +68,6 @@ export default function SidebarHeader({
   isMobile,
   isLoading,
   projectsCount,
-  runningSessionsCount,
   archivedSessionsCount,
   isArchivedSessionsLoading,
   searchFilter,
@@ -88,7 +86,7 @@ export default function SidebarHeader({
   onShowSettings,
   t,
 }: SidebarHeaderProps) {
-  const showSearchTools = (projectsCount > 0 || runningSessionsCount > 0 || archivedSessionsCount > 0 || isArchivedSessionsLoading) && !isLoading;
+  const showSearchTools = (projectsCount > 0 || archivedSessionsCount > 0 || isArchivedSessionsLoading) && !isLoading;
   // Group actions belong next to the search box, and only where the list they
   // act on is the one on screen.
   const showProjectTools = searchMode === 'projects' && projectsCount > 0;
@@ -96,9 +94,7 @@ export default function SidebarHeader({
     ? t('search.conversationsPlaceholder')
     : searchMode === 'archived'
       ? t('search.archivedPlaceholder', 'Search archived sessions...')
-      : searchMode === 'running'
-        ? t('search.runningPlaceholder', 'Search running sessions...')
-        : t('projects.searchPlaceholder');
+      : t('projects.searchPlaceholder');
 
   return (
     <div className="flex-shrink-0">
@@ -162,7 +158,6 @@ export default function SidebarHeader({
             <SidebarModeTabs
               searchMode={searchMode}
               onSearchModeChange={onSearchModeChange}
-              runningSessionsCount={runningSessionsCount}
               t={t}
             />
             {/* The task list is not searchable, so the box would only be noise. */}
@@ -269,7 +264,6 @@ export default function SidebarHeader({
             <SidebarModeTabs
               searchMode={searchMode}
               onSearchModeChange={onSearchModeChange}
-              runningSessionsCount={runningSessionsCount}
               t={t}
             />
             {showSearchTools && searchMode !== 'scheduledTasks' && (

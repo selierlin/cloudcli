@@ -32,6 +32,10 @@ type SidebarSessionTreeProps = {
    */
   revealSessionIds: Array<string | null | undefined>;
   renderRow: (session: SessionWithProvider, context: SessionTreeRowContext) => ReactNode;
+  /** Keep the selected path visible while the surrounding section is collapsed. */
+  keepRevealed?: boolean;
+  /** Initial state for branches the user has not toggled yet. */
+  defaultCollapsedForks?: boolean;
   /**
    * Draws the collapse column even when this tree has no forks. The pinned and
    * unpinned Conversations sections pass the list-wide answer so the two keep
@@ -53,6 +57,8 @@ export default function SidebarSessionTree({
   rows,
   revealSessionIds,
   renderRow,
+  keepRevealed = false,
+  defaultCollapsedForks = false,
   reserveForkColumn,
   t,
   testId,
@@ -81,15 +87,22 @@ export default function SidebarSessionTree({
   const [treeState, setTreeState] = useState(() => ({
     revealKey,
     targetAncestors,
-    collapsedForks: new Set<string>(),
+    overrides: new Map([...targetAncestors].map((id) => [id, false])),
   }));
-  const { collapsedForks } = treeState;
+  // Unseen branches inherit the default, including parents added by pagination.
+  const collapsedForks = useMemo(() => new Set(rows
+    .filter(({ session, hasChildren }) => hasChildren
+      && !(keepRevealed && targetAncestors.has(session.id))
+      && (treeState.overrides.get(session.id) ?? defaultCollapsedForks))
+    .map(({ session }) => session.id)), [rows, treeState.overrides, defaultCollapsedForks, keepRevealed, targetAncestors]);
 
   if (treeState.revealKey !== revealKey || !sameIds(treeState.targetAncestors, targetAncestors)) {
+    const overrides = new Map(treeState.overrides);
+    for (const id of targetAncestors) overrides.set(id, false);
     setTreeState({
       revealKey,
       targetAncestors,
-      collapsedForks: new Set([...collapsedForks].filter((id) => !targetAncestors.has(id))),
+      overrides,
     });
   }
 
@@ -120,12 +133,11 @@ export default function SidebarSessionTree({
 
   const toggleCollapse = useCallback((sessionId: string) => {
     setTreeState((previous) => {
-      const next = new Set(previous.collapsedForks);
-      if (next.has(sessionId)) next.delete(sessionId);
-      else next.add(sessionId);
-      return { ...previous, collapsedForks: next };
+      const overrides = new Map(previous.overrides);
+      overrides.set(sessionId, !(overrides.get(sessionId) ?? defaultCollapsedForks));
+      return { ...previous, overrides };
     });
-  }, []);
+  }, [defaultCollapsedForks]);
 
   const hasForks = reserveForkColumn ?? rows.some((row) => row.hasChildren);
 
@@ -180,6 +192,7 @@ export default function SidebarSessionTree({
               <button
                 type="button"
                 className="relative flex w-3 flex-shrink-0 items-center justify-center rounded text-foreground/70 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                disabled={keepRevealed && targetAncestors.has(session.id)}
                 aria-expanded={!collapsedForks.has(session.id)}
                 aria-label={collapsedForks.has(session.id)
                   ? t('sessions.expandForks', { session: session.summary || session.name || t('projects.newSession') })

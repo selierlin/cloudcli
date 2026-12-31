@@ -177,6 +177,7 @@ test('dropping on blank space between the rows moves the session back to the top
 test('a child row is not a drop target and does not fall through to the move-out zone', () => {
   const setSessionParent = vi.fn();
   const { container } = renderList(setSessionParent);
+  fireEvent.click(container.querySelector('[data-session-id="a"] button[aria-expanded="false"]')!);
   const data = dragData();
 
   fireEvent.dragStart(rowOf(container, 'b'), { dataTransfer: data });
@@ -251,6 +252,7 @@ test('a cross-project row takes over the highlight from the earlier target', () 
 
 test('rows report whether they can be picked up', () => {
   const { container } = renderList();
+  fireEvent.click(container.querySelector('[data-session-id="a"] button[aria-expanded="false"]')!);
 
   assert.equal(rowOf(container, 'b').getAttribute('draggable'), 'true', 'a plain top-level row drags');
   assert.equal(rowOf(container, 'c').getAttribute('draggable'), 'true', 'a child can be dragged back out');

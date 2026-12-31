@@ -2135,7 +2135,7 @@ export type SidebarProjectListProps = SessionRowActions & {
 export type ThemeMode = 'light' | 'dark' | 'system';
 
 /** Which list the sidebar is currently showing: projects, conversation search results, running sessions or archived items. */
-export type SidebarSearchMode = 'projects' | 'conversations' | 'running' | 'archived' | 'scheduledTasks';
+export type SidebarSearchMode = 'projects' | 'conversations' | 'archived' | 'scheduledTasks';
 
 /**
  * Which paged-history contract the chat store speaks. `turns` is the legacy

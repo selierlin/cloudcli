@@ -29,7 +29,7 @@ test('restores the sidebar section the user last chose', async () => {
 });
 
 test('falls back to projects for a sidebar section this build does not have', async () => {
-  localStorage.setItem('user-preferences', JSON.stringify({ sidebarSearchMode: 'retired-section' }));
+  localStorage.setItem('user-preferences', JSON.stringify({ sidebarSearchMode: 'running' }));
   const { readSidebarSearchMode } = await loadReader();
 
   assert.equal(readSidebarSearchMode(), 'projects');

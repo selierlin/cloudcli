@@ -155,8 +155,6 @@ export function useSidebarController({
       localStorage.setItem(EXPANDED_PROJECTS_STORAGE_KEY, JSON.stringify([...expandedProjects]));
     } catch { /* Keep navigation working when browser storage is unavailable. */ }
   }, [expandedProjects, keepProjectsExpanded, selectedProject?.projectId]);
-  // Running groups start expanded and remember manual collapses independently of Projects.
-  const [collapsedRunningProjects, setCollapsedRunningProjects] = useState<Set<string>>(new Set());
   // Scroll-to-group handoff to SidebarProjectList, raised by locateSelectedProject.
   // The seq lets a second click on the same project scroll again after the user
   // has scrolled away in between; `null` means nothing is pending.
@@ -235,8 +233,6 @@ export function useSidebarController({
   const onRefreshRef = useRef(onRefresh);
 
   const isSidebarCollapsed = !isMobile && !sidebarVisible;
-  const activeSessionIds = activeSessions;
-  const runningSessionsCount = activeSessionIds.size;
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -758,17 +754,6 @@ export function useSidebarController({
   // `projectId` as their identifier after the migration.
   const toggleProject = useCallback(
     (projectId: string) => {
-      if (searchMode === 'running') {
-        setCollapsedRunningProjects((prev) => {
-          const next = new Set(prev);
-          if (!next.delete(projectId)) {
-            next.add(projectId);
-          }
-          return next;
-        });
-        return;
-      }
-
       setExpandedProjects((prev) => {
         const next = keepProjectsExpanded ? new Set(prev) : new Set<string>();
         if (prev.has(projectId)) {
@@ -779,7 +764,7 @@ export function useSidebarController({
         return next;
       });
     },
-    [searchMode, keepProjectsExpanded],
+    [keepProjectsExpanded],
   );
 
   // One-click collapse of every open project group. With the preference on the
@@ -794,11 +779,8 @@ export function useSidebarController({
   }, [selectedProject?.projectId]);
 
   const isProjectExpanded = useCallback(
-    (projectId: string) =>
-      searchMode === 'running'
-        ? !collapsedRunningProjects.has(projectId)
-        : expandedProjects.has(projectId),
-    [collapsedRunningProjects, expandedProjects, searchMode],
+    (projectId: string) => expandedProjects.has(projectId),
+    [expandedProjects],
   );
 
   const handleSessionClick = useCallback(
@@ -956,35 +938,9 @@ export function useSidebarController({
     [projectsWithResolvedParentState],
   );
 
-  const runningProjects = useMemo(() => {
-    if (activeSessionIds.size === 0) {
-      return [];
-    }
-
-    return sortedProjects.reduce<Project[]>((acc, project) => {
-      const sessions = (project.sessions ?? []).filter((session) => activeSessionIds.has(String(session.id)));
-      const runningCount = sessions.length;
-
-      if (runningCount === 0) {
-        return acc;
-      }
-
-      acc.push({
-        ...project,
-        sessions,
-        sessionMeta: {
-          ...project.sessionMeta,
-          total: runningCount,
-          hasMore: false,
-        },
-      });
-      return acc;
-    }, []);
-  }, [activeSessionIds, sortedProjects]);
-
   const filteredProjects = useMemo(
-    () => filterProjects(searchMode === 'running' ? runningProjects : sortedProjects, debouncedSearchQuery),
-    [debouncedSearchQuery, runningProjects, searchMode, sortedProjects],
+    () => filterProjects(sortedProjects, debouncedSearchQuery),
+    [debouncedSearchQuery, sortedProjects],
   );
 
   // The other half of the header's expand/collapse button. Only the groups the
@@ -1056,7 +1012,7 @@ export function useSidebarController({
   // search is active, so the tree renders the full lists.
   const matchedSessionsByProjectId = useMemo(() => {
     const normalizedSearch = debouncedSearchQuery.trim().toLowerCase();
-    if (!normalizedSearch || (searchMode !== 'projects' && searchMode !== 'running')) {
+    if (!normalizedSearch || searchMode !== 'projects') {
       return null;
     }
 
@@ -1782,7 +1738,6 @@ export function useSidebarController({
     showVersionModal,
     filteredProjects,
     sortedProjects,
-    runningSessionsCount,
     archivedProjects: filteredArchivedProjects,
     archivedSessions: filteredArchivedSessions,
     archivedSessionsCount: archivedProjects.length + archivedSessions.length,

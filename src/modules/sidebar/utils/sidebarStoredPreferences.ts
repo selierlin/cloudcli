@@ -4,7 +4,6 @@ import { readUserPreference } from '@/shared/userSettings';
 const SIDEBAR_SEARCH_MODES: SidebarSearchMode[] = [
   'projects',
   'conversations',
-  'running',
   'archived',
   'scheduledTasks',
 ];

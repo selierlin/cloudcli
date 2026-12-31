@@ -100,7 +100,6 @@ function Sidebar({
     isSearching,
     searchProgress,
     clearConversationResults,
-    runningSessionsCount,
     deletingProjects,
     pendingDeletion,
     showVersionModal,
@@ -196,7 +195,7 @@ function Sidebar({
 
   // The browser tab title follows the current selection. It lives here, at the
   // sidebar root, rather than inside a single list component, so switching a
-  // session from any view (projects, recent conversations, running) updates it.
+  // session from any view (projects, recent conversations) updates it.
   useEffect(() => {
     if (typeof document === 'undefined') {
       return;
@@ -333,7 +332,6 @@ function Sidebar({
             isLoading={isLoading}
             projects={projects}
             sortedProjects={sortedProjects}
-            runningSessionsCount={runningSessionsCount}
             archivedProjects={archivedProjects}
             archivedSessions={archivedSessions}
             archivedSessionsCount={archivedSessionsCount}

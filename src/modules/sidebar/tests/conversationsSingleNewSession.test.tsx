@@ -56,12 +56,14 @@ const conversation = (sessionId: string): RecentConversationListItem => ({
 });
 
 type Options = {
+  activeSessions?: Set<string>;
   conversations?: RecentConversationListItem[];
   searchFilter?: string;
   conversationResults?: ConversationSearchResults | null;
 };
 
 const content = ({
+  activeSessions = new Set<string>(),
   conversations = [],
   searchFilter = '',
   conversationResults = null,
@@ -74,7 +76,6 @@ const content = ({
       projects={[project]}
       sortedProjects={[project]}
       hasRecentConversationsSettled
-      runningSessionsCount={0}
       archivedProjects={[] as ArchivedProjectListItem[]}
       archivedSessions={[] as ArchivedSessionListItem[]}
       archivedSessionsCount={0}
@@ -125,7 +126,7 @@ const content = ({
         selectedProject: project,
         selectedSession: null,
         projects: [project],
-        activeSessions: new Set<string>(),
+        activeSessions,
         backgroundSessionIds: new Set<string>(),
         attentionSessions: new Map<string, SessionAttentionLevel>(),
       } as unknown as SidebarProjectListProps}
@@ -156,14 +157,20 @@ test('the empty state keeps the same single entry', () => {
 test('a one-character filter keeps the bar while the list is still shown, a search hides it', () => {
   const { rerender } = render(content({ conversations: [conversation('session-1')] }));
 
-  rerender(content({ conversations: [conversation('session-1')], searchFilter: 'p' }));
+  const activeSessions = new Set(['session-1']);
+  rerender(content({ activeSessions, conversations: [conversation('session-1')] }));
+  assert.ok(screen.getByText('Running'));
+  rerender(content({ activeSessions, conversations: [conversation('session-1')], searchFilter: 'p' }));
+  assert.equal(screen.queryByText('Running'), null);
   // One character does not start a search yet, so the list and its bar stay.
   assert.equal(screen.getAllByTestId('conversations-new-session').length, 1);
 
   rerender(content({
     conversations: [conversation('session-1')],
+    activeSessions,
     searchFilter: 'pr',
     conversationResults: { results: [], titleResults: [], totalMatches: 0, query: 'pr' },
   }));
+  assert.equal(screen.queryByText('Running'), null);
   assert.equal(screen.queryAllByTestId('conversations-new-session').length, 0);
 });

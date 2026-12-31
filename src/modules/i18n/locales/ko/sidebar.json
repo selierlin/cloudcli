@@ -173,6 +173,8 @@
     "restartRequired": "업데이트가 설치됨 — 적용하려면 서버를 재시작하세요"
   },
   "recent": {
+    "runningSubsessions": "하위 세션 {{count}}개 실행 중",
+    "runningTitle": "실행 중",
     "pinnedTitle": "고정됨",
     "totalCount": "대화 총 {{count}}개",
     "newSessionIn": "{{project}}에서 새 세션",
@@ -201,10 +203,8 @@
     "matches_other": "{{count}}개 일치",
     "projectsScanned_one": "프로젝트 {{count}}개 검색됨",
     "projectsScanned_other": "프로젝트 {{count}}개 검색됨",
-    "runningTooltip": "실행 중인 세션",
     "archiveOnlyTooltip": "보관 항목만 보기",
-    "archivedPlaceholder": "보관된 세션 검색…",
-    "runningPlaceholder": "실행 중인 세션 검색…"
+    "archivedPlaceholder": "보관된 세션 검색…"
   },
   "deleteConfirmation": {
     "deleteProject": "프로젝트 제거",
@@ -238,12 +238,6 @@
     "archiveSessionsNotice_other": "보관하면 세션이 활성 목록에서 제외되지만 기록은 유지됩니다.",
     "confirmDeleteSession": "영구 삭제",
     "deleteSessionNotice": "세션과 대화 기록이 삭제됩니다. 이 작업은 되돌릴 수 없습니다."
-  },
-  "running": {
-    "emptyTitle": "실행 중인 세션이 없습니다",
-    "noMatchingSessions": "검색 조건에 맞는 실행 중인 세션이 없습니다.",
-    "emptyDescription": "에이전트가 처리 중인 작업이 여기에 표시됩니다.",
-    "title": "현재 실행 중"
   },
   "archived": {
     "manageSessions": "세션 관리",

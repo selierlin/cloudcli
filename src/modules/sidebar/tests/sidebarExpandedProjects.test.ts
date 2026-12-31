@@ -162,13 +162,10 @@ test('unavailable browser storage does not prevent opening projects', () => {
   assert.equal(result.current.isProjectExpanded('project-2'), true);
 });
 
-test('Running groups keep their independent collapse state in multi-open mode', () => {
+test('switching to conversations preserves expanded projects', () => {
   const { result } = renderController({ keepProjectsExpanded: true });
   act(() => result.current.toggleProject('project-1'));
-  act(() => result.current.setSearchMode('running'));
-  assert.equal(result.current.isProjectExpanded('project-1'), true);
-  act(() => result.current.toggleProject('project-1'));
-  assert.equal(result.current.isProjectExpanded('project-1'), false);
+  act(() => result.current.setSearchMode('conversations'));
   act(() => result.current.setSearchMode('projects'));
   assert.equal(result.current.isProjectExpanded('project-1'), true);
 });

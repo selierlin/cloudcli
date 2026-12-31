@@ -213,24 +213,19 @@
     "matches_other": "{{count}} matches",
     "projectsScanned_one": "{{count}} project scanned",
     "projectsScanned_other": "{{count}} projects scanned",
-    "runningPlaceholder": "Search running sessions...",
     "archivedPlaceholder": "Search archived sessions...",
-    "runningTooltip": "Running sessions",
     "archiveOnlyTooltip": "Archive only",
     "modeRunning": "Running",
     "modeScheduledTasks": "Scheduled tasks"
-  },
-  "running": {
-    "title": "Running now",
-    "emptyTitle": "No sessions running",
-    "emptyDescription": "Active work will appear here while a provider is processing.",
-    "noMatchingSessions": "No running sessions match this search."
   },
   "recent": {
     "newSessionIn": "New Session in {{project}}",
     "newSessionChooseProject": "New Session in another project",
     "newSessionAllProjects": "All projects",
     "title": "Recent conversations",
+    "runningSubsessions_one": "{{count}} running subsession",
+    "runningSubsessions_other": "{{count}} running subsessions",
+    "runningTitle": "Running",
     "pinnedTitle": "Pinned",
     "totalCount": "{{count}} conversations",
     "emptyTitle": "No conversations yet",

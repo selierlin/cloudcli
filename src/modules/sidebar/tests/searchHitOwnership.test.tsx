@@ -69,7 +69,6 @@ const renderSearch = (
       projects={projects}
       sortedProjects={projects}
       hasRecentConversationsSettled={true}
-      runningSessionsCount={0}
       archivedProjects={[] as ArchivedProjectListItem[]}
       archivedSessions={[] as ArchivedSessionListItem[]}
       archivedSessionsCount={0}

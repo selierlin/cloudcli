@@ -7,6 +7,7 @@ import { Button, LLMProviderLogo } from '@/shared/ui';
 import { SESSION_OWNERSHIP_DRAG_MIME } from '@/shared/constants';
 import { cn, formatCompactAge } from '@/shared/utils';
 import type { LLMProvider, Project, ProjectSession, RecentConversationListItem, SessionAttentionLevel, SessionWithProvider } from '@/shared/types';
+import { getAllSessions } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import { buildSessionTree } from '@/modules/sidebar/utils/sessionTree';
 import { ActivitySlot, AttentionSlot, DraftSlot } from '@/modules/sidebar/SessionStatusIndicators';
 import { useDraftScopes } from '@/modules/sidebar/hooks/useDraftScopes';
@@ -16,7 +17,10 @@ import SidebarSessionTree from '@/modules/sidebar/SidebarSessionTree';
 import SessionOptions from '@/modules/sidebar/SessionOptions';
 import SessionOptionsSheet from '@/modules/sidebar/SessionOptionsSheet';
 
+const RUNNING_EXPANDED_KEY = 'cloudcli-running-expanded';
+
 type SidebarRecentConversationsProps = {
+  showRunningSection?: boolean;
   conversations: RecentConversationListItem[];
   total: number;
   hasMore: boolean;
@@ -66,6 +70,7 @@ const toTreeSession = (conversation: RecentConversationListItem): SessionWithPro
 
 type RecentConversationRowProps = {
   conversation: RecentConversationListItem;
+  runningDescendants: number;
   isSelected: boolean;
   isProcessing: boolean;
   /** The session's turn has ended but the agents, workflows or commands it launched still run. */
@@ -125,6 +130,7 @@ type RecentConversationRowProps = {
 function RecentConversationRow({
   conversation,
   isSelected,
+  runningDescendants,
   isProcessing,
   hasBackgroundWork,
   attentionLevel,
@@ -380,8 +386,6 @@ function RecentConversationRow({
         )}
         <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] leading-3 text-muted-foreground">
           <span className="truncate">{conversation.projectDisplayName}</span>
-          {/* The background dot moved to the row's left edge, leaving this
-              inline slot to the age alone. */}
           {age && (
             <>
               <span className="flex-shrink-0 text-muted-foreground/40">·</span>
@@ -389,6 +393,9 @@ function RecentConversationRow({
                 {age}
               </time>
             </>
+          )}
+          {runningDescendants > 0 && (
+            <span className="truncate tabular-nums">{t('recent.runningSubsessions', { count: runningDescendants })}</span>
           )}
         </span>
       </span>
@@ -533,7 +540,8 @@ function RecentConversationSkeleton() {
 
 /** Rendered by SidebarContent in the recents search mode to list recently active sessions across all projects. */
 export default function SidebarRecentConversations({
-  conversations,
+  conversations: feed,
+  showRunningSection = true,
   total,
   hasMore,
   isLoading,
@@ -556,6 +564,43 @@ export default function SidebarRecentConversations({
   projects,
   t,
 }: SidebarRecentConversationsProps) {
+  // Keep the user's disclosure choice even when no sessions are busy.
+  const [runningExpanded, setRunningExpanded] = useState(() => {
+    try {
+      return localStorage.getItem(RUNNING_EXPANDED_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const toggleRunning = () => {
+    setRunningExpanded(!runningExpanded);
+    try {
+      localStorage.setItem(RUNNING_EXPANDED_KEY, String(!runningExpanded));
+    } catch { /* The disclosure still works without storage. */ }
+  };
+
+  // Feed metadata wins. Supplement only busy sessions outside the loaded page.
+  const conversations = useMemo(() => {
+    if (!showRunningSection || !activeSessions.size) return feed;
+    const rows = new Map(feed.map((row) => [row.sessionId, row]));
+    for (const project of projects) {
+      for (const session of getAllSessions(project)) {
+        if (!session.id || !activeSessions.has(session.id) || rows.has(session.id)) continue;
+        rows.set(session.id, {
+          sessionId: session.id,
+          sessionTitle: session.summary?.trim() || session.title?.trim() || session.name?.trim() || session.id,
+          provider: session.__provider,
+          projectId: project.projectId,
+          projectDisplayName: project.displayName || project.fullPath || project.path || project.projectId,
+          lastActivity: session.lastActivity ?? session.updated_at ?? null,
+          isPinned: Boolean(session.isPinned),
+          parentSessionId: session.parentSessionId,
+        });
+      }
+    }
+    return [...rows.values()];
+  }, [activeSessions, feed, projects, showRunningSection]);
+
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editingSessionName, setEditingSessionName] = useState('');
   const [isManaging, setIsManaging] = useState(false);
@@ -679,17 +724,49 @@ export default function SidebarRecentConversations({
     () => conversations.filter((conversation) => conversation.isPinned),
     [conversations],
   );
-  const unpinnedConversations = useMemo(
-    () => conversations.filter((conversation) => !conversation.isPinned),
-    [conversations],
-  );
+  const { running, unpinnedConversations, descendants } = useMemo(() => {
+    const unpinned = conversations.filter((row) => !row.isPinned);
+    const descendants = new Map<string, number>();
+    const included = new Set<string>();
+    if (showRunningSection && activeSessions.size) {
+      // Missing and pinned parents end a family. Walk backwards so each parent
+      // receives its children's complete totals, including through idle links.
+      const rows = buildSessionTree(unpinned.map(toTreeSession));
+      const busyInSubtree = new Map<string, number>();
+      for (const { session, parentId } of rows.slice().reverse()) {
+        const own = Number(activeSessions.has(session.id));
+        const below = busyInSubtree.get(session.id) ?? 0;
+        if (!own && !below) continue;
+        const total = below + own;
+        busyInSubtree.set(session.id, total);
+        descendants.set(session.id, below);
+        if (parentId) busyInSubtree.set(parentId, (busyInSubtree.get(parentId) ?? 0) + total);
+      }
+      // A family with any busy session moves as a whole, so idle children stay
+      // under their parent instead of surfacing as orphans in Recent.
+      let inBusyFamily = false;
+      for (const { session, depth } of rows) {
+        if (depth === 0) inBusyFamily = busyInSubtree.has(session.id);
+        if (inBusyFamily) included.add(session.id);
+      }
+    }
+    return {
+      running: unpinned.filter((row) => included.has(row.sessionId)),
+      unpinnedConversations: unpinned.filter((row) => !included.has(row.sessionId)),
+      descendants,
+    };
+  }, [activeSessions, conversations, showRunningSection]);
   const conversationById = useMemo(
     () => new Map(conversations.map((conversation) => [conversation.sessionId, conversation])),
     [conversations],
   );
-  // The pinned and unpinned sections are separate forests on purpose: a parent
+  // The sections are separate forests on purpose: a parent
   // in the other section is not drawn, so the child stays top-level there and
   // keeps its "derived from" line instead of hanging under an invisible row.
+  const runningTreeRows = useMemo(
+    () => buildSessionTree(running.map(toTreeSession)),
+    [running],
+  );
   const pinnedTreeRows = useMemo(
     () => buildSessionTree(pinnedConversations.map(toTreeSession)),
     [pinnedConversations],
@@ -698,14 +775,26 @@ export default function SidebarRecentConversations({
     () => buildSessionTree(unpinnedConversations.map(toTreeSession)),
     [unpinnedConversations],
   );
-  // One collapse column for both sections, so their rows share a left edge even
+  // One collapse column for all sections, so their rows share a left edge even
   // when only one of them happens to contain a parent.
   const treeHasForks = useMemo(
-    () => pinnedTreeRows.some((row) => row.hasChildren)
+    () => runningTreeRows.some((row) => row.hasChildren)
+      || pinnedTreeRows.some((row) => row.hasChildren)
       || unpinnedTreeRows.some((row) => row.hasChildren),
-    [pinnedTreeRows, unpinnedTreeRows],
+    [runningTreeRows, pinnedTreeRows, unpinnedTreeRows],
   );
   const selectedSessionId = selectedSession?.id ?? null;
+  const familyCount = runningTreeRows.filter((row) => row.depth === 0).length;
+  // Each family occupies a contiguous range in tree order.
+  const visibleRunningRows = useMemo(() => {
+    if (runningExpanded) return runningTreeRows;
+    let start = runningTreeRows.findIndex((row) => row.session.id === selectedSessionId);
+    if (start < 0) return [];
+    let end = start + 1;
+    while (runningTreeRows[start].depth > 0) start--;
+    while (end < runningTreeRows.length && runningTreeRows[end].depth > 0) end++;
+    return runningTreeRows.slice(start, end);
+  }, [runningExpanded, runningTreeRows, selectedSessionId]);
   const selectableSessionIds = conversations
     .filter((conversation) => !activeSessions.has(conversation.sessionId))
     .map((conversation) => conversation.sessionId);
@@ -772,7 +861,9 @@ export default function SidebarRecentConversations({
     const hasBackgroundWork = backgroundSessionIds.has(conversation.sessionId);
     return (
       <RecentConversationRow
+        key={conversation.sessionId}
         conversation={conversation}
+        runningDescendants={descendants.get(conversation.sessionId) ?? 0}
         isSelected={isSelected}
         isProcessing={activeSessions.has(conversation.sessionId) && !hasBackgroundWork}
         hasBackgroundWork={hasBackgroundWork}
@@ -818,7 +909,7 @@ export default function SidebarRecentConversations({
   // A full reload replaces the list, so a page requested during it would be
   // dropped; the observer comes back once the reload finishes.
   const canAutoLoadMore = hasMore && !isLoading && !isLoadingMore && !hasError;
-  const conversationCount = conversations.length;
+  const conversationCount = feed.length;
 
   useEffect(() => {
     onLoadMoreRef.current = onLoadMore;
@@ -926,6 +1017,37 @@ export default function SidebarRecentConversations({
         </div>
       </div>
 
+      {running.length > 0 && (
+        <div>
+          <button
+            type="button"
+            aria-expanded={runningExpanded}
+            onClick={toggleRunning}
+            className="flex w-full items-center gap-1.5 px-2 pb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground/80 hover:text-foreground"
+          >
+            <ChevronRight className={cn('h-3 w-3', runningExpanded && 'rotate-90')} />
+            {t('recent.runningTitle', 'Running')}
+            <span className="tabular-nums">{familyCount}</span>
+          </button>
+          <SidebarSessionTree
+            defaultCollapsedForks
+            rows={visibleRunningRows}
+            keepRevealed={!runningExpanded}
+            revealSessionIds={[selectedSessionId, editingSessionId]}
+            renderRow={(session, { parentRendered }) => {
+              const conversation = conversationById.get(session.id);
+              return conversation ? renderConversationRow(conversation, parentRendered) : null;
+            }}
+            reserveForkColumn={treeHasForks}
+            t={t}
+            testId="running-conversation-tree"
+          />
+          {(pinnedConversations.length > 0 || unpinnedConversations.length > 0) && (
+            <hr className="my-1.5 border-t border-border/30" />
+          )}
+        </div>
+      )}
+
       {pinnedConversations.length > 0 && (
         <div>
           <div className="flex items-center gap-1.5 px-2 pb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground/80">
@@ -933,6 +1055,7 @@ export default function SidebarRecentConversations({
             {t('recent.pinnedTitle', 'Pinned')}
           </div>
           <SidebarSessionTree
+            defaultCollapsedForks
             rows={pinnedTreeRows}
             revealSessionIds={[selectedSessionId, editingSessionId]}
             renderRow={(session, { parentRendered }) => {
@@ -952,6 +1075,7 @@ export default function SidebarRecentConversations({
             <hr className="my-1.5 border-t border-border/30" />
           )}
           <SidebarSessionTree
+            defaultCollapsedForks
             rows={unpinnedTreeRows}
             revealSessionIds={[selectedSessionId, editingSessionId]}
             renderRow={(session, { parentRendered }) => {

@@ -219,21 +219,15 @@
     "matches_other": "{{count}} 个匹配",
     "projectsScanned_one": "{{count}} 个项目已扫描",
     "projectsScanned_other": "{{count}} 个项目已扫描",
-    "runningPlaceholder": "搜索正在运行的会话...",
     "archivedPlaceholder": "搜索已归档的会话...",
-    "runningTooltip": "正在运行的会话",
     "archiveOnlyTooltip": "仅归档",
     "modeRunning": "运行中",
     "modeScheduledTasks": "定时任务"
   },
-  "running": {
-    "title": "运行中",
-    "emptyTitle": "没有正在运行的会话",
-    "emptyDescription": "provider 处理期间，进行中的工作将显示在此处。",
-    "noMatchingSessions": "没有正在运行的会话匹配此搜索。"
-  },
   "recent": {
     "title": "最近的对话",
+    "runningSubsessions": "{{count}} 个子会话运行中",
+    "runningTitle": "运行中",
     "pinnedTitle": "已置顶",
     "totalCount": "共 {{count}} 个对话",
     "newSessionIn": "在 {{project}} 中新建会话",

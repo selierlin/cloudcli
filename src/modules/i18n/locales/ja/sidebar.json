@@ -174,6 +174,8 @@
     "restartRequired": "更新が適用されていません。サーバーを再起動してください"
   },
   "recent": {
+    "runningSubsessions": "子セッション {{count}} 件が実行中",
+    "runningTitle": "実行中",
     "pinnedTitle": "固定",
     "totalCount": "会話 {{count}} 件",
     "newSessionIn": "{{project}} で新しいセッション",
@@ -206,10 +208,8 @@
     "matches_other": "{{count}}件の一致",
     "projectsScanned_one": "{{count}}件のプロジェクトを検索済み",
     "projectsScanned_other": "{{count}}件のプロジェクトを検索済み",
-    "runningTooltip": "実行中のセッション",
     "archiveOnlyTooltip": "アーカイブのみ",
-    "archivedPlaceholder": "アーカイブ済みのセッションを検索...",
-    "runningPlaceholder": "実行中のセッションを検索..."
+    "archivedPlaceholder": "アーカイブ済みのセッションを検索..."
   },
   "deleteConfirmation": {
     "deleteProject": "プロジェクトを除去",
@@ -247,12 +247,6 @@
     "deleteSessions": "{{count}}件のセッションを削除",
     "selectedSessions": "選択した{{count}}件のセッション",
     "archiveSessions": "{{count}}件のセッションをアーカイブ"
-  },
-  "running": {
-    "emptyTitle": "実行中のセッションはありません",
-    "noMatchingSessions": "この検索に一致する実行中のセッションはありません。",
-    "emptyDescription": "プロバイダーが処理している間、実行中の作業がここに表示されます。",
-    "title": "実行中"
   },
   "archived": {
     "manageSessions": "セッションを管理",

@@ -116,8 +116,7 @@ export function useTabOverflow(tabCount: number, activeIndex: number) {
     }
 
     // The row changes width while the sidebar is dragged; the mirror changes
-    // when the tabs themselves do — a language switch, or the running-session
-    // badge appearing next to the Activity icon.
+    // when the tabs themselves do — for example after a language switch.
     const observer = new ResizeObserver(() => measure());
     observer.observe(row);
     observer.observe(mirror);
